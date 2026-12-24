@@ -72,4 +72,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx electron-builder --win nsis --publish always
+          npx electron-builder --win nsis --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tag = "v${{ steps.bump.outputs.new_version }}"
+          $files = Get-ChildItem -Path "dist/release" -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'latest.yml' } | ForEach-Object { $_.FullName }
+          gh release view $tag --repo "${{ github.repository }}" > $null 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $files --clobber --repo "${{ github.repository }}"
+          } else {
+            gh release create $tag $files --title "Aero Browser $tag" --generate-notes --latest --repo "${{ github.repository }}"
+          }
