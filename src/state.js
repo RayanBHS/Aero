@@ -1,0 +1,59 @@
+// =============================================
+// AERO BROWSER — Global State & Config
+// =============================================
+
+const PANES = ['left', 'right', 'pane3', 'pane4'];
+
+const PROFILES = [
+  { id: '', label: 'Profil par défaut' },
+  { id: 'persist:aero-profile-work', label: 'Professionnel' },
+  { id: 'persist:aero-profile-perso2', label: 'Personnel 2' },
+  { id: 'persist:aero-profile-dev', label: 'Développement' }
+];
+
+let state = {
+  tabs: [],
+  folders: [],
+  boosts: [],
+  notes: [],
+  closedTabs: [],
+  audibleTabs: new Set(),
+  mutedTabs: new Set(),
+  activeTabId: { left: null, right: null, pane3: null, pane4: null },
+  focusedPanel: 'left',
+  activeSpace: 0,
+  sidebarCollapsed: false,
+  splitActive: false,
+  splitOrientation: 'horizontal', // 'horizontal' (side-by-side) | 'vertical' (top-bottom)
+  splitRatio: 50,
+  paneCount: 2,
+  history: [],
+  downloads: [],
+  stats: { blockedCount: 0, timeSavedSeconds: 0 },
+  settings: {
+    sidebarColor: '#44415a',
+    dynamicBorderEnabled: true,
+    tabSuspendEnabled: true,
+    liveTabLimit: 10,
+    suspendTimeMinutes: 10,
+    archiveEnabled: true,
+    archiveTimeHours: 0,
+    peekEnabled: true,
+    autoPipEnabled: true,
+    tidyDownloadsEnabled: true,
+    fiveSecPreviewEnabled: true,
+    aiEndpoint: '',
+    aiModel: 'gpt-4o-mini',
+    aiApiKey: '',
+    autoUpdateEnabled: true,
+    updateRepo: 'RayanBHS/Aero',
+    siteZoom: {},
+    extensions: []
+  }
+};
+
+const SPACES = [
+  { name: 'Perso', color: '#6366f1', rgb: '99,102,241', bgColor: '#44415a' },
+  { name: 'Pro',   color: '#10b981', rgb: '16,185,129', bgColor: '#21342e' },
+  { name: 'Dev',   color: '#f59e0b', rgb: '245,158,11', bgColor: '#1f2f3f' }
+];

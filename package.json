@@ -1,0 +1,67 @@
+{
+  "name": "aero-browser",
+  "version": "1.0.0",
+  "description": "Navigateur Chromium ultra-rapide — Aero Browser",
+  "author": "RayanBHS",
+  "homepage": "https://github.com/RayanBHS/Aero",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RayanBHS/Aero.git"
+  },
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-packager . AeroBrowser --platform=win32 --arch=x64 --out=dist/performance --ignore=^/dist --ignore=^/tests --asar --overwrite",
+    "release": "electron-builder --win nsis --publish never",
+    "publish": "electron-builder --win nsis --publish always",
+    "bench": "electron tests/performance.js",
+    "test": "node --test tests/security.test.js && electron tests/ui.js && electron tests/integration.js"
+  },
+  "build": {
+    "appId": "com.aero.browser",
+    "productName": "Aero Browser",
+    "directories": {
+      "output": "dist/release"
+    },
+    "files": [
+      "index.html",
+      "main.js",
+      "page-events.js",
+      "permissions.js",
+      "preload.js",
+      "security.js",
+      "tab-activity.js",
+      "src/**/*"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "RayanBHS",
+        "repo": "Aero",
+        "releaseType": "release"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "differentialPackage": true
+    }
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}

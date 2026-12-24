@@ -1,0 +1,75 @@
+name: Auto Update Electron & Release
+
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check latest Electron version
+        id: check
+        shell: pwsh
+        run: |
+          $latest = (npm view electron version).Trim()
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $current = "$($pkg.devDependencies.electron)".TrimStart('^~')
+          Write-Host "Current Electron: $current | Latest Electron: $latest"
+          $isNewer = node -e "const p = s => s.split('-')[0].split('.').map(n => parseInt(n,10)||0); const a=p('$latest'), b=p('$current'); let d=0; for(let i=0;i<3;i++){ if(a[i]!==b[i]){ d=a[i]-b[i]; break; } } console.log(d > 0 ? 'true' : 'false');"
+          "latest=$latest" >> $env:GITHUB_OUTPUT
+          "current=$current" >> $env:GITHUB_OUTPUT
+          "is_newer=$isNewer" >> $env:GITHUB_OUTPUT
+
+      - name: Update Electron, test, bump version, commit and tag
+        if: steps.check.outputs.is_newer == 'true' || github.event_name == 'workflow_dispatch'
+        id: bump
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $latest = "${{ steps.check.outputs.latest }}"
+          $isNewer = "${{ steps.check.outputs.is_newer }}"
+          if ($isNewer -eq 'true') {
+            npm install --save-dev --save-exact "electron@$latest"
+          }
+          node --test tests/security.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $newVer = (npm version patch --no-git-tag-version).Trim().TrimStart('v')
+          "new_version=$newVer" >> $env:GITHUB_OUTPUT
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json
+          git commit -m "chore(engine): mise à jour automatique vers Electron $latest (v$newVer)"
+          git tag "v$newVer"
+          git push origin HEAD
+          git push origin "v$newVer"
+
+      - name: Build and publish GitHub Release
+        if: steps.check.outputs.is_newer == 'true' || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npx electron-builder --win nsis --publish always -c.publish.provider=github -c.publish.owner=${{ github.repository_owner }} -c.publish.repo=${{ github.event.repository.name }} -c.publish.releaseType=release
