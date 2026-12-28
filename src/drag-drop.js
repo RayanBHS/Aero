@@ -636,6 +636,7 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
 
   function previewTop() {
     clearMarker();
+    strip.querySelectorAll('.top-folder-pill.drop-target').forEach(el => el.classList.remove('drop-target'));
     const { x, y } = drag;
     const hit = document.elementFromPoint(x, y);
     if (!hit) return null;
@@ -686,6 +687,18 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
       else if (dir === 'bottom') showSplitDropPreview(pl + pad, pt + pr.height / 2 + pad * 0.5, pr.width - pad * 2, pr.height / 2 - pad * 1.5, 'Scinder en bas');
       else showSplitDropPreview(pl + pad, pt + pad, pr.width - pad * 2, pr.height - pad * 2, 'Afficher dans ce volet');
       return () => dropTabIntoSplit(drag.id, targetPane, dir);
+    }
+
+    // 1.5 Drop tab onto a top-bar folder pill
+    const folderPill = hit.closest('.top-folder-pill[data-folder-id]');
+    if (folderPill) {
+      const shifts = new Map();
+      addSourceCloseShiftsX(shifts);
+      applyTopShifts(shifts);
+      drag.ghost.classList.toggle('is-compact', drag.isFav);
+      drag.ghost.style.transform = `translate3d(${Math.round(x - 20)}px, ${Math.round(y - 20)}px, 0) scale(1.02)`;
+      folderPill.classList.add('drop-target');
+      return () => moveTab(drag.id, null, 'pinned', false, folderPill.dataset.folderId);
     }
 
     // 2. Fluid horizontal reordering inside #top-tabs-strip
@@ -767,6 +780,7 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
       const action = commit ? previewTop() : null;
       resetTopShiftsImmediate();
       clearMarker();
+      strip.querySelectorAll('.top-folder-pill.drop-target').forEach(el => el.classList.remove('drop-target'));
       ghost.remove();
       source.classList.remove('dragging-tab');
       document.body.classList.remove('moving-tab');

@@ -1349,6 +1349,15 @@ html.theme-light .ctx-danger { color: #dc2626; }
 /* =============================================
    POPOVER PANELS (Adaptive Borderless)
    ============================================= */
+.popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 190;
+  display: none;
+  background: transparent;
+}
+.popover-backdrop.show { display: block; }
+
 .popover-panel {
   position: absolute;
   bottom: 74px;

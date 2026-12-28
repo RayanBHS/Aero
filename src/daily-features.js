@@ -109,37 +109,6 @@ async function refreshExtensionToolbar() {
     if (Array.isArray(res)) list = res;
   } catch {}
   installedExtensionsCache = list;
-
-  const topHost = document.getElementById('top-extensions-cluster');
-  if (!topHost) return;
-  topHost.innerHTML = '';
-  topHost.classList.toggle('hidden', list.length === 0);
-  for (const ext of list) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ext-toolbar-btn';
-    btn.title = ext.name || 'Extension';
-    btn.setAttribute('aria-label', ext.name || 'Extension');
-    btn.dataset.extId = ext.id;
-    if (ext.icon) {
-      const img = document.createElement('img');
-      img.src = ext.icon;
-      img.alt = '';
-      img.draggable = false;
-      btn.appendChild(img);
-    } else {
-      const span = document.createElement('span');
-      span.className = 'ext-toolbar-fallback';
-      span.textContent = (ext.name || 'E').slice(0, 1).toUpperCase();
-      btn.appendChild(span);
-    }
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      const rect = btn.getBoundingClientRect();
-      openExtensionSurface(ext, { x: rect.right, y: rect.bottom, mode: 'popup' });
-    });
-    topHost.appendChild(btn);
-  }
 }
 
 // =============================================
@@ -153,20 +122,29 @@ function syncTopFoldersButton() {
   btn.classList.toggle('hidden', !(hasFolders || hasPinnedInFolder));
 }
 
-function renderTopFoldersPopover() {
+function renderTopFoldersPopover(rootFolderId = null) {
+  const panel = document.getElementById('top-folders-popover');
+  const titleEl = panel?.querySelector('.popover-title');
   const body = document.getElementById('top-folders-list');
   if (!body) return;
   body.innerHTML = '';
 
   const spaceFolders = (state.folders || []).filter(f => f.space === state.activeSpace);
   const spacePinned = (state.tabs || []).filter(t => t.space === state.activeSpace && !t.favorite && t.pinned);
-  if (!spaceFolders.length && !spacePinned.length) {
+  const targetFolder = rootFolderId ? spaceFolders.find(f => f.id === rootFolderId) : null;
+
+  if (titleEl) {
+    titleEl.textContent = targetFolder ? (targetFolder.name || 'Dossier') : 'Dossiers épinglés';
+  }
+
+  if (!targetFolder && !spaceFolders.length && !spacePinned.length) {
     body.innerHTML = '<div class="popover-empty">Aucun dossier ou onglet épinglé dans cet espace</div>';
     return;
   }
 
   const visited = new Set();
   const folderSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+  const chevSvg = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
 
   const appendTabRow = (tab, depth) => {
     const row = document.createElement('button');
@@ -207,16 +185,26 @@ function renderTopFoldersPopover() {
     if (visited.has(folder.id)) return;
     visited.add(folder.id);
 
-    const row = document.createElement('div');
+    const row = document.createElement('button');
+    row.type = 'button';
     row.className = 'top-folder-row';
     row.dataset.depth = String(Math.min(depth, 5));
+    const chev = document.createElement('span');
+    chev.className = `top-folder-chev${folder.collapsed ? ' is-collapsed' : ''}`;
+    chev.innerHTML = chevSvg;
     const ico = document.createElement('span');
     ico.className = 'top-folder-ico';
     ico.innerHTML = folderSvg;
     const lbl = document.createElement('span');
     lbl.className = 'top-folder-label';
     lbl.textContent = folder.name || 'Dossier';
-    row.append(ico, lbl);
+    row.append(chev, ico, lbl);
+    row.addEventListener('click', e => {
+      e.stopPropagation();
+      folder.collapsed = !folder.collapsed;
+      if (typeof saveFolders === 'function') saveFolders();
+      renderTopFoldersPopover(targetFolder ? targetFolder.id : null);
+    });
     row.addEventListener('contextmenu', e => {
       e.preventDefault();
       e.stopPropagation();
@@ -225,11 +213,24 @@ function renderTopFoldersPopover() {
     });
     body.appendChild(row);
 
+    if (folder.collapsed) return;
     const children = spaceFolders.filter(f => f.parentId === folder.id);
     for (const child of children) appendFolderNode(child, depth + 1);
     const tabsHere = spacePinned.filter(t => t.folderId === folder.id);
     for (const t of tabsHere) appendTabRow(t, depth + 1);
   };
+
+  if (targetFolder) {
+    const children = spaceFolders.filter(f => f.parentId === targetFolder.id);
+    const tabsHere = spacePinned.filter(t => t.folderId === targetFolder.id);
+    if (!children.length && !tabsHere.length) {
+      body.innerHTML = '<div class="popover-empty">Dossier vide</div>';
+      return;
+    }
+    for (const child of children) appendFolderNode(child, 0);
+    for (const t of tabsHere) appendTabRow(t, 0);
+    return;
+  }
 
   const roots = spaceFolders.filter(f => !f.parentId || !spaceFolders.some(p => p.id === f.parentId));
   for (const r of roots) appendFolderNode(r, 0);
@@ -550,8 +551,10 @@ function initDailyFeatures() {
   // Top-bar folders button
   document.getElementById('top-folders-btn')?.addEventListener('click', e => {
     e.stopPropagation();
-    renderTopFoldersPopover();
-    if (typeof togglePopover === 'function') togglePopover('top-folders-popover', 'left');
+    renderTopFoldersPopover(null);
+    if (typeof togglePopover === 'function') {
+      togglePopover('top-folders-popover', e.currentTarget, { anchorKey: 'all-folders' });
+    }
   });
 
   // Reader mode controls

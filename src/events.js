@@ -269,6 +269,18 @@ function initEventListeners() {
   document.getElementById('btn-install-update')?.addEventListener('click', () => {
     window.api.invoke('install-update').catch(() => {});
   });
+  const handleChromeUpdateClick = () => {
+    const info = typeof latestUpdateInfo !== 'undefined' ? latestUpdateInfo : null;
+    if (info?.status === 'downloaded') {
+      window.api.invoke('install-update').catch(() => {});
+    } else if (info?.status === 'available' && info.isPackaged) {
+      window.api.invoke('check-for-updates').catch(() => {});
+    } else if (typeof openSettingsModal === 'function') {
+      openSettingsModal('advanced');
+    }
+  };
+  document.getElementById('sidebar-update-btn')?.addEventListener('click', handleChromeUpdateClick);
+  document.getElementById('top-update-btn')?.addEventListener('click', handleChromeUpdateClick);
   let notifiedDownloadedVersion = null;
   window.api.receive('update-status', info => {
     if (!info) return;

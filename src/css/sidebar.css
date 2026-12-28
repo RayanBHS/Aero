@@ -72,8 +72,55 @@
 
 .drag-spacer {
   flex-grow: 1;
+  min-width: var(--fib-5);
   height: 100%;
   -webkit-app-region: drag;
+}
+
+/* ----- Chrome Update Pill (Sidebar top-row & Top-tabs bar) ----- */
+.chrome-update-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fib-5);
+  border: none;
+  border-radius: 999px;
+  background: var(--sb-hover);
+  color: var(--sb-text);
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+  transition: background .14s ease, color .14s ease, transform .12s ease;
+}
+.chrome-update-btn.hidden {
+  display: none;
+}
+.chrome-update-btn:hover {
+  background: var(--sb-active);
+}
+.chrome-update-btn:active {
+  transform: scale(0.95);
+}
+.chrome-update-btn.is-downloading {
+  opacity: 0.82;
+}
+.chrome-update-btn.is-ready {
+  background: var(--sb-text);
+  color: var(--sidebar-bg);
+}
+.chrome-update-btn.is-ready:hover {
+  opacity: 0.9;
+}
+.sidebar-update-btn {
+  height: 22px;
+  padding: 0 var(--fib-8);
+  font-size: 11px;
 }
 
 .nav-controls {

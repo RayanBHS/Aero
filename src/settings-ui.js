@@ -99,8 +99,11 @@ function syncSettingsVisualControls() {
   if (typeof updatePasswordsCountUI === 'function') updatePasswordsCountUI();
 }
 
+let latestUpdateInfo = null;
+
 function applyUpdateInfoToUI(info) {
   if (!info) return;
+  latestUpdateInfo = info;
   const verEl = document.getElementById('settings-engine-versions');
   if (verEl && info.appVersion && info.electronVersion) {
     const chromeMajor = String(info.chromeVersion || '').split('.')[0];
@@ -126,6 +129,42 @@ function applyUpdateInfoToUI(info) {
   }
   if (installBtn) installBtn.classList.toggle('hidden', info.status !== 'downloaded');
   if (checkBtn) checkBtn.disabled = info.status === 'checking' || info.status === 'downloading';
+
+  const hasUpdate = info.status === 'available' || info.status === 'downloading' || info.status === 'downloaded';
+  const isReady = info.status === 'downloaded';
+  const isDownloading = info.status === 'downloading';
+  const pct = Math.max(0, Math.min(100, Math.round(info.progress || 0)));
+  const verLabel = info.availableVersion ? `v${info.availableVersion}` : (info.latestElectron ? `Electron ${info.latestElectron}` : '');
+  const tip = isReady
+    ? `Mise à jour ${verLabel ? `${verLabel} ` : ''}prête — cliquer pour redémarrer`
+    : isDownloading
+      ? `Téléchargement de la mise à jour (${pct}%)`
+      : `Mise à jour disponible${verLabel ? ` (${verLabel})` : ''} — cliquer pour installer`;
+
+  const syncChromeUpdateBtn = (id, labelText) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.classList.toggle('hidden', !hasUpdate);
+    btn.classList.toggle('is-ready', isReady);
+    btn.classList.toggle('is-downloading', isDownloading);
+    btn.title = tip;
+    btn.setAttribute('aria-label', tip);
+    const lbl = btn.querySelector('.chrome-update-label');
+    if (lbl && hasUpdate) lbl.textContent = labelText;
+  };
+
+  syncChromeUpdateBtn(
+    'sidebar-update-btn',
+    isDownloading ? `${pct}%` : 'MàJ'
+  );
+  syncChromeUpdateBtn(
+    'top-update-btn',
+    isReady
+      ? 'Mettre à jour'
+      : isDownloading
+        ? `MàJ ${pct}%`
+        : (info.availableVersion ? `MàJ v${info.availableVersion}` : 'Mise à jour')
+  );
 }
 
 function renderSettingsSpacesList() {

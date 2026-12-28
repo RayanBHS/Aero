@@ -3595,10 +3595,12 @@ app.whenReady().then(async () => {
     hasDefaultBrowserBtn: true, hasBackupBtns: true, hasWebStoreInput: true, hasAutofillForm: true, hasShieldSiteSection: true
   });
 
-  // Extension controls removed from sidebar footer and shown in tab context menu only for matching URLs
+  // Extension controls removed from sidebar footer and top bar; shown in tab context menu only for matching URLs
   const extCtxCheck = await run(`(() => {
     const noSidebarBar = !document.getElementById('sidebar-extensions-bar');
+    const noTopExtCluster = !document.getElementById('top-extensions-cluster');
     const prevCache = installedExtensionsCache;
+    const prevAlign = state.settings.sidebarAlignment || 'left';
     installedExtensionsCache = [{
       id: 'moodleextabcdefg',
       name: 'Moodle Plus',
@@ -3620,6 +3622,15 @@ app.whenReady().then(async () => {
     };
     hideContextMenu();
 
+    applySidebarAlignment('top');
+    showContextMenu({ clientX: 120, clientY: 36 }, tMoodle.id);
+    const onMoodleTop = {
+      visible: !extGroup.classList.contains('hidden'),
+      rows: extGroup.querySelectorAll('.ctx-ext-row').length
+    };
+    hideContextMenu();
+    applySidebarAlignment(prevAlign);
+
     showContextMenu({ clientX: 80, clientY: 80 }, tYt.id);
     const onYoutube = {
       hidden: extGroup.classList.contains('hidden'),
@@ -3630,12 +3641,176 @@ app.whenReady().then(async () => {
     closeTab(tMoodle.id);
     closeTab(tYt.id);
     installedExtensionsCache = prevCache;
-    return { noSidebarBar, onMoodle, onYoutube };
+    return { noSidebarBar, noTopExtCluster, onMoodle, onMoodleTop, onYoutube };
   })()`);
   assert.deepEqual(extCtxCheck, {
     noSidebarBar: true,
+    noTopExtCluster: true,
     onMoodle: { visible: true, rows: 1, hasName: true, hasOptionsBtn: true },
+    onMoodleTop: { visible: true, rows: 1 },
     onYoutube: { hidden: true, rows: 0 }
+  });
+
+  // Update pill placement & state sync (sidebar top-row and top-nav-row before actions cluster)
+  const updatePillCheck = await run(`(() => {
+    const sbBtn = document.getElementById('sidebar-update-btn');
+    const topBtn = document.getElementById('top-update-btn');
+    const topNav = document.getElementById('top-nav-row');
+    const topActions = topNav?.querySelector('.top-actions-cluster');
+    const inSidebarTopRow = Boolean(sbBtn && sbBtn.closest('.sidebar .top-row'));
+    const beforeTopActions = Boolean(
+      topBtn && topActions && topBtn.parentElement === topNav &&
+      topBtn.nextElementSibling === topActions
+    );
+
+    applyUpdateInfoToUI({ appVersion: '2.1.0', electronVersion: '45.8.2', status: 'up-to-date', progress: 0 });
+    const hiddenWhenUpToDate = sbBtn.classList.contains('hidden') && topBtn.classList.contains('hidden');
+
+    applyUpdateInfoToUI({ appVersion: '2.1.0', electronVersion: '45.8.2', status: 'available', availableVersion: '2.2.0', progress: 0 });
+    const availableState = {
+      sbVisible: !sbBtn.classList.contains('hidden'),
+      topVisible: !topBtn.classList.contains('hidden'),
+      sbText: sbBtn.querySelector('.chrome-update-label')?.textContent?.trim(),
+      topText: topBtn.querySelector('.chrome-update-label')?.textContent?.trim()
+    };
+
+    applyUpdateInfoToUI({ appVersion: '2.1.0', electronVersion: '45.8.2', status: 'downloading', availableVersion: '2.2.0', progress: 47 });
+    const downloadingState = {
+      sbText: sbBtn.querySelector('.chrome-update-label')?.textContent?.trim(),
+      topText: topBtn.querySelector('.chrome-update-label')?.textContent?.trim(),
+      hasDownloadingClass: sbBtn.classList.contains('is-downloading') && topBtn.classList.contains('is-downloading')
+    };
+
+    applyUpdateInfoToUI({ appVersion: '2.1.0', electronVersion: '45.8.2', status: 'downloaded', availableVersion: '2.2.0', progress: 100 });
+    const readyState = {
+      topText: topBtn.querySelector('.chrome-update-label')?.textContent?.trim(),
+      hasReadyClass: sbBtn.classList.contains('is-ready') && topBtn.classList.contains('is-ready')
+    };
+
+    applyUpdateInfoToUI({ appVersion: '2.1.0', electronVersion: '45.8.2', status: 'up-to-date', progress: 0 });
+    const hiddenAgain = sbBtn.classList.contains('hidden') && topBtn.classList.contains('hidden');
+
+    return { inSidebarTopRow, beforeTopActions, hiddenWhenUpToDate, availableState, downloadingState, readyState, hiddenAgain };
+  })()`);
+  assert.deepEqual(updatePillCheck, {
+    inSidebarTopRow: true,
+    beforeTopActions: true,
+    hiddenWhenUpToDate: true,
+    availableState: { sbVisible: true, topVisible: true, sbText: 'MàJ', topText: 'MàJ v2.2.0' },
+    downloadingState: { sbText: '47%', topText: 'MàJ 47%', hasDownloadingClass: true },
+    readyState: { topText: 'Mettre à jour', hasReadyClass: true },
+    hiddenAgain: true
+  });
+
+  // Popover anchor & backdrop outside-click dismissal (top folders + context menu)
+  const popoverPositionAndDismissCheck = await run(`(() => {
+    const prevAlign = state.settings.sidebarAlignment || 'left';
+    const fld = createFolder('DossierTestPos', state.activeSpace);
+    const ft = createNewTab('https://example.org/doc', true, state.activeSpace, 'Doc', false, { folderId: fld.id });
+    renderTabs();
+    syncTopFoldersButton();
+    applySidebarAlignment('top');
+
+    const btn = document.getElementById('top-folders-btn');
+    const pop = document.getElementById('top-folders-popover');
+    const popBackdrop = document.getElementById('popover-backdrop');
+    btn.click();
+    const btnRect = btn.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const openedRight = {
+      shown: pop.classList.contains('show'),
+      noAnchorLeft: !pop.classList.contains('anchor-left'),
+      backdropShown: popBackdrop.classList.contains('show'),
+      alignedRight: btnRect.width > 0 ? Math.abs(popRect.right - btnRect.right) <= 16 : true,
+      belowButton: btnRect.height > 0 ? popRect.top >= btnRect.bottom : true
+    };
+    popBackdrop.click();
+    const closedByBackdrop = !pop.classList.contains('show') && !popBackdrop.classList.contains('show');
+
+    // Context menu backdrop dismissal (covers webview area)
+    const ctxMenu = document.getElementById('context-menu');
+    const ctxBackdrop = document.getElementById('page-ctx-backdrop');
+    showContextMenu({ clientX: 120, clientY: 80 }, ft.id);
+    const ctxOpened = ctxMenu.classList.contains('show') && ctxBackdrop.classList.contains('show');
+    ctxBackdrop.click();
+    const ctxClosed = !ctxMenu.classList.contains('show') && !ctxBackdrop.classList.contains('show');
+
+    closeTab(ft.id);
+    state.folders = state.folders.filter(f => f.id !== fld.id);
+    renderTabs();
+    syncTopFoldersButton();
+    applySidebarAlignment(prevAlign);
+    return { openedRight, closedByBackdrop, ctxOpened, ctxClosed };
+  })()`);
+  assert.deepEqual(popoverPositionAndDismissCheck, {
+    openedRight: {
+      shown: true,
+      noAnchorLeft: true,
+      backdropShown: true,
+      alignedRight: true,
+      belowButton: true
+    },
+    closedByBackdrop: true,
+    ctxOpened: true,
+    ctxClosed: true
+  });
+
+  // Top-bar folders appear as interactive pills in #top-tabs-strip (their tabs stay grouped inside)
+  const topBarFoldersCheck = await run(`(() => {
+    const prevAlign = state.settings.sidebarAlignment || 'left';
+    const rootFld = createFolder('Archives', state.activeSpace);
+    const subFld = createFolder('Physique', state.activeSpace, rootFld.id);
+    const tdTab = createNewTab('https://example.org/td1', true, state.activeSpace, 'TD1', false, { folderId: subFld.id });
+    applySidebarAlignment('top');
+    renderTabs();
+
+    const strip = document.getElementById('top-tabs-strip');
+    const pill = strip?.querySelector('.top-folder-pill[data-folder-id="' + rootFld.id + '"]');
+    const flatTdTab = strip?.querySelector('.top-tab-item[data-id="' + tdTab.id + '"]');
+
+    pill?.click();
+    const pop = document.getElementById('top-folders-popover');
+    const popTitle = pop?.querySelector('.popover-title')?.textContent?.trim() || '';
+    const popText = document.getElementById('top-folders-list')?.textContent || '';
+    const popShown = Boolean(pop?.classList.contains('show'));
+    const pillRect = pill?.getBoundingClientRect();
+    const popRect = pop?.getBoundingClientRect();
+    const anchoredUnderPill = Boolean(
+      pillRect && popRect && pillRect.width > 0 && popRect.top >= pillRect.bottom &&
+      Math.abs(popRect.left - pillRect.left) <= 16
+    );
+    closeAllPopovers();
+
+    selectTab(tdTab.id);
+    renderTabs();
+    const pillActiveAfterSelect = Boolean(
+      strip?.querySelector('.top-folder-pill[data-folder-id="' + rootFld.id + '"]')?.classList.contains('active')
+    );
+
+    closeTab(tdTab.id);
+    state.folders = state.folders.filter(f => f.id !== rootFld.id && f.id !== subFld.id);
+    renderTabs();
+    applySidebarAlignment(prevAlign);
+    return {
+      hasPill: Boolean(pill),
+      pillText: pill?.querySelector('.top-folder-pill-title')?.textContent?.trim() || '',
+      flatHidden: !flatTdTab,
+      popShown,
+      popTitle,
+      popHasSubAndTab: popText.includes('Physique') && popText.includes('TD1'),
+      anchoredUnderPill,
+      pillActiveAfterSelect
+    };
+  })()`);
+  assert.deepEqual(topBarFoldersCheck, {
+    hasPill: true,
+    pillText: 'Archives',
+    flatHidden: true,
+    popShown: true,
+    popTitle: 'Archives',
+    popHasSubAndTab: true,
+    anchoredUnderPill: true,
+    pillActiveAfterSelect: true
   });
 
   // Calculator Equation Solver UI (free quadratic + 2x2 linear system)

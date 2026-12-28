@@ -2,21 +2,68 @@
 // AERO BROWSER — Popover Panels Renderers
 // =============================================
 
-function togglePopover(id, anchor = null) {
+function ensurePopoverBackdropBound() {
+  const backdrop = document.getElementById('popover-backdrop');
+  if (!backdrop || backdrop.dataset.bound) return backdrop;
+  backdrop.dataset.bound = 'true';
+  backdrop.addEventListener('mousedown', () => closeAllPopovers());
+  backdrop.addEventListener('click', () => closeAllPopovers());
+  backdrop.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    closeAllPopovers();
+  });
+  return backdrop;
+}
+
+function togglePopover(id, anchor = null, opts = {}) {
   const panel = document.getElementById(id);
   if (!panel) return;
   const isOpen = panel.classList.contains('show');
+  const nextKey = opts && typeof opts.anchorKey === 'string' ? opts.anchorKey : '';
+  const switchingAnchor = isOpen && nextKey && panel.dataset.anchorKey !== nextKey;
   closeAllPopovers();
-  if (!isOpen) {
-    panel.classList.toggle('anchor-left', anchor === 'left');
-    panel.classList.add('show');
+  if (!isOpen || switchingAnchor) {
+    if (nextKey) panel.dataset.anchorKey = nextKey;
+    if (anchor instanceof Element) {
+      const rect = anchor.getBoundingClientRect();
+      panel.classList.remove('anchor-left');
+      panel.classList.add('show');
+      if (rect.width > 0 && rect.height > 0) {
+        const panelWidth = panel.offsetWidth || 320;
+        panel.style.top = `${Math.round(rect.bottom + 6)}px`;
+        panel.style.bottom = 'auto';
+        if (rect.left < window.innerWidth / 2) {
+          const left = Math.max(12, Math.min(Math.round(rect.left), window.innerWidth - panelWidth - 12));
+          panel.style.left = `${left}px`;
+          panel.style.right = 'auto';
+        } else if (rect.right - panelWidth < 12) {
+          panel.style.left = '12px';
+          panel.style.right = 'auto';
+        } else {
+          panel.style.right = `${Math.max(12, Math.round(window.innerWidth - rect.right))}px`;
+          panel.style.left = 'auto';
+        }
+      }
+    } else {
+      panel.classList.toggle('anchor-left', anchor === 'left');
+      panel.classList.add('show');
+    }
+    const backdrop = ensurePopoverBackdropBound();
+    if (backdrop) backdrop.classList.add('show');
   }
 }
 
 function closeAllPopovers() {
   document.querySelectorAll('.popover-panel').forEach(p => {
     p.classList.remove('show', 'anchor-left');
+    delete p.dataset.anchorKey;
+    p.style.top = '';
+    p.style.bottom = '';
+    p.style.left = '';
+    p.style.right = '';
   });
+  const backdrop = document.getElementById('popover-backdrop');
+  if (backdrop) backdrop.classList.remove('show');
 }
 
 function renderHistoryPanel() {

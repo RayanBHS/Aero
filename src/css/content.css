@@ -2093,8 +2093,7 @@ body.is-html-fullscreen #top-chrome,
 body.is-html-fullscreen #top-nav-row,
 body.is-html-fullscreen #expand-sidebar-btn,
 body.is-html-fullscreen #ai-sidebar,
-body.is-html-fullscreen #devtools-dock,
-body.is-html-fullscreen .sidebar-extensions-bar {
+body.is-html-fullscreen #devtools-dock {
   display: none !important;
 }
 body.is-html-fullscreen .content-area {

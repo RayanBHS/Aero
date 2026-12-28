@@ -1386,6 +1386,52 @@ function createTopSplitTabItem(entries, isGroupActive, groupId) {
   return el;
 }
 
+function folderHasVisibleTab(folderId, visibleIds, spaceFolders, spaceTabs, seen = new Set()) {
+  if (!folderId || seen.has(folderId)) return false;
+  seen.add(folderId);
+  if (spaceTabs.some(t => t.pinned && t.folderId === folderId && visibleIds.has(t.id))) return true;
+  const children = spaceFolders.filter(f => f.parentId === folderId);
+  return children.some(child => folderHasVisibleTab(child.id, visibleIds, spaceFolders, spaceTabs, seen));
+}
+
+function createTopFolderPill(folder, visibleIds, spaceFolders, spaceTabs) {
+  const el = document.createElement('button');
+  el.type = 'button';
+  const hasActive = folderHasVisibleTab(folder.id, visibleIds, spaceFolders, spaceTabs);
+  el.className = `top-folder-pill${hasActive ? ' active' : ''}`;
+  el.dataset.folderId = folder.id;
+  el.title = folder.name || 'Dossier';
+  el.setAttribute('aria-label', `Dossier ${folder.name || 'Dossier'}`);
+
+  const ico = document.createElement('span');
+  ico.className = 'top-folder-pill-ico';
+  ico.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+
+  const title = document.createElement('span');
+  title.className = 'top-folder-pill-title';
+  title.textContent = folder.name || 'Dossier';
+
+  const chev = document.createElement('span');
+  chev.className = 'top-folder-pill-chev';
+  chev.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+
+  el.append(ico, title, chev);
+  el.addEventListener('click', e => {
+    e.stopPropagation();
+    if (typeof renderTopFoldersPopover === 'function') renderTopFoldersPopover(folder.id);
+    if (typeof togglePopover === 'function') {
+      togglePopover('top-folders-popover', el, { anchorKey: `folder:${folder.id}` });
+    }
+  });
+  el.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof closeAllPopovers === 'function') closeAllPopovers();
+    showContextMenu(e, null, folder.id);
+  });
+  return el;
+}
+
 function renderTopTabs(visibleIds, groupByTabId, groupEntriesById, fallbackMerge, fallbackIds, fallbackActiveEntries) {
   const strip = document.getElementById('top-tabs-strip');
   if (!strip) return;
@@ -1395,16 +1441,32 @@ function renderTopTabs(visibleIds, groupByTabId, groupEntriesById, fallbackMerge
   for (const tab of favTabs) {
     strip.appendChild(createTopTabItem(tab, true, visibleIds));
   }
+
   const spaceTabs = state.tabs.filter(t => !t.favorite && t.space === state.activeSpace);
-  if (favTabs.length && spaceTabs.length) {
+  const spaceFolders = (state.folders || []).filter(f => f.space === state.activeSpace);
+  const folderIdSet = new Set(spaceFolders.map(f => f.id));
+  const rootFolders = spaceFolders.filter(f => !f.parentId || !folderIdSet.has(f.parentId));
+  const topLevelTabs = spaceTabs.filter(t => !(t.pinned && t.folderId && folderIdSet.has(t.folderId)));
+
+  if (favTabs.length && (rootFolders.length || topLevelTabs.length)) {
+    const sep = document.createElement('div');
+    sep.className = 'top-tab-fav-sep';
+    strip.appendChild(sep);
+  }
+
+  for (const folder of rootFolders) {
+    strip.appendChild(createTopFolderPill(folder, visibleIds, spaceFolders, spaceTabs));
+  }
+
+  if (rootFolders.length && topLevelTabs.length) {
     const sep = document.createElement('div');
     sep.className = 'top-tab-fav-sep';
     strip.appendChild(sep);
   }
 
   const orderedSpaceTabs = [
-    ...spaceTabs.filter(t => t.pinned),
-    ...spaceTabs.filter(t => !t.pinned)
+    ...topLevelTabs.filter(t => t.pinned),
+    ...topLevelTabs.filter(t => !t.pinned)
   ];
   const renderedTop = new Set();
   for (const tab of orderedSpaceTabs) {

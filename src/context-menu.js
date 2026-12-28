@@ -16,8 +16,31 @@ const SPACE_EMOJI_PRESETS = [
   '☕', '🌙', '🌊', '🦊', '🐱', '🎵', '📌', '🛡️'
 ];
 
+function ensureCtxBackdropBound(backdrop) {
+  if (!backdrop || backdrop.dataset.bound) return;
+  backdrop.dataset.bound = 'true';
+  backdrop.addEventListener('mousedown', () => {
+    hideContextMenu();
+    hidePageContextMenu();
+  });
+  backdrop.addEventListener('click', () => {
+    hideContextMenu();
+    hidePageContextMenu();
+  });
+  backdrop.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    hideContextMenu();
+    hidePageContextMenu();
+  });
+}
+
 function showContextMenu(e, tabId, folderId = null) {
   if (typeof hidePageContextMenu === 'function') hidePageContextMenu();
+  const backdrop = document.getElementById('page-ctx-backdrop');
+  if (backdrop) {
+    ensureCtxBackdropBound(backdrop);
+    backdrop.classList.add('show');
+  }
   contextTabId = tabId;
   contextFolderId = folderId;
   lastContextMenuPoint = { x: e.clientX, y: e.clientY };
@@ -183,6 +206,11 @@ function hideContextMenu() {
   if (menu) menu.classList.remove('show');
   contextTabId = null;
   contextFolderId = null;
+  const pageMenu = document.getElementById('page-context-menu');
+  const backdrop = document.getElementById('page-ctx-backdrop');
+  if (backdrop && (!pageMenu || !pageMenu.classList.contains('show'))) {
+    backdrop.classList.remove('show');
+  }
 }
 
 // =============================================
@@ -220,7 +248,9 @@ function hidePageContextMenu() {
     menu.classList.remove('show');
     menu.replaceChildren();
   }
-  if (backdrop) backdrop.classList.remove('show');
+  if (backdrop && !document.getElementById('context-menu')?.classList.contains('show')) {
+    backdrop.classList.remove('show');
+  }
   if (pageCtxKeyHandler) {
     document.removeEventListener('keydown', pageCtxKeyHandler, true);
     pageCtxKeyHandler = null;
@@ -236,14 +266,7 @@ function showPageContextMenu(payload) {
   hideContextMenu();
   hidePageContextMenu();
 
-  if (!backdrop.dataset.bound) {
-    backdrop.dataset.bound = 'true';
-    backdrop.addEventListener('click', () => hidePageContextMenu());
-    backdrop.addEventListener('contextmenu', e => {
-      e.preventDefault();
-      hidePageContextMenu();
-    });
-  }
+  ensureCtxBackdropBound(backdrop);
 
   const sendCmd = (action, extra = {}) => {
     window.api.invoke('page-context-command', { action, guestId: payload.guestId, ...extra }).catch(() => {});
