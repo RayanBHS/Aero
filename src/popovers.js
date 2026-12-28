@@ -234,16 +234,59 @@ function renderDownloadsPanel() {
       const folderBtn = document.createElement('button');
       folderBtn.className = 'download-action-btn';
       folderBtn.title = 'Afficher dans le dossier';
+      folderBtn.setAttribute('aria-label', 'Afficher dans le dossier');
       folderBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
       folderBtn.addEventListener('click', e => {
         e.stopPropagation();
         window.api.send('show-download-in-folder', dl.id);
       });
       actions.appendChild(folderBtn);
-    } else if (dl.state === 'cancelled') {
-      status.innerText = 'Annulé';
-    } else if (dl.state === 'interrupted') {
-      status.innerText = 'Échoué';
+
+      const delFileBtn = document.createElement('button');
+      delFileBtn.className = 'download-action-btn download-action-btn--danger';
+      delFileBtn.dataset.dlAction = 'delete-file';
+      delFileBtn.title = 'Supprimer le fichier téléchargé';
+      delFileBtn.setAttribute('aria-label', 'Supprimer le fichier téléchargé');
+      delFileBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+      delFileBtn.addEventListener('click', async e => {
+        e.stopPropagation();
+        const res = await window.api.invoke('delete-download-file', dl.id).catch(() => null);
+        if (res?.ok) {
+          state.downloads = state.downloads.filter(x => x.id !== dl.id);
+          renderDownloadsPanel();
+          if (typeof showToast === 'function') showToast(res.deletedFile ? 'Fichier supprimé' : 'Entrée supprimée');
+        }
+      });
+      actions.appendChild(delFileBtn);
+
+      const rmEntryBtn = document.createElement('button');
+      rmEntryBtn.className = 'download-action-btn';
+      rmEntryBtn.dataset.dlAction = 'remove-entry';
+      rmEntryBtn.title = 'Retirer de la liste';
+      rmEntryBtn.setAttribute('aria-label', 'Retirer de la liste');
+      rmEntryBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      rmEntryBtn.addEventListener('click', async e => {
+        e.stopPropagation();
+        await window.api.invoke('remove-download-entry', dl.id).catch(() => null);
+        state.downloads = state.downloads.filter(x => x.id !== dl.id);
+        renderDownloadsPanel();
+      });
+      actions.appendChild(rmEntryBtn);
+    } else if (dl.state === 'cancelled' || dl.state === 'interrupted') {
+      status.innerText = dl.state === 'cancelled' ? 'Annulé' : 'Échoué';
+      const rmEntryBtn = document.createElement('button');
+      rmEntryBtn.className = 'download-action-btn';
+      rmEntryBtn.dataset.dlAction = 'remove-entry';
+      rmEntryBtn.title = 'Retirer de la liste';
+      rmEntryBtn.setAttribute('aria-label', 'Retirer de la liste');
+      rmEntryBtn.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      rmEntryBtn.addEventListener('click', async e => {
+        e.stopPropagation();
+        await window.api.invoke('remove-download-entry', dl.id).catch(() => null);
+        state.downloads = state.downloads.filter(x => x.id !== dl.id);
+        renderDownloadsPanel();
+      });
+      actions.appendChild(rmEntryBtn);
     }
 
     info.appendChild(status);
@@ -302,5 +345,62 @@ function setupPermissionPrompt() {
   });
   window.api?.receive?.('permission-request', payload => {
     if (payload?.reqId) showPermissionPrompt(payload);
+  });
+}
+
+function syncDownloadsAutoPopupUI() {
+  const enabled = state.settings.downloadAutoOpenPopup !== false;
+  const chk = document.getElementById('setting-download-auto-popup');
+  if (chk) chk.checked = enabled;
+  const btn = document.getElementById('downloads-autopop-btn');
+  if (btn) {
+    btn.classList.toggle('is-muted', !enabled);
+    btn.setAttribute('aria-pressed', String(enabled));
+    btn.title = enabled
+      ? 'Popup automatique activée (cliquer pour masquer)'
+      : 'Popup automatique désactivée (cliquer pour activer)';
+  }
+}
+
+// =============================================
+// IN-APP AERO PDF DOWNLOAD CHOICE PROMPT
+// =============================================
+let activePdfDownloadPromptId = null;
+
+function showPdfDownloadPrompt({ promptId, filename = 'Document.pdf', host = '', totalBytes = 0 } = {}) {
+  const prompt = document.getElementById('pdf-download-prompt');
+  if (!prompt || !promptId) return;
+  activePdfDownloadPromptId = promptId;
+  const nameEl = document.getElementById('pdf-dl-prompt-name');
+  const metaEl = document.getElementById('pdf-dl-prompt-meta');
+  if (nameEl) nameEl.textContent = filename;
+  const parts = [];
+  if (host) parts.push(host);
+  if (totalBytes > 0 && typeof formatBytes === 'function') parts.push(formatBytes(totalBytes));
+  if (metaEl) metaEl.textContent = parts.length ? parts.join(' · ') : 'Ouvrir dans le lecteur intégré ou enregistrer sur le PC';
+  prompt.classList.remove('hidden');
+}
+
+function respondPdfDownloadPrompt(action = 'cancel') {
+  const prompt = document.getElementById('pdf-download-prompt');
+  const promptId = activePdfDownloadPromptId;
+  activePdfDownloadPromptId = null;
+  prompt?.classList.add('hidden');
+  if (promptId && window.api?.send) {
+    window.api.send('pdf-download-decision', { promptId, action });
+  }
+}
+
+function setupPdfDownloadPrompt() {
+  document.getElementById('pdf-dl-prompt-close')?.addEventListener('click', () => respondPdfDownloadPrompt('cancel'));
+  document.getElementById('pdf-dl-prompt-save')?.addEventListener('click', () => respondPdfDownloadPrompt('download'));
+  document.getElementById('pdf-dl-prompt-view')?.addEventListener('click', () => respondPdfDownloadPrompt('view'));
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && activePdfDownloadPromptId) {
+      respondPdfDownloadPrompt('cancel');
+    }
+  });
+  window.api?.receive?.('pdf-download-prompt', payload => {
+    if (payload?.promptId) showPdfDownloadPrompt(payload);
   });
 }

@@ -94,9 +94,23 @@ function syncSettingsVisualControls() {
 
   // 5. AI status & GitHub updater repo badge
   if (typeof syncAiSettingsUI === 'function') syncAiSettingsUI();
+  if (typeof syncDownloadsAutoPopupUI === 'function') syncDownloadsAutoPopupUI();
+  if (typeof refreshDownloadDirUI === 'function') refreshDownloadDirUI();
   const repoBadge = document.getElementById('settings-repo-badge');
   if (repoBadge) repoBadge.textContent = state.settings.updateRepo || 'RayanBHS/Aero';
   if (typeof updatePasswordsCountUI === 'function') updatePasswordsCountUI();
+}
+
+function refreshDownloadDirUI() {
+  const el = document.getElementById('settings-download-dir-val');
+  const resetBtn = document.getElementById('btn-reset-download-dir');
+  if (!el || !window.api?.invoke) return;
+  window.api.invoke('get-download-dir').then(info => {
+    if (!info || !info.path) return;
+    el.textContent = info.path;
+    el.title = info.path;
+    if (resetBtn) resetBtn.classList.toggle('hidden', !info.isCustom);
+  }).catch(() => {});
 }
 
 let latestUpdateInfo = null;
@@ -124,8 +138,13 @@ function applyUpdateInfoToUI(info) {
       if (info.availableVersion) badge.textContent = `v${info.availableVersion} dispo`;
       else if (info.latestElectron) badge.textContent = `Electron ${info.latestElectron} dispo`;
       else badge.textContent = 'Mise à jour dispo';
-    } else if (info.status === 'error') badge.textContent = 'Hors-ligne';
-    else badge.textContent = 'À jour';
+    } else if (info.status === 'error') {
+      if (info.errorKind === 'offline') badge.textContent = 'Hors-ligne';
+      else if (info.errorKind === 'not-found') badge.textContent = 'Fichier 404';
+      else if (info.errorKind === 'integrity') badge.textContent = 'Intégrité';
+      else badge.textContent = 'Erreur MàJ';
+    } else badge.textContent = 'À jour';
+    badge.title = info.message || '';
   }
   if (installBtn) installBtn.classList.toggle('hidden', info.status !== 'downloaded');
   if (checkBtn) checkBtn.disabled = info.status === 'checking' || info.status === 'downloading';
@@ -218,6 +237,7 @@ function applyUpdateInfoToUI(info) {
     else if (isDownloading) popAction.textContent = `Téléchargement ${pct}%`;
     else if (info.status === 'available' && info.isPackaged) popAction.textContent = 'Télécharger';
     else if (info.status === 'available') popAction.textContent = 'Voir les détails';
+    else if (info.status === 'error') popAction.textContent = 'Réessayer';
     else popAction.textContent = 'Paramètres';
   }
   if (popLater) {

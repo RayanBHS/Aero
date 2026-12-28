@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('pwaApi', {
   getPrinters: () => ipcRenderer.invoke('pwa-pdf-get-printers'),
   printPdf: payload => ipcRenderer.invoke('pwa-pdf-print-file', payload),
   savePdfFile: payload => ipcRenderer.invoke('pwa-pdf-save-file', payload),
+  downloadPdfFile: payload => ipcRenderer.invoke('pwa-pdf-download-file', payload),
   pickMergePdfs: () => ipcRenderer.invoke('pwa-pdf-pick-merge-files'),
   pickImageFile: () => ipcRenderer.invoke('pwa-pdf-pick-image-file'),
   getPathForFile: file => {

@@ -69,6 +69,8 @@ const options = {
   searchEngine: oneOf('google','duckduckgo','bing','qwant'),
   userAgent: oneOf('default','chrome','firefox','safari','iphone','googlebot'),
   peekEnabled: flag, autoPipEnabled: flag, tidyDownloadsEnabled: flag, fiveSecPreviewEnabled: flag,
+  downloadDir: v => v === '' || (text(v, 500) && !/[\x00-\x1f]/.test(v) && path.win32.isAbsolute(v)),
+  downloadAutoOpenPopup: flag,
   passwordsEnabled: flag,
   passwordWinHelloEnabled: flag,
   passwordWinHelloAutofill: flag,
@@ -221,8 +223,12 @@ function guard(ipc, getHost, isExtraHost = null) {
       } else if (channel.startsWith('save-')) {
         data = clean(channel.slice(5), data);
         if (!data) return;
-      } else if (channel.endsWith('-download') || channel === 'show-download-in-folder') {
+      } else if (channel.endsWith('-download') || channel === 'show-download-in-folder' || channel === 'delete-download-file' || channel === 'remove-download-entry') {
         if (!id(data)) return;
+      } else if (channel === 'clear-downloads' || channel === 'get-download-dir' || channel === 'pick-download-dir') {
+        if (data !== undefined) return;
+      } else if (channel === 'pdf-download-decision') {
+        if (!record(data) || !id(data.promptId) || !oneOf('view', 'download', 'cancel')(data.action)) return;
       } else if (channel === 'capture-rect') {
         if (!record(data) || !['x','y','width','height'].every(k => Number.isFinite(data[k]) && data[k] >= 0 && data[k] <= 10000) ||
             data.width < 2 || data.height < 2) return;
@@ -381,6 +387,9 @@ function guard(ipc, getHost, isExtraHost = null) {
         if (data.filePath !== undefined && data.filePath !== '' && (!text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || !/\.pdf$/i.test(data.filePath))) return;
         if (data.defaultName !== undefined && (!text(data.defaultName, 255) || /[\x00-\x1f]/.test(data.defaultName))) return;
         if (data.saveAs !== undefined && !flag(data.saveAs)) return;
+      } else if (channel === 'pdf-download-file') {
+        if (!record(data) || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > 150 * 1024 * 1024) return;
+        if (data.name !== undefined && (!text(data.name, 255) || /[\x00-\x1f]/.test(data.name))) return;
       } else if (channel === 'pdf-pick-merge-files' || channel === 'pdf-pick-image-file') {
         if (data !== undefined) return;
       } else if (channel === 'import-detect-browsers') {

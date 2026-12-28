@@ -23,12 +23,38 @@
 
       System::Call 'kernel32::GetCurrentProcessId() i .r8'
       StrCpy $aeroDoneFlag "$PLUGINSDIR\aero-done.flag"
-      StrCpy $aeroCustomUiActive "1"
 
-      Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Sta -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-splash.ps1" -ParentPid $8 -Version "${VERSION}" -IsUpdate $R9 -LogoPath "$PLUGINSDIR\aero-logo-white.png" -DoneFlag "$aeroDoneFlag"'
+      # Launch PowerShell WPF splash with CREATE_NO_WINDOW (0x08000000 = 134217728)
+      # so no console/Windows Terminal window ever flashes during install or update.
+      Push $0
+      Push $1
+      Push $2
+      Push $3
+      Push $4
+      Push $5
+      StrCpy $0 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Sta -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-splash.ps1" -ParentPid $8 -Version "${VERSION}" -IsUpdate $R9 -LogoPath "$PLUGINSDIR\aero-logo-white.png" -DoneFlag "$aeroDoneFlag"'
+      System::Call '*(i 68, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0, i 0) p .r1'
+      System::Call '*(p 0, p 0, i 0, i 0) p .r2'
+      System::Call 'kernel32::CreateProcessW(p 0, w r0, p 0, p 0, i 0, i 134217728, p 0, p 0, p r1, p r2) i .r3'
+      ${If} $3 != 0
+        System::Call '*$2(p .r4, p .r5)'
+        System::Call 'kernel32::CloseHandle(p r4)'
+        System::Call 'kernel32::CloseHandle(p r5)'
+        StrCpy $aeroCustomUiActive "1"
+      ${EndIf}
+      System::Free $1
+      System::Free $2
+      Pop $5
+      Pop $4
+      Pop $3
+      Pop $2
+      Pop $1
+      Pop $0
 
-      # Hide legacy SpiderBanner/grey progress bar while our OLED Aero window runs
-      SetSilent silent
+      ${If} $aeroCustomUiActive == "1"
+        # Hide legacy SpiderBanner/grey progress bar while our OLED Aero window runs
+        SetSilent silent
+      ${EndIf}
     ${EndIf}
   !endif
 !macroend

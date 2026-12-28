@@ -655,6 +655,9 @@ test('AeroCalcEngine évalue exactement les formules fx-92 / TI-83 sans eval et 
   assert.equal(calc.evaluateExpression('nCr(5,2)').exact, '10');
   assert.equal(calc.evaluateExpression('nPr(5,2)').exact, '20');
   assert.equal(calc.evaluateExpression('2x^2-3x+1', { x: 3 }).exact, '10');
+  assert.equal(calc.evaluateExpression('7⁴').value, 2401);
+  assert.equal(calc.evaluateExpression('2¹⁰').value, 1024);
+  assert.equal(calc.evaluateExpression('2⁻³').exact, '1/8');
 
   // Errors
   assert.equal(calc.evaluateExpression('1/0').error, 'Erreur Math');
@@ -1548,4 +1551,76 @@ test('AeroCalcEngine solves equations, polynomials, and linear systems', () => {
   const sNone = calc.solveLinearSystem([[1, 2, 3], [2, 4, 7]]);
   assert.equal(sNone.ok, true);
   assert.equal(sNone.kind, 'none');
+});
+
+test('security valide les réglages et IPC de téléchargement et de choix PDF', () => {
+  assert.deepEqual(
+    clean('settings', { downloadDir: 'C:\\Users\\test\\Downloads', downloadAutoOpenPopup: false }),
+    { downloadDir: 'C:\\Users\\test\\Downloads', downloadAutoOpenPopup: false }
+  );
+  assert.deepEqual(clean('settings', { downloadDir: '' }), { downloadDir: '' });
+  assert.deepEqual(clean('settings', { downloadDir: 'relative/path', downloadAutoOpenPopup: 'no' }), {});
+
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  const seen = [];
+  for (const ch of ['delete-download-file', 'remove-download-entry', 'pdf-download-decision']) {
+    g.on(ch, (_e, p) => seen.push([ch, p]));
+  }
+  for (const ch of ['clear-downloads', 'get-download-dir', 'pick-download-dir', 'pdf-download-file']) {
+    g.handle(ch, (_e, p) => seen.push([ch, p]));
+  }
+  const ev = { sender: host, senderFrame: host.mainFrame };
+  ipc.emit('delete-download-file', ev, 'dl_12345_abc');
+  ipc.emit('delete-download-file', ev, '../bad');
+  ipc.emit('remove-download-entry', ev, 'dl_12345_abc');
+  ipc.emit('clear-downloads', ev, undefined);
+  ipc.emit('clear-downloads', ev, { bad: true });
+  ipc.emit('get-download-dir', ev, undefined);
+  ipc.emit('pick-download-dir', ev, undefined);
+  ipc.emit('pdf-download-decision', ev, { promptId: 'pdfdl_123_abc', action: 'view' });
+  ipc.emit('pdf-download-decision', ev, { promptId: 'pdfdl_123_abc', action: 'download' });
+  ipc.emit('pdf-download-decision', ev, { promptId: 'pdfdl_123_abc', action: 'delete' });
+  ipc.emit('pdf-download-file', ev, { bytes: new Uint8Array([1, 2, 3]), name: 'cours.pdf' });
+  ipc.emit('pdf-download-file', ev, { bytes: new Uint8Array(0), name: 'vide.pdf' });
+  ipc.emit('pdf-download-file', ev, { bytes: new Uint8Array([1, 2]), name: 'bad\nname.pdf' });
+
+  assert.deepEqual(seen.map(x => x[0]), [
+    'delete-download-file',
+    'remove-download-entry',
+    'clear-downloads',
+    'get-download-dir',
+    'pick-download-dir',
+    'pdf-download-decision',
+    'pdf-download-decision',
+    'pdf-download-file'
+  ]);
+});
+
+test('Les artifactName NSIS et portable sont sans espace pour correspondre à latest.yml et GitHub Releases', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  const nsisName = pkg?.build?.nsis?.artifactName;
+  const portableName = pkg?.build?.portable?.artifactName;
+  for (const [label, val] of [['nsis.artifactName', nsisName], ['portable.artifactName', portableName]]) {
+    assert.equal(typeof val, 'string', `${label} doit être défini`);
+    assert.ok(val.includes('${version}'), `${label} doit inclure \${version}`);
+    assert.ok(val.includes('${ext}'), `${label} doit inclure \${ext}`);
+    assert.equal(/\s/.test(val), false, `${label} ne doit contenir aucun espace`);
+  }
+});
+
+test('L’installateur NSIS lance le splash PowerShell sans fenêtre console ni icône barre des tâches', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const nsh = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsh'), 'utf8');
+  const ps1 = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer-splash.ps1'), 'utf8');
+  assert.ok(nsh.includes('CreateProcessW'), 'installer.nsh doit utiliser CreateProcessW');
+  assert.ok(nsh.includes('134217728'), 'installer.nsh doit passer CREATE_NO_WINDOW (0x08000000 = 134217728)');
+  assert.equal(nsh.includes('Exec \'"$SYSDIR\\WindowsPowerShell'), false, 'installer.nsh ne doit pas lancer PowerShell via Exec');
+  assert.ok(ps1.includes('ShowInTaskbar="False"'), 'installer-splash.ps1 doit masquer le splash dans la barre des tâches');
+  assert.ok(ps1.includes('$window.Icon'), 'installer-splash.ps1 doit définir $window.Icon');
 });

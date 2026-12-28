@@ -48,6 +48,8 @@ let state = {
     peekEnabled: true,
     autoPipEnabled: true,
     tidyDownloadsEnabled: true,
+    downloadDir: '',
+    downloadAutoOpenPopup: true,
     fiveSecPreviewEnabled: true,
     passwordsEnabled: true,
     passwordWinHelloEnabled: true,

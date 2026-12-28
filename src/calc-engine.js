@@ -77,6 +77,12 @@
     return rad;
   }
 
+  const SUP_TO_ASCII = {
+    '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+    '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+    '⁻': '-', '⁺': '+', 'ˣ': 'x', 'ⁿ': 'n', '⁽': '(', '⁾': ')'
+  };
+
   function normalizeSource(raw) {
     return String(raw || '')
       .replace(/\s+/g, '')
@@ -88,8 +94,12 @@
       .replace(/∛/g, 'cbrt')
       .replace(/Rép/gi, 'ans')
       .replace(/Ans/gi, 'ans')
-      .replace(/²/g, '^2')
-      .replace(/³/g, '^3')
+      .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ˣⁿ⁽⁾]+/g, run => {
+        let plain = '';
+        for (const ch of run) plain += SUP_TO_ASCII[ch] || '';
+        if (!plain) return '';
+        return plain.length === 1 && /[0-9a-zA-Z]/.test(plain) ? `^${plain}` : `^(${plain})`;
+      })
       .replace(/,/g, ',');
   }
 

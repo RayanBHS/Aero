@@ -74,6 +74,9 @@ let blockPatterns = new Set();
 let adBlockerEnabled = initialSettings?.adBlockerEnabled !== false;
 let adBlockerLevel = initialSettings?.adBlockerLevel || 'standard';
 let tidyDownloadsEnabled = initialSettings?.tidyDownloadsEnabled === true;
+let customDownloadDir = (typeof initialSettings?.downloadDir === 'string' && initialSettings.downloadDir && path.win32.isAbsolute(initialSettings.downloadDir))
+  ? initialSettings.downloadDir
+  : '';
 let aiConfig = {
   provider: initialSettings?.aiProvider || (initialSettings?.aiEndpoint ? 'custom' : 'gemini'),
   endpoint: initialSettings?.aiEndpoint || '',
@@ -903,6 +906,127 @@ function syncAdBlockerAllSessions() {
 // =============================================
 let downloads = [];
 const activeDownloads = new Map();
+const pendingPdfDownloads = new Map();
+
+const MIME_EXT_MAP = {
+  'application/pdf': '.pdf',
+  'application/x-pdf': '.pdf',
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/svg+xml': '.svg',
+  'application/zip': '.zip',
+  'application/x-zip-compressed': '.zip',
+  'application/x-rar-compressed': '.rar',
+  'application/x-7z-compressed': '.7z',
+  'application/json': '.json',
+  'text/plain': '.txt',
+  'text/csv': '.csv',
+  'text/html': '.html',
+  'audio/mpeg': '.mp3',
+  'audio/wav': '.wav',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.ms-excel': '.xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+  'application/x-msdownload': '.exe'
+};
+
+const GENERIC_STEMS = /^(file|download|telechargement|unnamed|untitled|index|get|attachment|blob|document|pdf)$/i;
+
+function getDownloadDir() {
+  if (customDownloadDir && path.win32.isAbsolute(customDownloadDir)) {
+    try {
+      if (fs.existsSync(customDownloadDir) && fs.statSync(customDownloadDir).isDirectory()) {
+        return customDownloadDir;
+      }
+    } catch {}
+  }
+  return app.getPath('downloads');
+}
+
+function resolveUniqueSavePath(dir, rawFilename) {
+  const safeName = security.safeFilename(rawFilename);
+  const ext = path.extname(safeName);
+  const stem = path.basename(safeName, ext) || 'telechargement';
+  let candidate = path.join(dir, `${stem}${ext}`);
+  let n = 1;
+  while (fs.existsSync(candidate) && n < 1000) {
+    candidate = path.join(dir, `${stem} (${n})${ext}`);
+    n++;
+  }
+  return candidate;
+}
+
+function isGenericFilename(name) {
+  if (!name || typeof name !== 'string') return true;
+  const trimmed = name.trim();
+  if (!trimmed) return true;
+  const ext = path.extname(trimmed);
+  const stem = path.basename(trimmed, ext).trim();
+  return !stem || GENERIC_STEMS.test(stem);
+}
+
+function inferExtFromMime(mime) {
+  const key = String(mime || '').split(';')[0].trim().toLowerCase();
+  return MIME_EXT_MAP[key] || '';
+}
+
+function extractFilenameFromUrlChain(urlChain) {
+  if (!Array.isArray(urlChain)) return '';
+  for (let i = urlChain.length - 1; i >= 0; i--) {
+    const rawUrl = urlChain[i];
+    if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) continue;
+    try {
+      const u = new URL(rawUrl);
+      const qName = u.searchParams.get('filename') || u.searchParams.get('file') || u.searchParams.get('name');
+      if (qName && !isGenericFilename(qName)) {
+        const cleanQ = security.safeFilename(qName);
+        if (!isGenericFilename(cleanQ)) return cleanQ;
+      }
+      const parts = u.pathname.split('/').filter(Boolean);
+      for (let j = parts.length - 1; j >= 0; j--) {
+        let seg = parts[j];
+        try { seg = decodeURIComponent(seg); } catch {}
+        if (!seg || isGenericFilename(seg)) continue;
+        if (/\.[a-z0-9]{2,6}$/i.test(seg) || seg.length >= 4) {
+          const cleanSeg = security.safeFilename(seg);
+          if (!isGenericFilename(cleanSeg)) return cleanSeg;
+        }
+      }
+    } catch {}
+  }
+  return '';
+}
+
+function resolveDownloadFilename(item) {
+  const rawName = String(item.getFilename() || '').trim();
+  const mime = String(item.getMimeType() || '').trim();
+  let chosen = rawName;
+  if (isGenericFilename(chosen)) {
+    const fromUrl = extractFilenameFromUrlChain(typeof item.getURLChain === 'function' ? item.getURLChain() : [item.getURL?.()]);
+    if (fromUrl) chosen = fromUrl;
+  }
+  if (!chosen || chosen === 'telechargement') {
+    chosen = /^application\/(?:x-)?pdf\b/i.test(mime) ? 'Document.pdf' : 'telechargement';
+  }
+  const hasExt = Boolean(path.extname(chosen));
+  if (!hasExt) {
+    const inferred = inferExtFromMime(mime);
+    if (inferred) chosen += inferred;
+  }
+  const finalName = tidyDownloadsEnabled ? tidyFilename(chosen) : security.safeFilename(chosen);
+  if (isGenericFilename(finalName) && !isGenericFilename(chosen)) {
+    return security.safeFilename(chosen);
+  }
+  return finalName;
+}
 
 function tidyFilename(name) {
   const ext = path.extname(name);
@@ -913,26 +1037,113 @@ function tidyFilename(name) {
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (stem.length >= 3) {
+  if (stem.length >= 3 && !GENERIC_STEMS.test(stem)) {
     stem = stem.charAt(0).toUpperCase() + stem.slice(1);
     return security.safeFilename(stem + ext);
   }
   return security.safeFilename(name);
 }
 
+function moveFileSafe(src, dest) {
+  try {
+    fs.renameSync(src, dest);
+  } catch {
+    fs.copyFileSync(src, dest);
+    try { fs.unlinkSync(src); } catch {}
+  }
+}
+
+function attachDownloadTracking(item, downloadState, downloadId, { onCompleteOverride } = {}) {
+  let lastUpdate = 0;
+  item.on('updated', (_ev, state) => {
+    const paused = item.isPaused();
+    if (state === 'progressing' && paused === downloadState.paused && Date.now() - lastUpdate < 250) return;
+    lastUpdate = Date.now();
+    downloadState.paused = paused;
+    if (state === 'interrupted') {
+      downloadState.state = 'interrupted';
+    } else if (state === 'progressing') {
+      downloadState.state = 'progressing';
+      downloadState.receivedBytes = item.getReceivedBytes();
+      downloadState.totalBytes = item.getTotalBytes();
+    }
+    sendDownloadUpdate(downloadState);
+  });
+
+  item.once('done', (_ev, state) => {
+    downloadState.paused = false;
+    downloadState.state = state;
+    downloadState.receivedBytes = item.getReceivedBytes();
+    if (typeof onCompleteOverride === 'function') {
+      onCompleteOverride(state);
+    } else {
+      downloadState.savePath = item.getSavePath();
+      if (downloadState.savePath) downloadState.filename = path.basename(downloadState.savePath);
+    }
+    activeDownloads.delete(downloadId);
+    sendDownloadUpdate(downloadState);
+    saveDownloadsToDisk();
+  });
+}
+
 function attachDownloadTrackerToSession(ses) {
   ses.on('will-download', (event, item, webContents) => {
     if (!guests.has(webContents)) return event.preventDefault();
     activity.download(webContents, item);
-    const rawName = item.getFilename();
-    const filename = tidyDownloadsEnabled ? tidyFilename(rawName) : security.safeFilename(rawName);
-    item.setSaveDialogOptions({defaultPath: path.join(app.getPath('downloads'), filename)});
+    const filename = resolveDownloadFilename(item);
+    const mime = String(item.getMimeType() || '').trim();
+    const isPdf = /^application\/(?:x-)?pdf\b/i.test(mime) || /\.pdf$/i.test(filename);
+
+    if (isPdf && mainWindow && !mainWindow.isDestroyed()) {
+      const promptId = 'pdfdl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+      const pdfName = /\.pdf$/i.test(filename) ? filename : `${filename}.pdf`;
+      const tempPath = path.join(os.tmpdir(), `aero-pdf-pending-${promptId}.pdf`);
+      item.setSavePath(tempPath);
+      try { item.pause(); } catch {}
+
+      let host = '';
+      try { host = new URL(item.getURL()).hostname || ''; } catch {}
+
+      const entry = {
+        promptId,
+        item,
+        webContents,
+        tempPath,
+        filename: pdfName,
+        url: item.getURL(),
+        totalBytes: item.getTotalBytes(),
+        decided: false,
+        doneState: null
+      };
+      pendingPdfDownloads.set(promptId, entry);
+
+      item.once('done', (_ev, st) => {
+        entry.doneState = st;
+        if (!entry.decided) {
+          pendingPdfDownloads.delete(promptId);
+          try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
+        }
+      });
+
+      mainWindow.webContents.send('pdf-download-prompt', {
+        promptId,
+        filename: pdfName,
+        host,
+        totalBytes: entry.totalBytes
+      });
+      return;
+    }
+
+    const saveDir = getDownloadDir();
+    const savePath = resolveUniqueSavePath(saveDir, filename);
+    const finalName = path.basename(savePath);
+    item.setSavePath(savePath);
 
     const downloadId = 'dl_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5);
     const downloadState = {
       id: downloadId,
-      filename: filename,
-      savePath: '',
+      filename: finalName,
+      savePath,
       totalBytes: item.getTotalBytes(),
       receivedBytes: 0,
       paused: false,
@@ -942,33 +1153,7 @@ function attachDownloadTrackerToSession(ses) {
     downloads.unshift(downloadState);
     activeDownloads.set(downloadId, item);
     sendDownloadUpdate(downloadState);
-
-    let lastUpdate = 0;
-    item.on('updated', (event, state) => {
-      const paused = item.isPaused();
-      if (state === 'progressing' && paused === downloadState.paused && Date.now() - lastUpdate < 250) return;
-      lastUpdate = Date.now();
-      downloadState.paused = paused;
-      if (state === 'interrupted') {
-        downloadState.state = 'interrupted';
-      } else if (state === 'progressing') {
-        downloadState.state = 'progressing';
-        downloadState.receivedBytes = item.getReceivedBytes();
-        downloadState.totalBytes = item.getTotalBytes();
-      }
-      sendDownloadUpdate(downloadState);
-    });
-
-    item.once('done', (event, state) => {
-      downloadState.paused = false;
-      downloadState.state = state;
-      downloadState.savePath = item.getSavePath();
-      if (downloadState.savePath) downloadState.filename = path.basename(downloadState.savePath);
-      downloadState.receivedBytes = item.getReceivedBytes();
-      activeDownloads.delete(downloadId);
-      sendDownloadUpdate(downloadState);
-      saveDownloadsToDisk();
-    });
+    attachDownloadTracking(item, downloadState, downloadId);
   });
 }
 
@@ -1545,6 +1730,9 @@ ipcMain.on('save-settings', (_event, data) => {
     if (adBlockerLevel !== prevAdLevel) clearHostBlockCache();
     if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel) syncAdBlockerAllSessions();
     if (typeof data.tidyDownloadsEnabled !== 'undefined') tidyDownloadsEnabled = data.tidyDownloadsEnabled;
+    if (typeof data.downloadDir === 'string') {
+      customDownloadDir = (data.downloadDir && path.win32.isAbsolute(data.downloadDir)) ? data.downloadDir : '';
+    }
     if (typeof data.aiProvider === 'string') aiConfig.provider = data.aiProvider;
     if (typeof data.aiEndpoint !== 'undefined') aiConfig.endpoint = data.aiEndpoint;
     if (typeof data.aiModel !== 'undefined') aiConfig.model = data.aiModel;
@@ -1581,6 +1769,9 @@ function applyLoadedSettings(settings) {
   if (adBlockerLevel !== prevAdLevel) clearHostBlockCache();
   if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel) syncAdBlockerAllSessions();
   if (typeof settings.tidyDownloadsEnabled !== 'undefined') tidyDownloadsEnabled = settings.tidyDownloadsEnabled;
+  if (typeof settings.downloadDir === 'string') {
+    customDownloadDir = (settings.downloadDir && path.win32.isAbsolute(settings.downloadDir)) ? settings.downloadDir : '';
+  }
   if (typeof settings.aiProvider === 'string') aiConfig.provider = settings.aiProvider;
   if (typeof settings.aiEndpoint !== 'undefined') aiConfig.endpoint = settings.aiEndpoint;
   if (typeof settings.aiModel !== 'undefined') aiConfig.model = settings.aiModel;
@@ -1673,6 +1864,161 @@ ipcMain.handle('load-downloads', async () => {
   await downloadsReadyPromise;
   return downloads;
 });
+
+ipcMain.handle('get-download-dir', () => ({
+  path: getDownloadDir(),
+  defaultPath: app.getPath('downloads'),
+  isCustom: Boolean(customDownloadDir && path.win32.isAbsolute(customDownloadDir))
+}));
+
+ipcMain.handle('pick-download-dir', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choisir le dossier de téléchargement',
+    defaultPath: getDownloadDir(),
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (res.canceled || !res.filePaths?.[0]) return { canceled: true };
+  return { canceled: false, path: res.filePaths[0] };
+});
+
+ipcMain.handle('delete-download-file', async (_event, id) => {
+  const file = completedFile(id);
+  if (file) {
+    try { await fs.promises.unlink(file); } catch (err) {
+      if (err && err.code !== 'ENOENT') return { ok: false, error: 'unlink-failed' };
+    }
+  }
+  downloads = downloads.filter(item => item.id !== id);
+  saveDownloadsToDisk();
+  return { ok: true, id, deletedFile: Boolean(file) };
+});
+
+ipcMain.handle('remove-download-entry', (_event, id) => {
+  downloads = downloads.filter(item => item.id !== id);
+  saveDownloadsToDisk();
+  return { ok: true, id };
+});
+
+ipcMain.handle('clear-downloads', () => {
+  downloads = downloads.filter(item => item.state === 'progressing');
+  saveDownloadsToDisk();
+  return { ok: true, list: downloads };
+});
+
+ipcMain.on('pdf-download-decision', (_event, data) => {
+  const { promptId, action } = data;
+  const entry = pendingPdfDownloads.get(promptId);
+  if (!entry || entry.decided) return;
+  entry.decided = true;
+  pendingPdfDownloads.delete(promptId);
+
+  const { item, tempPath, filename, url, webContents } = entry;
+  const cleanupTemp = () => {
+    try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
+  };
+
+  if (action === 'cancel') {
+    try { item.cancel(); } catch {}
+    cleanupTemp();
+    return;
+  }
+
+  if (action === 'view') {
+    const finishView = async st => {
+      try {
+        if (st === 'completed' && fs.existsSync(tempPath)) {
+          const buf = await fs.promises.readFile(tempPath);
+          if (buf.byteLength > 4 && buf.byteLength <= PDF_MAX_BYTES && hasPdfMagicBytes(buf)) {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('open-pdf-data', {
+                guestId: webContents && !webContents.isDestroyed() ? webContents.id : 0,
+                url,
+                name: filename,
+                bytes: new Uint8Array(buf)
+              });
+            }
+          }
+        }
+      } catch {}
+      cleanupTemp();
+    };
+    if (entry.doneState) finishView(entry.doneState);
+    else {
+      item.once('done', (_ev, st) => finishView(st));
+      try { item.resume(); } catch {}
+    }
+    return;
+  }
+
+  // action === 'download'
+  const destPath = resolveUniqueSavePath(getDownloadDir(), filename);
+  const finalName = path.basename(destPath);
+  const downloadId = 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  const downloadState = {
+    id: downloadId,
+    filename: finalName,
+    savePath: destPath,
+    totalBytes: entry.totalBytes,
+    receivedBytes: item.getReceivedBytes?.() || 0,
+    paused: false,
+    state: 'progressing',
+    startTime: Date.now()
+  };
+  downloads.unshift(downloadState);
+  activeDownloads.set(downloadId, item);
+  sendDownloadUpdate(downloadState);
+
+  const finalizeMove = st => {
+    if (st === 'completed' && fs.existsSync(tempPath)) {
+      try {
+        moveFileSafe(tempPath, destPath);
+        downloadState.savePath = destPath;
+        downloadState.filename = finalName;
+      } catch {
+        downloadState.state = 'interrupted';
+        cleanupTemp();
+      }
+    } else {
+      cleanupTemp();
+    }
+  };
+
+  if (entry.doneState) {
+    downloadState.state = entry.doneState;
+    downloadState.receivedBytes = item.getReceivedBytes?.() || 0;
+    finalizeMove(entry.doneState);
+    activeDownloads.delete(downloadId);
+    sendDownloadUpdate(downloadState);
+    saveDownloadsToDisk();
+  } else {
+    attachDownloadTracking(item, downloadState, downloadId, { onCompleteOverride: finalizeMove });
+    try { item.resume(); } catch {}
+  }
+});
+
+async function savePdfBytesToDownloads(data) {
+  let rawName = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : 'Document.pdf';
+  rawName = security.safeFilename(rawName);
+  if (!/\.pdf$/i.test(rawName)) rawName = `${rawName}.pdf`;
+  const destPath = resolveUniqueSavePath(getDownloadDir(), rawName);
+  const finalName = path.basename(destPath);
+  await fs.promises.writeFile(destPath, Buffer.from(data.bytes));
+  const downloadId = 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  const entry = {
+    id: downloadId,
+    filename: finalName,
+    savePath: destPath,
+    totalBytes: data.bytes.byteLength,
+    receivedBytes: data.bytes.byteLength,
+    paused: false,
+    state: 'completed',
+    startTime: Date.now()
+  };
+  downloads.unshift(entry);
+  saveDownloadsToDisk();
+  sendDownloadUpdate(entry);
+  return { ok: true, path: destPath, name: finalName };
+}
 
 // Tabs, Spaces, Folders, Boosts, Notes IPC handlers
 ipcMain.on('save-tabs', (_event, data) => {
@@ -3465,8 +3811,29 @@ const updateState = {
   availableVersion: null,
   latestElectron: null,
   progress: 0,
+  errorKind: '',
   message: ''
 };
+let lastAppliedFeedRepo = null;
+
+function classifyUpdateError(err) {
+  const raw = String(err?.message || err || '').trim();
+  const code = String(err?.code || '').trim();
+  const combined = `${code} ${raw}`;
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION_|timeout/i.test(combined)) {
+    return { kind: 'offline', message: 'Serveur de mise à jour injoignable (hors-ligne)' };
+  }
+  if (/\b404\b|Not Found/i.test(combined)) {
+    return { kind: 'not-found', message: 'Fichier de mise à jour introuvable sur GitHub (HTTP 404)' };
+  }
+  if (/sha512|checksum|integrity|blockmap/i.test(combined)) {
+    return { kind: 'integrity', message: 'Vérification d’intégrité échouée' };
+  }
+  return {
+    kind: 'error',
+    message: raw ? `Erreur de mise à jour : ${raw.slice(0, 140)}` : 'Erreur de mise à jour'
+  };
+}
 
 function broadcastUpdateState() {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -3506,9 +3873,14 @@ function fetchJson(url) {
 function applyUpdaterFeed() {
   const targetRepo = updateRepo || DEFAULT_UPDATE_REPO;
   if (!autoUpdater || !targetRepo || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(targetRepo)) return;
+  const shouldSet = targetRepo !== DEFAULT_UPDATE_REPO
+    ? lastAppliedFeedRepo !== targetRepo
+    : (lastAppliedFeedRepo !== null && lastAppliedFeedRepo !== targetRepo);
+  if (!shouldSet) return;
   const [owner, repo] = targetRepo.split('/');
   try {
     autoUpdater.setFeedURL({ provider: 'github', owner, repo });
+    lastAppliedFeedRepo = targetRepo;
   } catch {}
 }
 
@@ -3524,6 +3896,7 @@ function getAutoUpdater() {
 
     autoUpdater.on('checking-for-update', () => {
       updateState.status = 'checking';
+      updateState.errorKind = '';
       updateState.message = '';
       broadcastUpdateState();
     });
@@ -3531,6 +3904,7 @@ function getAutoUpdater() {
       updateState.status = 'available';
       updateState.availableVersion = info?.version || null;
       updateState.progress = 0;
+      updateState.errorKind = '';
       updateState.message = '';
       broadcastUpdateState();
     });
@@ -3538,24 +3912,29 @@ function getAutoUpdater() {
       updateState.status = 'up-to-date';
       updateState.availableVersion = null;
       updateState.progress = 0;
+      updateState.errorKind = '';
       updateState.message = '';
       broadcastUpdateState();
     });
     autoUpdater.on('download-progress', progressObj => {
       updateState.status = 'downloading';
       updateState.progress = Math.max(0, Math.min(100, Math.round(progressObj?.percent || 0)));
+      updateState.errorKind = '';
       broadcastUpdateState();
     });
     autoUpdater.on('update-downloaded', info => {
       updateState.status = 'downloaded';
       updateState.availableVersion = info?.version || updateState.availableVersion;
       updateState.progress = 100;
+      updateState.errorKind = '';
       updateState.message = '';
       broadcastUpdateState();
     });
     autoUpdater.on('error', err => {
+      const classified = classifyUpdateError(err);
       updateState.status = 'error';
-      updateState.message = err?.message || 'Erreur de mise à jour';
+      updateState.errorKind = classified.kind;
+      updateState.message = classified.message;
       broadcastUpdateState();
     });
   }
@@ -3563,16 +3942,38 @@ function getAutoUpdater() {
 }
 
 async function checkForBrowserUpdates(manual = false) {
+  if (updateState.status === 'checking' || updateState.status === 'downloading' || updateState.status === 'downloaded') {
+    return { ...updateState };
+  }
   if (app.isPackaged) {
     const updater = getAutoUpdater();
     if (!updater) return { ...updateState };
+    if (manual && updateState.status === 'available' && updateState.availableVersion) {
+      updateState.status = 'downloading';
+      updateState.progress = 0;
+      updateState.errorKind = '';
+      updateState.message = '';
+      broadcastUpdateState();
+      updater.downloadUpdate().catch(() => {});
+      return { ...updateState };
+    }
     try {
       updater.autoDownload = autoUpdateEnabled || manual;
       applyUpdaterFeed();
-      await updater.checkForUpdates();
+      const result = await updater.checkForUpdates();
+      if (result && result.downloadPromise) {
+        result.downloadPromise.catch(() => {});
+        if (updateState.status === 'available') {
+          updateState.status = 'downloading';
+          updateState.progress = 0;
+          broadcastUpdateState();
+        }
+      }
     } catch (err) {
+      const classified = classifyUpdateError(err);
       updateState.status = 'error';
-      updateState.message = err?.message || 'Serveur de mise à jour injoignable';
+      updateState.errorKind = classified.kind;
+      updateState.message = classified.message;
       broadcastUpdateState();
     }
     return { ...updateState };
@@ -3580,6 +3981,7 @@ async function checkForBrowserUpdates(manual = false) {
 
   // Dev mode: only triggered manually, queries official npm registry (+ optional GitHub repo)
   updateState.status = 'checking';
+  updateState.errorKind = '';
   updateState.message = '';
   broadcastUpdateState();
   try {
@@ -3601,9 +4003,11 @@ async function checkForBrowserUpdates(manual = false) {
     }
     const electronNewer = updateState.latestElectron && compareSemver(updateState.latestElectron, updateState.electronVersion) > 0;
     updateState.status = (ghNewer || electronNewer) ? 'available' : 'up-to-date';
-  } catch {
+  } catch (err) {
+    const classified = classifyUpdateError(err);
     updateState.status = 'error';
-    updateState.message = 'Serveur de mise à jour injoignable';
+    updateState.errorKind = classified.kind;
+    updateState.message = classified.message;
   }
   broadcastUpdateState();
   return { ...updateState };
@@ -3611,9 +4015,12 @@ async function checkForBrowserUpdates(manual = false) {
 
 ipcMain.handle('get-update-info', () => ({ ...updateState }));
 ipcMain.handle('check-for-updates', () => checkForBrowserUpdates(true));
-ipcMain.handle('install-update', () => {
+ipcMain.handle('install-update', async () => {
   const updater = app.isPackaged ? getAutoUpdater() : null;
   if (updater && updateState.status === 'downloaded') {
+    if (writes.size) {
+      await Promise.all([...writes.values()]).catch(() => {});
+    }
     setImmediate(() => updater.quitAndInstall(false, true));
     return { installing: true };
   }
@@ -4626,6 +5033,10 @@ ipcMain.handle('pdf-read-file', (_event, data) => readLocalPdfFile(data.filePath
 ipcMain.handle('pdf-get-printers', () => getPrintersForWindow(mainWindow));
 ipcMain.handle('pdf-print-file', (_event, data) => printPdfDocument(data));
 ipcMain.handle('pdf-save-file', (_event, data) => savePdfFileForWindow(mainWindow, data));
+ipcMain.handle('pdf-download-file', async (_event, data) => {
+  try { return await savePdfBytesToDownloads(data); }
+  catch (err) { return { ok: false, error: err?.message || 'write-failed' }; }
+});
 ipcMain.handle('pdf-pick-merge-files', () => pickMergePdfsForWindow(mainWindow));
 ipcMain.handle('pdf-pick-image-file', () => pickImageForPdfWindow(mainWindow));
 
@@ -5019,6 +5430,16 @@ nativeIPC.handle('pwa-pdf-save-file', async (event, data) => {
     return { ok: false, error: 'invalid-path' };
   }
   return savePdfFileForWindow(ctx.win, data);
+});
+
+nativeIPC.handle('pwa-pdf-download-file', async (event, data) => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'pdf') return { ok: false, error: 'unauthorized' };
+  if (!data || typeof data !== 'object' || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > PDF_MAX_BYTES) {
+    return { ok: false, error: 'invalid-payload' };
+  }
+  try { return await savePdfBytesToDownloads(data); }
+  catch (err) { return { ok: false, error: err?.message || 'write-failed' }; }
 });
 
 nativeIPC.handle('pwa-pdf-pick-merge-files', async event => {

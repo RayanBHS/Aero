@@ -47,7 +47,7 @@ $xaml = @"
         Background="Transparent"
         ResizeMode="NoResize"
         Topmost="True"
-        ShowInTaskbar="True">
+        ShowInTaskbar="False">
   <Grid Margin="18">
     <Border x:Name="Card"
             Background="#0A0A0D"
@@ -158,6 +158,7 @@ if ($LogoPath -and (Test-Path -LiteralPath $LogoPath)) {
     $bmp.EndInit()
     $bmp.Freeze()
     $logoImg.Source = $bmp
+    $window.Icon = $bmp
   } catch {}
 }
 

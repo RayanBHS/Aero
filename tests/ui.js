@@ -134,6 +134,12 @@ app.whenReady().then(async () => {
   let lastKeepActiveCall = null;
   ipcMain.handle('get-default-browser-status', () => ({ isDefault: false }));
   ipcMain.handle('set-default-browser', () => ({ ok: true, isDefault: false }));
+  ipcMain.handle('get-download-dir', () => ({ path: 'C:\\Users\\test\\Downloads', defaultPath: 'C:\\Users\\test\\Downloads', isCustom: false }));
+  ipcMain.handle('pick-download-dir', () => ({ canceled: true }));
+  ipcMain.handle('delete-download-file', (_, id) => ({ ok: true, id, deletedFile: true }));
+  ipcMain.handle('remove-download-entry', (_, id) => ({ ok: true, id }));
+  ipcMain.handle('clear-downloads', () => ({ ok: true, list: [] }));
+  ipcMain.handle('pdf-download-file', (_, data) => ({ ok: true, path: 'C:\\Users\\test\\Downloads\\' + (data?.name || 'Document.pdf'), name: data?.name || 'Document.pdf' }));
   ipcMain.handle('set-tab-keep-active', (_, data) => {
     lastKeepActiveCall = data;
     return { ok: true, enabled: Boolean(data?.enabled) };
@@ -2680,7 +2686,7 @@ app.whenReady().then(async () => {
     // Verify empty initial result (NO bogus 0!), real interactive <input>, fixed display height, live preview, and exact S⇔D
     const initialResult = calcSurface.querySelector('.fx-lcd-result').textContent;
     const exprInputEl = calcSurface.querySelector('.fx-expr-input');
-    const isRealInput = exprInputEl?.tagName === 'INPUT';
+    const isRealInput = Boolean(exprInputEl?.classList.contains('fx-math-field') && exprInputEl?.tabIndex === 0);
     const displayH0 = calcSurface.querySelector('.fx-display').getBoundingClientRect().height;
 
     const clickKey = txt => Array.from(calcSurface.querySelectorAll('.fx-key')).find(b => b.textContent === txt)?.click();
@@ -3833,13 +3839,53 @@ app.whenReady().then(async () => {
     pillActiveAfterSelect: true
   });
 
-  // Calculator Equation Solver UI (free quadratic + 2x2 linear system + '=' key + ² notation)
+  // Calculator Equation Solver UI (inline natural math powers & fractions + '=' key + 2x2 system)
   const eqCheck = await run(`(async () => {
     const tCalc = createNewTab('aero:calculatrice', false, state.activeSpace, 'Calculatrice');
     selectTab(tCalc.id);
     await new Promise(r => setTimeout(r, 150));
     const host = document.querySelector('#left-panel .aerologie-surface[data-app-id="calculatrice"]');
     const calcHasRep = Array.from(host?.querySelectorAll('.fx-key.is-ans') || []).some(b => b.textContent === 'Rép');
+
+    // Test power key glyph (no literal '^') and inline exponent in Calcul mode: 7⁴ = 2401
+    const powBtn = host?.querySelector('.fx-key.is-pow-key');
+    const hasPowGlyph = Boolean(powBtn?.querySelector('.fx-key-pow-glyph') && !powBtn.textContent.includes('^'));
+    const calcExprInp = host?.querySelector('.fx-expr-input');
+    calcExprInp.value = '';
+    calcExprInp.focus();
+    calcExprInp._mathField.insertText('7');
+    powBtn?.click();
+    calcExprInp._mathField.insertText('4');
+    const powInlineRendered = Boolean(
+      calcExprInp.querySelector('.fx-m-pow .fx-m-exp')?.textContent === '4' &&
+      !calcExprInp.textContent.includes('^')
+    );
+    Array.from(host?.querySelectorAll('.fx-key') || []).find(b => b.textContent === 'EXE')?.click();
+    const powResult = host?.querySelector('.fx-lcd-result')?.textContent;
+
+    // Test inline vertical fraction (NO floating composer popup!)
+    const fracBtn = host?.querySelector('.fx-key.is-frac-key');
+    const hasFracGlyph = Boolean(fracBtn?.querySelector('.fx-key-frac-glyph'));
+    calcExprInp.value = '';
+    calcExprInp.focus();
+    fracBtn?.click();
+    const noFloatingComposer = !host?.querySelector('.fx-frac-composer');
+    const fracInlineOpened = Boolean(calcExprInp.querySelector('.fx-m-frac'));
+    calcExprInp._mathField.insertText('3');
+    calcExprInp.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    calcExprInp._mathField.insertText('4');
+    const insertedFrac = calcExprInp.value;
+    const inlineFracRendered = Boolean(
+      calcExprInp.querySelector('.fx-m-frac .fx-m-num')?.textContent === '3' &&
+      calcExprInp.querySelector('.fx-m-frac .fx-m-den')?.textContent === '4'
+    );
+    Array.from(host?.querySelectorAll('.fx-key') || []).find(b => b.textContent === 'EXE')?.click();
+    const resLine = host?.querySelector('.fx-lcd-result');
+    const resultStacked = Boolean(
+      resLine?.querySelector('.fx-frac .fx-frac-num')?.textContent === '3' &&
+      resLine?.querySelector('.fx-frac .fx-frac-den')?.textContent === '4' &&
+      resLine?.textContent === '3/4'
+    );
 
     host?.querySelector('[data-mode-btn="eq"]')?.click();
     await new Promise(r => setTimeout(r, 60));
@@ -3850,30 +3896,33 @@ app.whenReady().then(async () => {
 
     const freeInp = host?.querySelector('.fx-eq-input');
     freeInp.value = '2x^2=1';
-    freeInp.dispatchEvent(new Event('input', { bubbles: true }));
-    const formattedSq = freeInp.value;
+    const eqInlinePowRendered = Boolean(
+      freeInp.querySelector('.fx-m-pow .fx-m-exp')?.textContent === '2' &&
+      !freeInp.textContent.includes('^')
+    );
 
-    // Multi-digit exponent unfolds cleanly without breaking 2^20
-    freeInp.value = '2²';
-    freeInp.setSelectionRange(2, 2);
-    freeInp.value = '2²0';
-    freeInp.setSelectionRange(3, 3);
-    freeInp.dispatchEvent(new Event('input', { bubbles: true }));
-    const unfoldedExp = freeInp.value;
-
-    // Test x² keypad button directly
+    // Test x² keypad button directly in Équations
     freeInp.value = 'x';
     freeInp.setSelectionRange(1, 1);
     freeInp.focus();
     Array.from(host?.querySelectorAll('.fx-key') || []).find(b => b.textContent === 'x²')?.click();
     const afterSqKey = freeInp.value;
+    const afterSqRendered = Boolean(freeInp.querySelector('.fx-m-pow .fx-m-exp')?.textContent === '2');
 
     // Solve x² - 5x + 6 = 0
     freeInp.value = 'x² - 5x + 6 = 0';
-    freeInp.dispatchEvent(new Event('input', { bubbles: true }));
     host?.querySelector('.fx-eq-free .fx-eq-solve-btn')?.click();
     const quadCards = Array.from(host?.querySelectorAll('.fx-eq-card-val') || []).map(el => el.textContent.trim());
     const quadMeta = host?.querySelector('.fx-eq-meta')?.textContent || '';
+
+    // Check stacked fraction inside equation solution card (2x² = 1 -> √2/2)
+    freeInp.value = '2x² = 1';
+    host?.querySelector('.fx-eq-free .fx-eq-solve-btn')?.click();
+    const eqCardFrac = host?.querySelectorAll('.fx-eq-card-val .fx-frac')[1];
+    const eqStacked = Boolean(
+      eqCardFrac?.querySelector('.fx-frac-num')?.textContent === '√2' &&
+      eqCardFrac?.querySelector('.fx-frac-den')?.textContent === '2'
+    );
 
     host?.querySelector('[data-eq-sub-btn="sys"]')?.click();
     await new Promise(r => setTimeout(r, 40));
@@ -3886,84 +3935,112 @@ app.whenReady().then(async () => {
     host?.querySelector('.fx-eq-sys .fx-eq-solve-btn')?.click();
     const sysCards = Array.from(host?.querySelectorAll('.fx-eq-card-val') || []).map(el => el.textContent.trim());
 
-    // Test vertical fraction button + composer + stacked result & eq card rendering
-    const calcModeBtn = host?.querySelector('[data-mode-btn="calc"]');
-    calcModeBtn?.click();
-    await new Promise(r => setTimeout(r, 40));
-    const fracBtn = host?.querySelector('.fx-key.is-frac-key');
-    const hasFracGlyph = Boolean(fracBtn?.querySelector('.fx-key-frac-glyph'));
-    const calcExprInp = host?.querySelector('.fx-expr-input');
-    calcExprInp.value = '';
-    calcExprInp.focus();
-    fracBtn?.click();
-    const composerOpened = Boolean(host?.querySelector('.fx-frac-composer:not(.hidden)'));
-    const fNum = host?.querySelector('.fx-frac-in-num');
-    const fDen = host?.querySelector('.fx-frac-in-den');
-    fNum.value = '3';
-    fDen.value = '4';
-    host?.querySelector('.fx-frac-act-btn.is-ok')?.click();
-    const insertedFrac = calcExprInp.value;
-    const previewHasFrac = Boolean(
-      host?.querySelector('.fx-natural-preview:not(.hidden) .fx-frac .fx-frac-num')?.textContent === '3' &&
-      host?.querySelector('.fx-natural-preview:not(.hidden) .fx-frac .fx-frac-den')?.textContent === '4'
-    );
-    Array.from(host?.querySelectorAll('.fx-key') || []).find(b => b.textContent === 'EXE')?.click();
-    const resLine = host?.querySelector('.fx-lcd-result');
-    const resultStacked = Boolean(
-      resLine?.querySelector('.fx-frac .fx-frac-num')?.textContent === '3' &&
-      resLine?.querySelector('.fx-frac .fx-frac-den')?.textContent === '4' &&
-      resLine?.textContent === '3/4'
-    );
-
-    // Check stacked fraction inside equation solution card (2x² = 1 -> √2/2)
-    host?.querySelector('[data-mode-btn="eq"]')?.click();
-    host?.querySelector('[data-eq-sub-btn="free"]')?.click();
-    await new Promise(r => setTimeout(r, 40));
-    const freeInpAgain = host?.querySelector('.fx-eq-input');
-    freeInpAgain.value = '2x² = 1';
-    freeInpAgain.dispatchEvent(new Event('input', { bubbles: true }));
-    host?.querySelector('.fx-eq-free .fx-eq-solve-btn')?.click();
-    const eqCardFrac = host?.querySelectorAll('.fx-eq-card-val .fx-frac')[1];
-    const eqStacked = Boolean(
-      eqCardFrac?.querySelector('.fx-frac-num')?.textContent === '√2' &&
-      eqCardFrac?.querySelector('.fx-frac-den')?.textContent === '2'
-    );
-
     closeTab(tCalc.id);
     return {
       calcHasRep,
+      hasPowGlyph,
+      powInlineRendered,
+      powResult,
+      hasFracGlyph,
+      noFloatingComposer,
+      fracInlineOpened,
+      insertedFrac,
+      inlineFracRendered,
+      resultStacked,
       eqHasEqKey,
       inlineEqHiddenWithPad,
-      formattedSq,
-      unfoldedExp,
+      eqInlinePowRendered,
       afterSqKey,
+      afterSqRendered,
       quadCards,
       hasDelta1: quadMeta.includes('Δ = 1'),
-      sysCards,
-      hasFracGlyph,
-      composerOpened,
-      insertedFrac,
-      previewHasFrac,
-      resultStacked,
-      eqStacked
+      eqStacked,
+      sysCards
     };
   })()`);
   assert.deepEqual(eqCheck, {
     calcHasRep: true,
+    hasPowGlyph: true,
+    powInlineRendered: true,
+    powResult: '2401',
+    hasFracGlyph: true,
+    noFloatingComposer: true,
+    fracInlineOpened: true,
+    insertedFrac: '3/4',
+    inlineFracRendered: true,
+    resultStacked: true,
     eqHasEqKey: true,
     inlineEqHiddenWithPad: true,
-    formattedSq: '2x²=1',
-    unfoldedExp: '2^20',
-    afterSqKey: 'x²',
+    eqInlinePowRendered: true,
+    afterSqKey: 'x^2',
+    afterSqRendered: true,
     quadCards: ['2', '3'],
     hasDelta1: true,
-    sysCards: ['3', '2'],
-    hasFracGlyph: true,
-    composerOpened: true,
-    insertedFrac: '3/4',
-    previewHasFrac: true,
-    resultStacked: true,
-    eqStacked: true
+    eqStacked: true,
+    sysCards: ['3', '2']
+  });
+
+  // Downloads UI (destination setting, auto-popup toggle, delete/remove buttons, PDF download prompt, PDF reader download button)
+  const downloadsAndPdfCheck = await run(`(async () => {
+    const hasDirSetting = Boolean(document.getElementById('btn-pick-download-dir') && document.getElementById('settings-download-dir-val'));
+    const hasAutoPopSetting = Boolean(document.getElementById('setting-download-auto-popup'));
+    const autoPopBtn = document.getElementById('downloads-autopop-btn');
+    const prevAutoPop = state.settings.downloadAutoOpenPopup;
+    autoPopBtn?.click();
+    const toggledOff = state.settings.downloadAutoOpenPopup === false && autoPopBtn.classList.contains('is-muted');
+    autoPopBtn?.click();
+    const toggledOn = state.settings.downloadAutoOpenPopup === true && !autoPopBtn.classList.contains('is-muted');
+    state.settings.downloadAutoOpenPopup = prevAutoPop;
+    if (typeof syncDownloadsAutoPopupUI === 'function') syncDownloadsAutoPopupUI();
+
+    // Render downloads panel with a completed file and check delete/remove buttons
+    const prevDls = state.downloads.slice();
+    state.downloads = [{
+      id: 'dl_test_ui_1',
+      filename: 'Cours.pdf',
+      savePath: 'C:\\\\Users\\\\test\\\\Downloads\\\\Cours.pdf',
+      totalBytes: 2048,
+      receivedBytes: 2048,
+      paused: false,
+      state: 'completed',
+      startTime: Date.now()
+    }];
+    renderDownloadsPanel();
+    const hasDeleteFileBtn = Boolean(document.querySelector('#downloads-list [data-dl-action="delete-file"]'));
+    const hasRemoveEntryBtn = Boolean(document.querySelector('#downloads-list [data-dl-action="remove-entry"]'));
+    state.downloads = prevDls;
+    renderDownloadsPanel();
+
+    // PDF download choice prompt
+    showPdfDownloadPrompt({ promptId: 'pdfdl_test_1', filename: 'TD1.pdf', host: 'moodle.efrei.fr', totalBytes: 4096 });
+    const pdfPrompt = document.getElementById('pdf-download-prompt');
+    const promptVisible = Boolean(pdfPrompt && !pdfPrompt.classList.contains('hidden'));
+    const promptName = document.getElementById('pdf-dl-prompt-name')?.textContent?.trim();
+    const promptHasActions = Boolean(document.getElementById('pdf-dl-prompt-view') && document.getElementById('pdf-dl-prompt-save'));
+    respondPdfDownloadPrompt('cancel');
+    const promptClosed = Boolean(pdfPrompt?.classList.contains('hidden'));
+
+    // PDF reader topbar: Download button present, folder open button absent
+    const tPdf = createNewTab('aero:pdf', false, state.activeSpace, 'PDF');
+    selectTab(tPdf.id);
+    await new Promise(r => setTimeout(r, 120));
+    const pdfSurface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const topbarHasDownload = Boolean(pdfSurface?.querySelector('.pdf-topbar [data-pdf-action="download"]'));
+    const topbarHasOpenFolder = Boolean(pdfSurface?.querySelector('.pdf-topbar button[title*="Ouvrir un PDF"]'));
+    closeTab(tPdf.id);
+
+    return {
+      hasDirSetting, hasAutoPopSetting, toggledOff, toggledOn,
+      hasDeleteFileBtn, hasRemoveEntryBtn,
+      promptVisible, promptName, promptHasActions, promptClosed,
+      topbarHasDownload, topbarHasOpenFolder
+    };
+  })()`);
+  assert.deepEqual(downloadsAndPdfCheck, {
+    hasDirSetting: true, hasAutoPopSetting: true, toggledOff: true, toggledOn: true,
+    hasDeleteFileBtn: true, hasRemoveEntryBtn: true,
+    promptVisible: true, promptName: 'TD1.pdf', promptHasActions: true, promptClosed: true,
+    topbarHasDownload: true, topbarHasOpenFolder: false
   });
 
   assert.deepEqual(errors,[]);

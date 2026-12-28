@@ -54,6 +54,7 @@
         getPrinters: () => window.api.invoke('pdf-get-printers'),
         print: payload => window.api.invoke('pdf-print-file', payload),
         saveFile: payload => window.api.invoke('pdf-save-file', payload),
+        downloadFile: payload => window.api.invoke('pdf-download-file', payload),
         pickMergePdfs: () => window.api.invoke('pdf-pick-merge-files'),
         pickImageFile: () => window.api.invoke('pdf-pick-image-file'),
         getPathForFile: file => {
@@ -69,6 +70,7 @@
         getPrinters: () => window.pwaApi.getPrinters(),
         print: payload => window.pwaApi.printPdf(payload),
         saveFile: payload => window.pwaApi.savePdfFile(payload),
+        downloadFile: payload => window.pwaApi.downloadPdfFile(payload),
         pickMergePdfs: () => window.pwaApi.pickMergePdfs(),
         pickImageFile: () => window.pwaApi.pickImageFile(),
         getPathForFile: file => {
@@ -238,6 +240,7 @@
     rail: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>',
     search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/></svg>',
     open: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+    download: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
     print: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
     edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
     undo: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>',
@@ -436,9 +439,10 @@
       shell.dataset.readingTheme = readingTheme;
     }, 'Thème de lecture PDF');
     const searchToggleBtn = makeIconBtn(ICONS.search, 'Rechercher (Ctrl+F)');
-    const openBtn = makeIconBtn(ICONS.open, 'Ouvrir un PDF (Ctrl+O)');
+    const downloadBtn = makeIconBtn(ICONS.download, 'Télécharger le PDF');
+    downloadBtn.dataset.pdfAction = 'download';
     const printBtn = makeIconBtn(ICONS.print, 'Imprimer (Ctrl+P)');
-    readControls.append(editToggleBtn, themeSlider.row, searchToggleBtn, openBtn, printBtn);
+    readControls.append(editToggleBtn, themeSlider.row, searchToggleBtn, downloadBtn, printBtn);
 
     // Edit mode right controls (clean, minimal!)
     const editControls = document.createElement('div');
@@ -3308,6 +3312,24 @@
       openPrintModal();
     }
 
+    async function downloadCurrentPdf() {
+      if (!bridge || !pdfDoc || !currentRawBytes || typeof bridge.downloadFile !== 'function') return;
+      try {
+        const bytes = await compileCurrentBytes();
+        const res = await bridge.downloadFile({
+          bytes,
+          name: currentFileName || 'Document.pdf'
+        });
+        if (!res || !res.ok) {
+          pdfToast('Impossible de télécharger le PDF', 'error');
+          return;
+        }
+        pdfToast(`Téléchargé : ${res.name}`);
+      } catch {
+        pdfToast('Impossible de télécharger le PDF', 'error');
+      }
+    }
+
     function stepZoom(deltaDir) {
       if (!pdfDoc) return;
       const cur = getEffectiveScale(currentPage);
@@ -3363,7 +3385,7 @@
         openViaDialog();
       }
     }, opts);
-    openBtn.addEventListener('click', openViaDialog, opts);
+    downloadBtn.addEventListener('click', downloadCurrentPdf, opts);
     printBtn.addEventListener('click', printCurrentPdf, opts);
     railBtn.addEventListener('click', () => setRailOpen(!railOpen), opts);
     searchToggleBtn.addEventListener('click', () => setSearchOpen(!searchOpen), opts);

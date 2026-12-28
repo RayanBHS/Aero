@@ -1,6 +1,6 @@
 {
   "name": "aero-browser",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Navigateur Chromium ultra-rapide — Aero Browser",
   "author": "RayanBHS",
   "homepage": "https://github.com/RayanBHS/Aero",
@@ -75,7 +75,11 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": false,
       "differentialPackage": true,
-      "include": "build/installer.nsh"
+      "include": "build/installer.nsh",
+      "artifactName": "Aero-Browser-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Aero-Browser-Portable-${version}.${ext}"
     }
   },
   "devDependencies": {

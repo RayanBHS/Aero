@@ -63,6 +63,7 @@ async function loadUserData() {
       setCheck('setting-peek-enabled', state.settings.peekEnabled !== false);
       setCheck('setting-auto-pip', state.settings.autoPipEnabled !== false);
       setCheck('setting-tidy-downloads', state.settings.tidyDownloadsEnabled !== false);
+      setCheck('setting-download-auto-popup', state.settings.downloadAutoOpenPopup !== false);
       setCheck('setting-5s-preview', state.settings.fiveSecPreviewEnabled !== false);
       setCheck('setting-passwords-enabled', state.settings.passwordsEnabled !== false);
       setCheck('setting-password-win-hello', state.settings.passwordWinHelloEnabled !== false);

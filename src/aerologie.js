@@ -795,18 +795,6 @@ function mountCalculatorSurface(container, tab) {
   const inputZone = document.createElement('div');
   inputZone.className = 'fx-input-zone';
 
-  const calcFracPreview = document.createElement('div');
-  calcFracPreview.className = 'fx-natural-preview hidden';
-  calcFracPreview.setAttribute('aria-hidden', 'true');
-
-  const exprInput = document.createElement('input');
-  exprInput.type = 'text';
-  exprInput.className = 'fx-expr-input';
-  exprInput.autocomplete = 'off';
-  exprInput.spellcheck = false;
-  exprInput.placeholder = 'Saisissez un calcul…';
-  exprInput.setAttribute('aria-label', 'Expression mathématique');
-
   const resultLine = document.createElement('button');
   resultLine.type = 'button';
   resultLine.className = 'fx-lcd-result';
@@ -823,7 +811,38 @@ function mountCalculatorSurface(container, tab) {
     focusActiveInput();
   });
 
-  // --- Safe DOM vertical fraction renderer (preserves exact .textContent like "1/2") ---
+  // --- Safe DOM vertical fraction & superscript renderer (preserves exact .textContent like "1/2") ---
+  const SUP_TO_ASCII_MAP = {
+    '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+    '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+    '⁻': '-', '⁺': '+', 'ˣ': 'x', 'ⁿ': 'n', '⁽': '(', '⁾': ')'
+  };
+  const ASCII_TO_SUP_MAP = {
+    '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴',
+    '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
+    '-': '⁻', '−': '⁻', '+': '⁺', 'x': 'ˣ', 'n': 'ⁿ', '(': '⁽', ')': '⁾'
+  };
+  const SUP_RUN_RE = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ˣⁿ⁽⁾]+/g;
+  const ATOM_CHAR_RE = /[0-9a-zA-Z.,πe√∛⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ˣⁿ]/;
+
+  function toSuperscriptRun(str) {
+    let out = '';
+    for (const ch of String(str || '')) {
+      const m = ASCII_TO_SUP_MAP[ch];
+      if (!m) return null;
+      out += m;
+    }
+    return out || null;
+  }
+
+  function fromSuperscriptRun(str) {
+    let out = '';
+    for (const ch of String(str || '')) {
+      out += SUP_TO_ASCII_MAP[ch] || ch;
+    }
+    return out;
+  }
+
   function stripOuterParens(str) {
     let s = str.trim();
     while (s.length >= 2 && s[0] === '(' && s[s.length - 1] === ')') {
@@ -860,7 +879,7 @@ function mountCalculatorSurface(container, tab) {
       return -1;
     }
     let j = i;
-    while (j >= 0 && /[0-9a-zA-Z.,πe√∛²³]/.test(text[j])) j--;
+    while (j >= 0 && ATOM_CHAR_RE.test(text[j])) j--;
     return j + 1 <= i ? j + 1 : -1;
   }
 
@@ -880,20 +899,76 @@ function mountCalculatorSurface(container, tab) {
       return -1;
     }
     let j = i;
-    while (j < text.length && /[0-9a-zA-Z.,πe√∛²³]/.test(text[j])) j++;
+    while (j < text.length && ATOM_CHAR_RE.test(text[j])) j++;
     if (j <= i) return -1;
     // Keep trailing imaginary unit `i` outside denominator (e.g. √3/2i -> (√3/2)i)
-    if (j - i > 1 && text[j - 1] === 'i' && /[0-9πe²³]/.test(text[j - 2])) {
+    if (j - i > 1 && text[j - 1] === 'i' && /[0-9πe⁰¹²³⁴⁵⁶⁷⁸⁹]/.test(text[j - 2])) {
       j--;
     }
     return j;
+  }
+
+  function appendWithPowers(frag, segment) {
+    const s = String(segment || '');
+    if (!s.includes('^')) {
+      frag.appendChild(document.createTextNode(s));
+      return;
+    }
+    let i = 0;
+    let buf = '';
+    const flush = () => {
+      if (buf) {
+        frag.appendChild(document.createTextNode(buf));
+        buf = '';
+      }
+    };
+    while (i < s.length) {
+      if (s[i] === '^') {
+        const next = s[i + 1];
+        if (next === '(') {
+          let depth = 0;
+          let closeIdx = -1;
+          for (let j = i + 1; j < s.length; j++) {
+            if (s[j] === '(') depth++;
+            else if (s[j] === ')') {
+              depth--;
+              if (depth === 0) { closeIdx = j; break; }
+            }
+          }
+          if (closeIdx > i + 1) {
+            flush();
+            const sup = document.createElement('sup');
+            sup.className = 'fx-sup';
+            sup.appendChild(buildMathFragment(s.slice(i + 2, closeIdx)));
+            frag.appendChild(sup);
+            i = closeIdx + 1;
+            continue;
+          }
+        } else if (next && /[0-9a-zA-Zπ−-]/.test(next)) {
+          let j = i + 1;
+          if (s[j] === '-' || s[j] === '−') j++;
+          while (j < s.length && /[0-9a-zA-Zπ]/.test(s[j])) j++;
+          if (j > i + 1) {
+            flush();
+            const sup = document.createElement('sup');
+            sup.className = 'fx-sup';
+            sup.appendChild(document.createTextNode(s.slice(i + 1, j)));
+            frag.appendChild(sup);
+            i = j;
+            continue;
+          }
+        }
+      }
+      buf += s[i++];
+    }
+    flush();
   }
 
   function buildMathFragment(rawText) {
     const frag = document.createDocumentFragment();
     const s = String(rawText ?? '');
     if (!s.includes('/')) {
-      frag.appendChild(document.createTextNode(s));
+      appendWithPowers(frag, s);
       return frag;
     }
 
@@ -906,7 +981,7 @@ function mountCalculatorSurface(container, tab) {
       const denEnd = findDenEnd(s, slash);
       if (numStart >= cursor && numStart < slash && denEnd > slash + 1) {
         if (numStart > cursor) {
-          frag.appendChild(document.createTextNode(s.slice(cursor, numStart)));
+          appendWithPowers(frag, s.slice(cursor, numStart));
         }
         const numRaw = s.slice(numStart, slash).trim();
         const denRaw = s.slice(slash + 1, denEnd).trim();
@@ -934,7 +1009,7 @@ function mountCalculatorSurface(container, tab) {
       }
     }
     if (cursor < s.length) {
-      frag.appendChild(document.createTextNode(s.slice(cursor)));
+      appendWithPowers(frag, s.slice(cursor));
     }
     return frag;
   }
@@ -944,78 +1019,9 @@ function mountCalculatorSurface(container, tab) {
     el.replaceChildren(buildMathFragment(rawText));
   }
 
-  function updateNaturalPreview(previewEl, rawText) {
-    if (!previewEl) return;
-    const s = String(rawText || '').trim();
-    if (!s || !s.includes('/')) {
-      previewEl.classList.add('hidden');
-      previewEl.replaceChildren();
-      return;
-    }
-    previewEl.classList.remove('hidden');
-    renderMathInto(previewEl, s);
-  }
-
-  // --- Interactive Vertical Fraction Composer (shared by Calcul & Équations) ---
-  const fracComposer = document.createElement('div');
-  fracComposer.className = 'fx-frac-composer hidden';
-  fracComposer.setAttribute('role', 'group');
-  fracComposer.setAttribute('aria-label', 'Saisie de fraction');
-
-  const fracStack = document.createElement('div');
-  fracStack.className = 'fx-frac-in-stack';
-
-  const fracNumInput = document.createElement('input');
-  fracNumInput.type = 'text';
-  fracNumInput.className = 'fx-frac-in fx-frac-in-num';
-  fracNumInput.placeholder = 'Num.';
-  fracNumInput.autocomplete = 'off';
-  fracNumInput.spellcheck = false;
-  fracNumInput.setAttribute('aria-label', 'Numérateur');
-
-  const fracInBar = document.createElement('span');
-  fracInBar.className = 'fx-frac-in-bar';
-  fracInBar.setAttribute('aria-hidden', 'true');
-
-  const fracDenInput = document.createElement('input');
-  fracDenInput.type = 'text';
-  fracDenInput.className = 'fx-frac-in fx-frac-in-den';
-  fracDenInput.placeholder = 'Dén.';
-  fracDenInput.autocomplete = 'off';
-  fracDenInput.spellcheck = false;
-  fracDenInput.setAttribute('aria-label', 'Dénominateur');
-
-  fracStack.append(fracNumInput, fracInBar, fracDenInput);
-
-  const fracActions = document.createElement('div');
-  fracActions.className = 'fx-frac-composer-actions';
-
-  const fracOkBtn = document.createElement('button');
-  fracOkBtn.type = 'button';
-  fracOkBtn.className = 'fx-frac-act-btn is-ok';
-  fracOkBtn.title = 'Insérer la fraction (Entrée)';
-  fracOkBtn.setAttribute('aria-label', 'Insérer la fraction');
-  fracOkBtn.textContent = '✓';
-
-  const fracCancelBtn = document.createElement('button');
-  fracCancelBtn.type = 'button';
-  fracCancelBtn.className = 'fx-frac-act-btn is-cancel';
-  fracCancelBtn.title = 'Annuler la fraction (Échap)';
-  fracCancelBtn.setAttribute('aria-label', 'Annuler la fraction');
-  fracCancelBtn.textContent = '×';
-
-  fracActions.append(fracOkBtn, fracCancelBtn);
-  fracComposer.append(fracStack, fracActions);
-
-  let fracState = null; // { targetInput, insertPos, extractedNum, activeField }
-
-  function isFracComposerOpen() {
-    return Boolean(fracState && !fracComposer.classList.contains('hidden'));
-  }
-
   function wrapFracOperand(raw) {
     const s = String(raw || '').trim();
-    if (!s) return '1';
+    if (!s) return '';
     if (s.startsWith('(') && s.endsWith(')')) {
       let depth = 0;
       let wrapsAll = true;
@@ -1038,135 +1044,653 @@ function mountCalculatorSurface(container, tab) {
     return s;
   }
 
-  function closeFracComposerDom() {
-    fracComposer.classList.add('hidden');
-    fracNumInput.value = '';
-    fracDenInput.value = '';
-    fracState = null;
-  }
+  // --- True Inline Natural Math Editor (inline superscripts & stacked fractions, zero popups, zero '^') ---
+  function createNaturalMathField({
+    className = '',
+    placeholder = '',
+    ariaLabel = '',
+    align = 'right',
+    allowEquals = false,
+    onChange = null,
+    onEnter = null,
+    onEscape = null,
+    onHistoryUp = null,
+    onHistoryDown = null
+  }) {
+    const el = document.createElement('div');
+    el.className = `${className} fx-math-field${align === 'left' ? ' is-left' : ' is-right'}`.trim();
+    el.tabIndex = 0;
+    el.setAttribute('role', 'textbox');
+    el.setAttribute('aria-label', ariaLabel);
+    el.setAttribute('aria-multiline', 'false');
 
-  function commitFractionComposer() {
-    if (!fracState) return;
-    const { targetInput, insertPos } = fracState;
-    const rawNum = fracNumInput.value.trim();
-    const rawDen = fracDenInput.value.trim();
-    if (!rawNum && !rawDen) {
-      cancelFractionComposer();
-      return;
-    }
-    const expr = `${wrapFracOperand(rawNum || '1')}/${wrapFracOperand(rawDen || '1')}`;
-    const val = targetInput.value;
-    const pos = Math.max(0, Math.min(val.length, insertPos));
-    targetInput.value = val.slice(0, pos) + expr + val.slice(pos);
-    const nextPos = pos + expr.length;
-    closeFracComposerDom();
-    targetInput.setSelectionRange(nextPos, nextPos);
-    targetInput.focus({ preventScroll: true });
-    targetInput.dispatchEvent(new Event('input', { bubbles: true }));
-  }
+    const lineEl = document.createElement('span');
+    lineEl.className = 'fx-math-line';
+    el.appendChild(lineEl);
 
-  function cancelFractionComposer() {
-    if (!fracState) return;
-    const { targetInput, insertPos, extractedNum } = fracState;
-    if (extractedNum) {
-      const val = targetInput.value;
-      const pos = Math.max(0, Math.min(val.length, insertPos));
-      targetInput.value = val.slice(0, pos) + extractedNum + val.slice(pos);
-      const nextPos = pos + extractedNum.length;
-      closeFracComposerDom();
-      targetInput.setSelectionRange(nextPos, nextPos);
-    } else {
-      closeFracComposerDom();
-      const nextPos = Math.max(0, Math.min(targetInput.value.length, insertPos));
-      targetInput.setSelectionRange(nextPos, nextPos);
-    }
-    targetInput.focus({ preventScroll: true });
-    targetInput.dispatchEvent(new Event('input', { bubbles: true }));
-  }
+    let root = [];
+    let cursor = { list: root, index: 0 };
+    let isFocused = false;
 
-  function openFractionComposer() {
-    if (calc.mode === 'graph') {
-      insertToken('/');
-      return;
+    function isNode(item) {
+      return item && typeof item === 'object';
     }
-    if (isFracComposerOpen()) {
-      if (fracState.activeField === 'num') {
-        fracState.activeField = 'den';
-        fracDenInput.focus({ preventScroll: true });
+
+    function findParent(list, target) {
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (!isNode(item)) continue;
+        if (item.type === 'frac') {
+          if (item.num === target) return { list, index: i, slotKey: 'num', node: item };
+          if (item.den === target) return { list, index: i, slotKey: 'den', node: item };
+          const r1 = findParent(item.num, target);
+          if (r1) return r1;
+          const r2 = findParent(item.den, target);
+          if (r2) return r2;
+        } else if (item.type === 'pow') {
+          if (item.exp === target) return { list, index: i, slotKey: 'exp', node: item };
+          const r = findParent(item.exp, target);
+          if (r) return r;
+        }
+      }
+      return null;
+    }
+
+    function serializeNodes(list) {
+      let out = '';
+      for (const item of list) {
+        if (typeof item === 'string') {
+          out += item;
+        } else if (item.type === 'frac') {
+          const nRaw = serializeNodes(item.num);
+          const dRaw = serializeNodes(item.den);
+          out += `${nRaw ? wrapFracOperand(nRaw) : ''}/${dRaw ? wrapFracOperand(dRaw) : ''}`;
+        } else if (item.type === 'pow') {
+          const eRaw = serializeNodes(item.exp);
+          if (!eRaw) out += '^';
+          else if (eRaw.length === 1 && /^[0-9a-zA-Zπ]$/.test(eRaw)) out += `^${eRaw}`;
+          else out += `^(${eRaw})`;
+        }
+      }
+      return out;
+    }
+
+    function stripOuterParenNodes(nodes) {
+      let list = nodes.slice();
+      while (list.length >= 2 && list[0] === '(' && list[list.length - 1] === ')') {
+        let depth = 0;
+        let wrapsAll = true;
+        for (let i = 0; i < list.length - 1; i++) {
+          if (list[i] === '(') depth++;
+          else if (list[i] === ')') depth--;
+          if (depth === 0) { wrapsAll = false; break; }
+        }
+        if (!wrapsAll) break;
+        list = list.slice(1, -1);
+      }
+      return list;
+    }
+
+    function extractPrecedingAtom(list, idx) {
+      let start = idx;
+      const isStopOp = ch => typeof ch === 'string' && /^[+\-−*×÷=,()]$/.test(ch);
+      while (start > 0) {
+        const prev = list[start - 1];
+        if (isNode(prev)) {
+          start--;
+          continue;
+        }
+        if (prev === ')') {
+          let depth = 0;
+          let matched = -1;
+          for (let j = start - 1; j >= 0; j--) {
+            if (list[j] === ')') depth++;
+            else if (list[j] === '(') {
+              depth--;
+              if (depth === 0) { matched = j; break; }
+            }
+          }
+          if (matched === -1) break;
+          start = matched;
+          while (start > 0 && typeof list[start - 1] === 'string' && /[a-zA-Z√∛]/.test(list[start - 1])) {
+            start--;
+          }
+          continue;
+        }
+        if (isStopOp(prev) || prev === ' ') break;
+        start--;
+      }
+      if (start >= idx) return [];
+      const raw = list.splice(start, idx - start);
+      return stripOuterParenNodes(raw);
+    }
+
+    function parseToNodes(str) {
+      const s = String(str || '');
+      const out = [];
+      let i = 0;
+      while (i < s.length) {
+        const ch = s[i];
+        // Unicode superscript runs (e.g. x² -> x + pow([2]))
+        if (SUP_TO_ASCII_MAP[ch]) {
+          let run = '';
+          while (i < s.length && SUP_TO_ASCII_MAP[s[i]]) run += SUP_TO_ASCII_MAP[s[i++]];
+          out.push({ type: 'pow', exp: parseToNodes(run) });
+          continue;
+        }
+        if (ch === '^') {
+          i++;
+          if (s[i] === '(') {
+            let depth = 0;
+            let closeIdx = -1;
+            for (let j = i; j < s.length; j++) {
+              if (s[j] === '(') depth++;
+              else if (s[j] === ')') {
+                depth--;
+                if (depth === 0) { closeIdx = j; break; }
+              }
+            }
+            if (closeIdx > i) {
+              out.push({ type: 'pow', exp: parseToNodes(s.slice(i + 1, closeIdx)) });
+              i = closeIdx + 1;
+              continue;
+            }
+          }
+          let expStr = '';
+          if (i < s.length && (s[i] === '-' || s[i] === '−')) expStr += s[i++];
+          while (i < s.length && /[0-9a-zA-Zπ]/.test(s[i])) expStr += s[i++];
+          out.push({ type: 'pow', exp: parseToNodes(expStr) });
+          continue;
+        }
+        if (ch === '/') {
+          const num = extractPrecedingAtom(out, out.length);
+          i++;
+          let den = [];
+          if (s[i] === '(') {
+            let depth = 0;
+            let closeIdx = -1;
+            for (let j = i; j < s.length; j++) {
+              if (s[j] === '(') depth++;
+              else if (s[j] === ')') {
+                depth--;
+                if (depth === 0) { closeIdx = j; break; }
+              }
+            }
+            if (closeIdx > i) {
+              den = parseToNodes(s.slice(i + 1, closeIdx));
+              i = closeIdx + 1;
+            }
+          } else {
+            let denStr = '';
+            while (i < s.length && ATOM_CHAR_RE.test(s[i])) denStr += s[i++];
+            den = parseToNodes(denStr);
+          }
+          out.push({ type: 'frac', num, den });
+          continue;
+        }
+        out.push(ch);
+        i++;
+      }
+      return out;
+    }
+
+    function createCaret() {
+      const c = document.createElement('span');
+      c.className = 'fx-m-caret';
+      c.setAttribute('aria-hidden', 'true');
+      return c;
+    }
+
+    function renderSlot(list, extraClass) {
+      const slot = document.createElement('span');
+      const active = isFocused && cursor.list === list;
+      slot.className = `fx-m-slot ${extraClass}${list.length === 0 ? ' is-empty' : ''}${active ? ' is-active' : ''}`.trim();
+      slot.addEventListener('pointerdown', ev => {
+        ev.stopPropagation();
+        if (ev.target === slot) {
+          cursor = { list, index: list.length };
+          el.focus({ preventScroll: true });
+          render();
+        }
+      });
+      renderNodesInto(slot, list);
+      return slot;
+    }
+
+    function renderNodesInto(container, list) {
+      for (let i = 0; i < list.length; i++) {
+        if (isFocused && cursor.list === list && cursor.index === i) {
+          container.appendChild(createCaret());
+        }
+        const item = list[i];
+        if (typeof item === 'string') {
+          const chEl = document.createElement('span');
+          chEl.className = 'fx-m-ch';
+          chEl.textContent = item;
+          chEl.addEventListener('pointerdown', ev => {
+            ev.stopPropagation();
+            const r = chEl.getBoundingClientRect();
+            const after = ev.clientX >= r.left + r.width / 2;
+            cursor = { list, index: after ? i + 1 : i };
+            el.focus({ preventScroll: true });
+            render();
+          });
+          container.appendChild(chEl);
+        } else if (item.type === 'frac') {
+          const fracEl = document.createElement('span');
+          fracEl.className = 'fx-m-frac';
+          const numSlot = renderSlot(item.num, 'fx-m-num');
+          const barEl = document.createElement('span');
+          barEl.className = 'fx-m-fbar';
+          barEl.setAttribute('aria-hidden', 'true');
+          const denSlot = renderSlot(item.den, 'fx-m-den');
+          fracEl.append(numSlot, barEl, denSlot);
+          fracEl.addEventListener('pointerdown', ev => {
+            if (ev.target === fracEl || ev.target === barEl) {
+              ev.stopPropagation();
+              const r = fracEl.getBoundingClientRect();
+              cursor = { list, index: ev.clientX >= r.left + r.width / 2 ? i + 1 : i };
+              el.focus({ preventScroll: true });
+              render();
+            }
+          });
+          container.appendChild(fracEl);
+        } else if (item.type === 'pow') {
+          const powEl = document.createElement('sup');
+          powEl.className = 'fx-m-pow';
+          const expSlot = renderSlot(item.exp, 'fx-m-exp');
+          powEl.appendChild(expSlot);
+          container.appendChild(powEl);
+        }
+      }
+      if (isFocused && cursor.list === list && cursor.index === list.length) {
+        container.appendChild(createCaret());
+      }
+    }
+
+    function render() {
+      lineEl.replaceChildren();
+      if (root.length === 0) {
+        el.classList.add('is-empty');
+        if (isFocused) lineEl.appendChild(createCaret());
+        if (placeholder) {
+          const ph = document.createElement('span');
+          ph.className = 'fx-m-placeholder';
+          ph.textContent = placeholder;
+          lineEl.appendChild(ph);
+        }
       } else {
-        commitFractionComposer();
+        el.classList.remove('is-empty');
+        renderNodesInto(lineEl, root);
       }
-      return;
-    }
-
-    const targetInput = calc.mode === 'eq' ? eqFreeInput : exprInput;
-    const start = targetInput.selectionStart ?? targetInput.value.length;
-    const end = targetInput.selectionEnd ?? start;
-    let extractedNum = '';
-    let insertPos = start;
-
-    if (end > start) {
-      extractedNum = targetInput.value.slice(start, end);
-      targetInput.value = targetInput.value.slice(0, start) + targetInput.value.slice(end);
-      insertPos = start;
-    } else {
-      const beforeStart = findNumStart(targetInput.value, start);
-      if (beforeStart >= 0 && beforeStart < start) {
-        extractedNum = targetInput.value.slice(beforeStart, start);
-        targetInput.value = targetInput.value.slice(0, beforeStart) + targetInput.value.slice(start);
-        insertPos = beforeStart;
+      const caret = lineEl.querySelector('.fx-m-caret');
+      if (caret && typeof caret.scrollIntoView === 'function') {
+        try { caret.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {}
       }
     }
 
-    const host = calc.mode === 'eq' ? eqFreePane : inputZone;
-    const refNode = calc.mode === 'eq' ? eqFreeRow : exprInput;
-    host.insertBefore(fracComposer, refNode);
-    fracComposer.classList.remove('hidden');
+    function notifyChange() {
+      render();
+      if (typeof onChange === 'function') onChange(getValue());
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
 
-    fracNumInput.value = extractedNum;
-    fracDenInput.value = '';
-    fracState = {
-      targetInput,
-      insertPos,
-      extractedNum,
-      activeField: extractedNum ? 'den' : 'num'
+    function getValue() {
+      return serializeNodes(root);
+    }
+
+    function setValue(str) {
+      root = parseToNodes(str);
+      cursor = { list: root, index: root.length };
+      render();
+    }
+
+    function insertPower(presetChars = null, exitAfter = false) {
+      const node = { type: 'pow', exp: presetChars ? [...presetChars] : [] };
+      cursor.list.splice(cursor.index, 0, node);
+      if (exitAfter) {
+        cursor = { list: cursor.list, index: cursor.index + 1 };
+      } else {
+        cursor = { list: node.exp, index: node.exp.length };
+      }
+      notifyChange();
+    }
+
+    function insertFraction() {
+      const prevIdx = cursor.index;
+      const num = extractPrecedingAtom(cursor.list, prevIdx);
+      const insertAt = prevIdx - num.length;
+      const node = { type: 'frac', num, den: [] };
+      cursor.list.splice(insertAt, 0, node);
+      if (num.length > 0) cursor = { list: node.den, index: 0 };
+      else cursor = { list: node.num, index: 0 };
+      notifyChange();
+    }
+
+    function insertText(str) {
+      const s = String(str ?? '');
+      if (!s) return;
+      if (s === '^') { insertPower(); return; }
+      if (s === '/') { insertFraction(); return; }
+      if (s === '²') { insertPower(['2'], true); return; }
+      if (s === '³') { insertPower(['3'], true); return; }
+      if (s.includes('^') || s.includes('/') || /[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ˣⁿ⁽⁾]/.test(s)) {
+        const parsed = parseToNodes(s);
+        if (parsed.length) {
+          cursor.list.splice(cursor.index, 0, ...parsed);
+          cursor.index += parsed.length;
+          notifyChange();
+        }
+        return;
+      }
+      for (const ch of s) {
+        cursor.list.splice(cursor.index, 0, ch);
+        cursor.index++;
+      }
+      notifyChange();
+    }
+
+    function moveLeft() {
+      if (cursor.index > 0) {
+        const prev = cursor.list[cursor.index - 1];
+        if (isNode(prev)) {
+          if (prev.type === 'frac') cursor = { list: prev.den, index: prev.den.length };
+          else if (prev.type === 'pow') cursor = { list: prev.exp, index: prev.exp.length };
+        } else {
+          cursor.index--;
+        }
+        render();
+        return true;
+      }
+      const parent = findParent(root, cursor.list);
+      if (!parent) return false;
+      if (parent.slotKey === 'den') {
+        cursor = { list: parent.node.num, index: parent.node.num.length };
+      } else {
+        cursor = { list: parent.list, index: parent.index };
+      }
+      render();
+      return true;
+    }
+
+    function moveRight() {
+      if (cursor.index < cursor.list.length) {
+        const next = cursor.list[cursor.index];
+        if (isNode(next)) {
+          if (next.type === 'frac') cursor = { list: next.num, index: 0 };
+          else if (next.type === 'pow') cursor = { list: next.exp, index: 0 };
+        } else {
+          cursor.index++;
+        }
+        render();
+        return true;
+      }
+      const parent = findParent(root, cursor.list);
+      if (!parent) return false;
+      if (parent.slotKey === 'num') {
+        cursor = { list: parent.node.den, index: 0 };
+      } else {
+        cursor = { list: parent.list, index: parent.index + 1 };
+      }
+      render();
+      return true;
+    }
+
+    function moveUp() {
+      const parent = findParent(root, cursor.list);
+      if (parent && parent.slotKey === 'den') {
+        cursor = { list: parent.node.num, index: parent.node.num.length };
+        render();
+        return true;
+      }
+      return false;
+    }
+
+    function moveDown() {
+      const parent = findParent(root, cursor.list);
+      if (parent && parent.slotKey === 'num') {
+        cursor = { list: parent.node.den, index: parent.node.den.length };
+        render();
+        return true;
+      }
+      if (parent && parent.slotKey === 'exp') {
+        cursor = { list: parent.list, index: parent.index + 1 };
+        render();
+        return true;
+      }
+      return false;
+    }
+
+    function backspace() {
+      if (cursor.index > 0) {
+        const prev = cursor.list[cursor.index - 1];
+        if (isNode(prev)) {
+          if (prev.type === 'pow') {
+            if (prev.exp.length === 0) {
+              cursor.list.splice(cursor.index - 1, 1);
+              cursor.index--;
+              notifyChange();
+            } else {
+              cursor = { list: prev.exp, index: prev.exp.length - 1 };
+              prev.exp.pop();
+              notifyChange();
+            }
+          } else if (prev.type === 'frac') {
+            if (prev.num.length === 0 && prev.den.length === 0) {
+              cursor.list.splice(cursor.index - 1, 1);
+              cursor.index--;
+              notifyChange();
+            } else {
+              cursor = { list: prev.den, index: prev.den.length };
+              render();
+            }
+          }
+          return;
+        }
+        cursor.list.splice(cursor.index - 1, 1);
+        cursor.index--;
+        notifyChange();
+        return;
+      }
+      const parent = findParent(root, cursor.list);
+      if (!parent) return;
+      if (parent.slotKey === 'pow' || parent.slotKey === 'exp') {
+        const kept = parent.node.exp.slice();
+        parent.list.splice(parent.index, 1, ...kept);
+        cursor = { list: parent.list, index: parent.index };
+        notifyChange();
+      } else if (parent.slotKey === 'den') {
+        if (parent.node.den.length === 0) {
+          const kept = parent.node.num.slice();
+          parent.list.splice(parent.index, 1, ...kept);
+          cursor = { list: parent.list, index: parent.index + kept.length };
+          notifyChange();
+        } else {
+          cursor = { list: parent.node.num, index: parent.node.num.length };
+          render();
+        }
+      } else if (parent.slotKey === 'num') {
+        if (parent.node.num.length === 0 && parent.node.den.length === 0) {
+          parent.list.splice(parent.index, 1);
+          cursor = { list: parent.list, index: parent.index };
+          notifyChange();
+        } else {
+          cursor = { list: parent.list, index: parent.index };
+          render();
+        }
+      }
+    }
+
+    function deleteForward() {
+      if (cursor.index < cursor.list.length) {
+        cursor.list.splice(cursor.index, 1);
+        notifyChange();
+      }
+    }
+
+    function clear() {
+      root = [];
+      cursor = { list: root, index: 0 };
+      notifyChange();
+    }
+
+    el.addEventListener('focus', () => {
+      isFocused = true;
+      el.classList.add('is-focused');
+      render();
+    });
+    el.addEventListener('blur', () => {
+      isFocused = false;
+      el.classList.remove('is-focused');
+      render();
+    });
+    el.addEventListener('pointerdown', ev => {
+      if (ev.target === el || ev.target === lineEl) {
+        ev.preventDefault();
+        cursor = { list: root, index: root.length };
+        el.focus({ preventScroll: true });
+        render();
+      }
+    });
+    el.addEventListener('paste', ev => {
+      ev.preventDefault();
+      const txt = ev.clipboardData?.getData('text/plain') || '';
+      if (txt) insertText(txt.replace(/\s+/g, allowEquals ? ' ' : ''));
+    });
+    el.addEventListener('keydown', ev => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'c') {
+        const val = getValue();
+        if (val && navigator.clipboard?.writeText) navigator.clipboard.writeText(val).catch(() => {});
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'v') {
+        return; // handled by paste event
+      }
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+      if (ev.key === 'ArrowLeft') { ev.preventDefault(); moveLeft(); return; }
+      if (ev.key === 'ArrowRight') { ev.preventDefault(); moveRight(); return; }
+      if (ev.key === 'ArrowUp') {
+        if (moveUp()) { ev.preventDefault(); return; }
+        if (typeof onHistoryUp === 'function') { ev.preventDefault(); onHistoryUp(); return; }
+        return;
+      }
+      if (ev.key === 'ArrowDown') {
+        if (moveDown()) { ev.preventDefault(); return; }
+        if (typeof onHistoryDown === 'function') { ev.preventDefault(); onHistoryDown(); return; }
+        return;
+      }
+      if (ev.key === 'Tab') {
+        const parent = findParent(root, cursor.list);
+        if (parent) {
+          ev.preventDefault();
+          if (parent.slotKey === 'num' && !ev.shiftKey) cursor = { list: parent.node.den, index: 0 };
+          else if (parent.slotKey === 'den' && ev.shiftKey) cursor = { list: parent.node.num, index: 0 };
+          else cursor = { list: parent.list, index: parent.index + 1 };
+          render();
+        }
+        return;
+      }
+      if (ev.key === ' ') {
+        const parent = findParent(root, cursor.list);
+        if (parent && parent.slotKey === 'exp') {
+          ev.preventDefault();
+          cursor = { list: parent.list, index: parent.index + 1 };
+          render();
+          return;
+        }
+        if (allowEquals) {
+          ev.preventDefault();
+          insertText(' ');
+        }
+        return;
+      }
+      if (ev.key === 'Home') {
+        ev.preventDefault();
+        cursor = { list: cursor.list, index: 0 };
+        render();
+        return;
+      }
+      if (ev.key === 'End') {
+        ev.preventDefault();
+        cursor = { list: cursor.list, index: cursor.list.length };
+        render();
+        return;
+      }
+      if (ev.key === 'Backspace') { ev.preventDefault(); backspace(); return; }
+      if (ev.key === 'Delete') { ev.preventDefault(); deleteForward(); return; }
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (typeof onEnter === 'function') onEnter();
+        return;
+      }
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        if (typeof onEscape === 'function') onEscape();
+        return;
+      }
+      if (ev.key === '=') {
+        ev.preventDefault();
+        if (allowEquals) insertText('=');
+        else if (typeof onEnter === 'function') onEnter();
+        return;
+      }
+      if (ev.key === '^') { ev.preventDefault(); insertPower(); return; }
+      if (ev.key === '/') { ev.preventDefault(); insertFraction(); return; }
+      if (ev.key === '*') { ev.preventDefault(); insertText('×'); return; }
+      if (/^[0-9a-zA-Z.,()+\-−×÷!,%π√∛⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ˣⁿ]$/.test(ev.key)) {
+        ev.preventDefault();
+        insertText(ev.key);
+      }
+    });
+
+    const api = {
+      getValue,
+      setValue,
+      insertText,
+      insertPower,
+      insertFraction,
+      moveLeft,
+      moveRight,
+      moveUp,
+      moveDown,
+      backspace,
+      deleteForward,
+      clear,
+      isEmpty: () => root.length === 0
     };
-
-    const focusTarget = extractedNum ? fracDenInput : fracNumInput;
-    focusTarget.focus({ preventScroll: true });
-    focusTarget.setSelectionRange(focusTarget.value.length, focusTarget.value.length);
-    targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+    el._mathField = api;
+    Object.defineProperty(el, 'value', {
+      configurable: true,
+      get: () => getValue(),
+      set: v => setValue(v)
+    });
+    el.setSelectionRange = (_s, e) => {
+      if (e === 0) cursor = { list: root, index: 0 };
+      else cursor = { list: root, index: root.length };
+      render();
+    };
+    render();
+    return el;
   }
 
-  fracNumInput.addEventListener('focus', () => { if (fracState) fracState.activeField = 'num'; });
-  fracDenInput.addEventListener('focus', () => { if (fracState) fracState.activeField = 'den'; });
-  fracNumInput.addEventListener('input', () => formatPowerNotationInput(fracNumInput));
-  fracDenInput.addEventListener('input', () => formatPowerNotationInput(fracDenInput));
-  fracNumInput.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' || e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {
-      e.preventDefault();
-      fracDenInput.focus({ preventScroll: true });
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      cancelFractionComposer();
-    }
+  const exprInput = createNaturalMathField({
+    className: 'fx-expr-input',
+    placeholder: 'Saisissez un calcul…',
+    ariaLabel: 'Expression mathématique',
+    align: 'right',
+    onChange: () => {
+      calc.committedError = null;
+      calc.historyCursor = -1;
+      updateLiveResult();
+    },
+    onEnter: () => evaluateNow(),
+    onEscape: () => clearAll(),
+    onHistoryUp: () => recallHistory(1),
+    onHistoryDown: () => recallHistory(-1)
   });
-  fracDenInput.addEventListener('keydown', e => {
-    if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
-      e.preventDefault();
-      fracNumInput.focus({ preventScroll: true });
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      commitFractionComposer();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      cancelFractionComposer();
-    }
-  });
-  fracOkBtn.addEventListener('click', commitFractionComposer);
-  fracCancelBtn.addEventListener('click', cancelFractionComposer);
 
-  inputZone.append(calcFracPreview, exprInput, resultLine);
+  inputZone.append(exprInput, resultLine);
   display.append(tapeEl, inputZone);
 
   // Clicking empty display area focuses the real expression editor
@@ -1323,20 +1847,20 @@ function mountCalculatorSurface(container, tab) {
   const eqFreePane = document.createElement('div');
   eqFreePane.className = 'fx-eq-pane fx-eq-free';
 
-  const eqFracPreview = document.createElement('div');
-  eqFracPreview.className = 'fx-natural-preview fx-eq-frac-preview hidden';
-  eqFracPreview.setAttribute('aria-hidden', 'true');
-
   const eqFreeRow = document.createElement('div');
   eqFreeRow.className = 'fx-eq-free-row';
 
-  const eqFreeInput = document.createElement('input');
-  eqFreeInput.type = 'text';
-  eqFreeInput.className = 'fx-eq-input';
-  eqFreeInput.autocomplete = 'off';
-  eqFreeInput.spellcheck = false;
-  eqFreeInput.placeholder = 'Ex. x² - 5x + 6 = 0';
-  eqFreeInput.setAttribute('aria-label', 'Équation en x');
+  const eqFreeInput = createNaturalMathField({
+    className: 'fx-eq-input',
+    placeholder: 'Ex. x² − 5x + 6 = 0',
+    ariaLabel: 'Équation en x',
+    align: 'left',
+    allowEquals: true,
+    onChange: () => {},
+    onEnter: () => solveActiveEquation(),
+    onEscape: () => clearAll()
+  });
+  eqFreeInput.addEventListener('focus', () => { eqLastFocusedInput = eqFreeInput; });
 
   const btnEqInsertEq = document.createElement('button');
   btnEqInsertEq.type = 'button';
@@ -1390,7 +1914,7 @@ function mountCalculatorSurface(container, tab) {
   eqFreeActions.append(btnEqPlotFree, btnEqSolveFree);
 
   eqFreeFooter.append(eqRangeWrap, eqFreeActions);
-  eqFreePane.append(eqFracPreview, eqFreeRow, eqFreeFooter);
+  eqFreePane.append(eqFreeRow, eqFreeFooter);
 
   // Polynomial pane
   const eqPolyPane = document.createElement('div');
@@ -1740,14 +2264,6 @@ function mountCalculatorSurface(container, tab) {
     scheduleGraphDraw();
   }
 
-  eqFreeInput.addEventListener('input', () => {
-    formatPowerNotationInput(eqFreeInput);
-    updateNaturalPreview(eqFracPreview, eqFreeInput.value);
-  });
-  eqFreeInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); solveActiveEquation(); }
-    if (e.key === 'Escape') { e.preventDefault(); clearAll(); }
-  });
   eqMinInput.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); solveActiveEquation(); }
   });
@@ -1816,9 +2332,6 @@ function mountCalculatorSurface(container, tab) {
 
   // Helper: active editable input
   function getActiveInput() {
-    if (isFracComposerOpen()) {
-      return fracState.activeField === 'den' ? fracDenInput : fracNumInput;
-    }
     if (calc.mode === 'graph') {
       const inputs = graphFnList.querySelectorAll('.fx-graph-input');
       return inputs[calc.activeFnIdx] || inputs[0] || null;
@@ -1842,7 +2355,6 @@ function mountCalculatorSurface(container, tab) {
   function updateLiveResult() {
     if (calc.mode !== 'calc') return;
     const raw = exprInput.value.trim();
-    updateNaturalPreview(calcFracPreview, raw);
     if (!raw) {
       if (calc.hasCommitted) {
         if (calc.committedError) {
@@ -1890,15 +2402,14 @@ function mountCalculatorSurface(container, tab) {
   }
 
   function formatPowerText(raw) {
-    return String(raw || '')
-      .replace(/²(\d)/g, '^2$1')
-      .replace(/³(\d)/g, '^3$1')
-      .replace(/\^2(?!\d)/g, '²')
-      .replace(/\^3(?!\d)/g, '³');
+    return String(raw || '').replace(/\^([0-9+\-−xn]+)/g, (m, exp) => {
+      const sup = toSuperscriptRun(exp);
+      return sup || m;
+    });
   }
 
   function formatPowerNotationInput(inp) {
-    if (!inp) return;
+    if (!inp || inp._mathField) return;
     const val = inp.value;
     const pos = inp.selectionStart ?? val.length;
     const nextVal = formatPowerText(val);
@@ -1909,9 +2420,60 @@ function mountCalculatorSurface(container, tab) {
     inp.setSelectionRange(nextPos, nextPos);
   }
 
+  function insertFractionAction() {
+    const inp = getActiveInput();
+    if (!inp) return;
+    if (inp._mathField) {
+      if (calc.mode === 'calc') calc.committedError = null;
+      inp._mathField.insertFraction();
+      inp.focus({ preventScroll: true });
+      return;
+    }
+    insertToken('/');
+  }
+
+  function insertPowerAction(presetChars = null, exitAfter = false, prefix = '') {
+    const inp = getActiveInput();
+    if (!inp) return;
+    if (inp._mathField) {
+      if (calc.mode === 'calc') {
+        calc.committedError = null;
+        if (!prefix && inp._mathField.isEmpty() && calc.history.length > 0) {
+          inp._mathField.insertText('Ans');
+        }
+      }
+      if (prefix) inp._mathField.insertText(prefix);
+      inp._mathField.insertPower(presetChars, exitAfter);
+      inp.focus({ preventScroll: true });
+      return;
+    }
+    if (presetChars && presetChars.length === 1 && exitAfter) {
+      const sup = toSuperscriptRun(presetChars[0]);
+      insertToken(`${prefix}${sup || `^${presetChars[0]}`}`);
+      return;
+    }
+    insertToken(`${prefix}^`);
+  }
+
   function insertToken(str) {
     const inp = getActiveInput();
     if (!inp) return;
+
+    if (inp._mathField) {
+      if (calc.mode === 'calc') {
+        calc.committedError = null;
+        if (inp._mathField.isEmpty() && calc.history.length > 0 && /^[+*/^×÷−-]$/.test(str)) {
+          inp._mathField.insertText(`Ans${str}`);
+          calc.historyCursor = -1;
+          inp.focus({ preventScroll: true });
+          return;
+        }
+        calc.historyCursor = -1;
+      }
+      inp._mathField.insertText(str);
+      inp.focus({ preventScroll: true });
+      return;
+    }
 
     if (calc.mode === 'calc') {
       calc.committedError = null;
@@ -1951,6 +2513,12 @@ function mountCalculatorSurface(container, tab) {
   function backspace() {
     const inp = getActiveInput();
     if (!inp) return;
+    if (inp._mathField) {
+      if (calc.mode === 'calc') calc.committedError = null;
+      inp._mathField.backspace();
+      inp.focus({ preventScroll: true });
+      return;
+    }
     const start = inp.selectionStart ?? inp.value.length;
     const end = inp.selectionEnd ?? start;
     const val = inp.value;
@@ -1975,10 +2543,6 @@ function mountCalculatorSurface(container, tab) {
   }
 
   function clearAll() {
-    if (isFracComposerOpen()) {
-      cancelFractionComposer();
-      return;
-    }
     const inp = getActiveInput();
     if (calc.mode === 'graph') {
       if (inp) inp.value = '';
@@ -2020,10 +2584,6 @@ function mountCalculatorSurface(container, tab) {
   }
 
   function evaluateNow() {
-    if (isFracComposerOpen()) {
-      commitFractionComposer();
-      return;
-    }
     if (calc.mode === 'graph') {
       drawGraph();
       return;
@@ -2123,7 +2683,19 @@ function mountCalculatorSurface(container, tab) {
     glyph.append(topBox, bar, botBox);
     return glyph;
   }
-  function createKey({ label, secLabel = '', cls = '', isFracGlyph = false, onPrimary, onSecondary = null }) {
+  function buildPowKeyGlyph() {
+    const glyph = document.createElement('span');
+    glyph.className = 'fx-key-pow-glyph';
+    glyph.setAttribute('aria-hidden', 'true');
+    const base = document.createElement('span');
+    base.className = 'fx-key-pow-base';
+    base.textContent = 'x';
+    const box = document.createElement('span');
+    box.className = 'fx-key-sup-box';
+    glyph.append(base, box);
+    return glyph;
+  }
+  function createKey({ label, secLabel = '', cls = '', isFracGlyph = false, isPowGlyph = false, onPrimary, onSecondary = null }) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `fx-key ${cls}`.trim();
@@ -2131,6 +2703,10 @@ function mountCalculatorSurface(container, tab) {
       btn.setAttribute('aria-label', 'Fraction (numérateur sur dénominateur)');
       btn.title = 'Insérer une fraction verticale';
       btn.appendChild(buildFracKeyGlyph());
+    } else if (isPowGlyph) {
+      btn.setAttribute('aria-label', 'Puissance (exposant)');
+      btn.title = 'Insérer une puissance en exposant';
+      btn.appendChild(buildPowKeyGlyph());
     } else {
       btn.textContent = label;
     }
@@ -2145,7 +2721,7 @@ function mountCalculatorSurface(container, tab) {
       syncUI();
     });
     if (secLabel && onSecondary) {
-      swappableKeys.push({ btn, label, secLabel, isFracGlyph });
+      swappableKeys.push({ btn, label, secLabel, isFracGlyph, isPowGlyph });
     }
     return btn;
   }
@@ -2153,16 +2729,16 @@ function mountCalculatorSurface(container, tab) {
   // Scientific 6×4 Grid (flush with 5×4 numeric grid — zero staircase!)
   const sciKeys = [
     { label: '2nde', cls: 'is-shift', onPrimary: () => { calc.shift = !calc.shift; } },
-    { label: '□/□', secLabel: '1/x', cls: 'is-sci is-frac-key', isFracGlyph: true, onPrimary: openFractionComposer, onSecondary: () => insertToken('1/(') },
+    { label: '□/□', secLabel: '1/x', cls: 'is-sci is-frac-key', isFracGlyph: true, onPrimary: insertFractionAction, onSecondary: () => insertToken('1/(') },
     { label: '√□', secLabel: '∛□', cls: 'is-sci', onPrimary: () => insertToken('√('), onSecondary: () => insertToken('∛(') },
-    { label: 'x²', secLabel: 'x³', cls: 'is-sci', onPrimary: () => insertToken('²'), onSecondary: () => insertToken('³') },
-    { label: 'x^□', secLabel: 'mod', cls: 'is-sci', onPrimary: () => insertToken('^'), onSecondary: () => insertToken('mod(') },
-    { label: 'log', secLabel: '10ˣ', cls: 'is-sci', onPrimary: () => insertToken('log('), onSecondary: () => insertToken('10^(') },
+    { label: 'x²', secLabel: 'x³', cls: 'is-sci', onPrimary: () => insertPowerAction(['2'], true), onSecondary: () => insertPowerAction(['3'], true) },
+    { label: 'x□', secLabel: 'mod', cls: 'is-sci is-pow-key', isPowGlyph: true, onPrimary: () => insertPowerAction(), onSecondary: () => insertToken('mod(') },
+    { label: 'log', secLabel: '10ˣ', cls: 'is-sci', onPrimary: () => insertToken('log('), onSecondary: () => insertPowerAction(null, false, '10') },
 
     { label: 'sin', secLabel: 'arcsin', cls: 'is-sci', onPrimary: () => insertToken('sin('), onSecondary: () => insertToken('arcsin(') },
     { label: 'cos', secLabel: 'arccos', cls: 'is-sci', onPrimary: () => insertToken('cos('), onSecondary: () => insertToken('arccos(') },
     { label: 'tan', secLabel: 'arctan', cls: 'is-sci', onPrimary: () => insertToken('tan('), onSecondary: () => insertToken('arctan(') },
-    { label: 'ln', secLabel: 'eˣ', cls: 'is-sci', onPrimary: () => insertToken('ln('), onSecondary: () => insertToken('exp(') },
+    { label: 'ln', secLabel: 'eˣ', cls: 'is-sci', onPrimary: () => insertToken('ln('), onSecondary: () => insertPowerAction(null, false, 'e') },
     { label: '(', secLabel: ',', cls: 'is-sci', onPrimary: () => insertToken('('), onSecondary: () => insertToken(',') },
     { label: ')', secLabel: '%', cls: 'is-sci', onPrimary: () => insertToken(')'), onSecondary: () => insertToken('%') },
 
@@ -2177,8 +2753,8 @@ function mountCalculatorSurface(container, tab) {
     { label: 'M+', secLabel: 'M−', cls: 'is-sci', onPrimary: () => memOp('M+'), onSecondary: () => memOp('M-') },
     { label: 'MR', secLabel: 'STO', cls: 'is-sci', onPrimary: () => memOp('MR'), onSecondary: () => memOp('STO') },
     { label: 'MC', cls: 'is-sci', onPrimary: () => memOp('MC') },
-    { label: '◀', cls: 'is-sci', onPrimary: () => { const i = getActiveInput(); if (i) { const p = Math.max(0, (i.selectionStart ?? 0) - 1); i.setSelectionRange(p, p); i.focus({ preventScroll: true }); } } },
-    { label: '▶', cls: 'is-sci', onPrimary: () => { const i = getActiveInput(); if (i) { const p = Math.min(i.value.length, (i.selectionStart ?? 0) + 1); i.setSelectionRange(p, p); i.focus({ preventScroll: true }); } } }
+    { label: '◀', cls: 'is-sci', onPrimary: () => { const i = getActiveInput(); if (i?._mathField) { i._mathField.moveLeft(); i.focus({ preventScroll: true }); } else if (i) { const p = Math.max(0, (i.selectionStart ?? 0) - 1); i.setSelectionRange(p, p); i.focus({ preventScroll: true }); } } },
+    { label: '▶', cls: 'is-sci', onPrimary: () => { const i = getActiveInput(); if (i?._mathField) { i._mathField.moveRight(); i.focus({ preventScroll: true }); } else if (i) { const p = Math.min(i.value.length, (i.selectionStart ?? 0) + 1); i.setSelectionRange(p, p); i.focus({ preventScroll: true }); } } }
   ];
   // Avoid duplicate parens on row 3 — replace with % and |x|
   sciKeys[16] = { label: '%', secLabel: 'mod', cls: 'is-sci', onPrimary: () => insertToken('%'), onSecondary: () => insertToken('mod(') };
@@ -2210,7 +2786,7 @@ function mountCalculatorSurface(container, tab) {
 
     { label: '0', cls: 'is-num', onPrimary: () => insertToken('0') },
     { label: '.', cls: 'is-num', onPrimary: () => insertToken('.') },
-    { label: '×10ˣ', cls: 'is-num is-exp', onPrimary: () => insertToken('×10^(') },
+    { label: '×10ˣ', cls: 'is-num is-exp', onPrimary: () => insertPowerAction(null, false, '×10') },
     { label: 'Rép', cls: 'is-op is-ans', onPrimary: () => insertToken(calc.mode === 'eq' ? '=' : 'Ans') },
     { label: 'EXE', cls: 'is-exe', onPrimary: evaluateNow }
   ];
@@ -2257,41 +2833,9 @@ function mountCalculatorSurface(container, tab) {
     else if (calc.mode === 'eq' && calc.eqResult) solveActiveEquation();
   });
 
-  // --- Expression Input Keyboard Handling ---
-  exprInput.addEventListener('input', () => {
-    formatPowerNotationInput(exprInput);
-    calc.committedError = null;
-    calc.historyCursor = -1;
-    updateLiveResult();
-  });
-
-  exprInput.addEventListener('keydown', e => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Enter' || e.key === '=') {
-      e.preventDefault();
-      evaluateNow();
-      return;
-    }
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      clearAll();
-      return;
-    }
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      recallHistory(1);
-      return;
-    }
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      recallHistory(-1);
-      return;
-    }
-  });
-
-  // If user types while shell itself is focused, redirect into the real input
+  // If user types while shell itself is focused, redirect into the active input
   const onShellKeydown = e => {
-    if (e.target === exprInput || e.target.classList?.contains('fx-graph-input') || e.target.closest?.('.fx-eq-view') || e.target.closest?.('.fx-frac-composer')) return;
+    if (e.target === exprInput || e.target.closest?.('.fx-math-field') || e.target.classList?.contains('fx-graph-input') || e.target.closest?.('.fx-eq-view')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); evaluateNow(); return; }
     if (e.key === 'Escape') { e.preventDefault(); clearAll(); return; }
@@ -2749,6 +3293,9 @@ function mountCalculatorSurface(container, tab) {
       if (item.isFracGlyph) {
         if (calc.shift) item.btn.textContent = item.secLabel;
         else item.btn.replaceChildren(buildFracKeyGlyph());
+      } else if (item.isPowGlyph) {
+        if (calc.shift) item.btn.textContent = item.secLabel;
+        else item.btn.replaceChildren(buildPowKeyGlyph());
       } else {
         item.btn.textContent = calc.shift ? item.secLabel : item.label;
       }

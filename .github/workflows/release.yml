@@ -35,12 +35,40 @@ jobs:
         run: |
           npx electron-builder --win nsis portable --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $latestYml = "dist/release/latest.yml"
+          if (-not (Test-Path $latestYml)) {
+            Write-Error "Missing $latestYml"
+            exit 1
+          }
+          $ymlUrls = Select-String -Path $latestYml -Pattern '^\s*-?\s*url:\s*(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim().Trim('"', "'") }
+          if (-not $ymlUrls -or $ymlUrls.Count -eq 0) {
+            Write-Error "No url entries found in $latestYml"
+            exit 1
+          }
+          foreach ($u in $ymlUrls) {
+            if ($u -match '\s') {
+              Write-Error "latest.yml url contains whitespace: '$u'"
+              exit 1
+            }
+            $expectedPath = Join-Path "dist/release" $u
+            if (-not (Test-Path $expectedPath)) {
+              Write-Error "latest.yml references missing file: $expectedPath"
+              exit 1
+            }
+          }
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith('v')) {
             $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
             $tag = "v$ver"
           }
-          $files = Get-ChildItem -Path "dist/release" -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'latest.yml' } | ForEach-Object { $_.FullName }
+          $releaseItems = Get-ChildItem -Path "dist/release" -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'latest.yml' }
+          foreach ($item in $releaseItems) {
+            if ($item.Name -match '\s') {
+              Write-Error "Release asset filename contains whitespace (GitHub converts spaces to dots): '$($item.Name)'"
+              exit 1
+            }
+          }
+          $files = $releaseItems | ForEach-Object { $_.FullName }
           gh release view $tag --repo "${{ github.repository }}" > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --clobber --repo "${{ github.repository }}"

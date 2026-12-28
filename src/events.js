@@ -156,6 +156,8 @@ function initEventListeners() {
   if (typeof setupDevTools === 'function') setupDevTools();
   if (typeof setupFaviconReceiver === 'function') setupFaviconReceiver();
   if (typeof setupPermissionPrompt === 'function') setupPermissionPrompt();
+  if (typeof setupPdfDownloadPrompt === 'function') setupPdfDownloadPrompt();
+  if (typeof syncDownloadsAutoPopupUI === 'function') syncDownloadsAutoPopupUI();
 
   // Settings modal
   const modal = document.getElementById('settings-modal');
@@ -225,6 +227,32 @@ function initEventListeners() {
   document.getElementById('setting-tidy-downloads')?.addEventListener('change', e => {
     state.settings.tidyDownloadsEnabled = e.target.checked; saveSettings();
   });
+  document.getElementById('setting-download-auto-popup')?.addEventListener('change', e => {
+    state.settings.downloadAutoOpenPopup = e.target.checked;
+    if (typeof syncDownloadsAutoPopupUI === 'function') syncDownloadsAutoPopupUI();
+    saveSettings();
+  });
+  document.getElementById('downloads-autopop-btn')?.addEventListener('click', e => {
+    e.stopPropagation();
+    state.settings.downloadAutoOpenPopup = state.settings.downloadAutoOpenPopup === false;
+    if (typeof syncDownloadsAutoPopupUI === 'function') syncDownloadsAutoPopupUI();
+    saveSettings();
+    showToast(state.settings.downloadAutoOpenPopup ? 'Popup de téléchargement activée' : 'Popup de téléchargement masquée');
+  });
+  document.getElementById('btn-pick-download-dir')?.addEventListener('click', async () => {
+    const res = await window.api.invoke('pick-download-dir').catch(() => null);
+    if (!res || res.canceled || !res.path) return;
+    state.settings.downloadDir = res.path;
+    saveSettings();
+    if (typeof refreshDownloadDirUI === 'function') refreshDownloadDirUI();
+    showToast(`Dossier de téléchargement mis à jour`);
+  });
+  document.getElementById('btn-reset-download-dir')?.addEventListener('click', () => {
+    state.settings.downloadDir = '';
+    saveSettings();
+    if (typeof refreshDownloadDirUI === 'function') refreshDownloadDirUI();
+    showToast('Dossier Téléchargements par défaut restauré');
+  });
   document.getElementById('setting-5s-preview')?.addEventListener('change', e => {
     state.settings.fiveSecPreviewEnabled = e.target.checked; saveSettings();
   });
@@ -253,6 +281,8 @@ function initEventListeners() {
       if (info?.status === 'available') {
         const label = info.availableVersion ? `v${info.availableVersion}` : `Electron ${info.latestElectron}`;
         showToast(`Mise à jour disponible : ${label}`);
+      } else if (info?.status === 'downloading') {
+        showToast(`Téléchargement de v${info.availableVersion || ''} en cours…`);
       } else if (info?.status === 'downloaded') {
         showToast(`Mise à jour v${info.availableVersion || ''} prête à installer`);
       } else if (info?.status === 'up-to-date') {
@@ -263,7 +293,8 @@ function initEventListeners() {
     } catch {
       showToast('Serveur de mise à jour injoignable');
     } finally {
-      if (btn) btn.disabled = false;
+      const cur = typeof latestUpdateInfo !== 'undefined' ? latestUpdateInfo : null;
+      if (btn) btn.disabled = Boolean(cur && (cur.status === 'checking' || cur.status === 'downloading'));
     }
   });
   document.getElementById('btn-install-update')?.addEventListener('click', () => {
@@ -286,6 +317,8 @@ function initEventListeners() {
     if (info?.status === 'downloaded') {
       window.api.invoke('install-update').catch(() => {});
     } else if (info?.status === 'available' && info.isPackaged) {
+      window.api.invoke('check-for-updates').catch(() => {});
+    } else if (info?.status === 'error') {
       window.api.invoke('check-for-updates').catch(() => {});
     } else {
       if (typeof closeAllPopovers === 'function') closeAllPopovers();
@@ -821,9 +854,14 @@ function initEventListeners() {
   // Downloads update listener
   window.api.receive('download-update', dlState => {
     const idx = state.downloads.findIndex(d => d.id === dlState.id);
+    const isNew = idx === -1;
     if (idx !== -1) state.downloads[idx] = dlState;
     else state.downloads.unshift(dlState);
-    if (document.getElementById('downloads-panel').classList.contains('show')) renderDownloadsPanel();
+    const panel = document.getElementById('downloads-panel');
+    if (isNew && dlState.state === 'progressing' && state.settings.downloadAutoOpenPopup !== false && panel && !panel.classList.contains('show')) {
+      if (typeof togglePopover === 'function') togglePopover('downloads-panel');
+    }
+    if (panel?.classList.contains('show')) renderDownloadsPanel();
   });
 
   // Sidebar footer buttons & Top-tabs unified menu — Popover panels

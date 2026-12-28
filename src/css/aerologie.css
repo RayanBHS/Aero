@@ -333,24 +333,17 @@ html.theme-light .aerologie-surface {
 
 .fx-expr-input {
   width: 100%;
-  min-height: var(--fib-34);
+  min-height: 46px;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--jam-texte);
-  font-family: var(--jam-police-mono);
-  font-size: clamp(20px, 2.4vw, 28px);
-  font-weight: 500;
-  text-align: right;
-  caret-color: var(--jam-bleu);
-  user-select: text;
-  -webkit-user-select: text;
-}
-.fx-expr-input::placeholder {
-  color: rgb(var(--jam-encre) / 0.28);
   font-family: var(--jam-police);
-  font-weight: 500;
-  font-size: clamp(18px, 2vw, 22px);
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(22px, 2.5vw, 30px);
+  font-weight: 600;
+  text-align: right;
+  padding: 2px var(--fib-3);
 }
 
 .fx-lcd-result {
@@ -445,121 +438,136 @@ html.theme-light .aerologie-surface {
   font-size: 0.76em;
 }
 
-/* Live stacked fraction preview above input */
-.fx-natural-preview {
+/* =============================================
+   INLINE NATURAL MATH EDITOR (POWERS & FRACTIONS)
+   ============================================= */
+@keyframes fx-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+.fx-math-field {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
-  min-height: 28px;
-  padding: 2px var(--fib-5);
-  color: var(--jam-texte-2);
-  font-family: var(--jam-police);
-  font-variant-numeric: tabular-nums;
-  font-size: 16px;
-  font-weight: 600;
+  min-height: 46px;
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
+  cursor: text;
+  user-select: none;
+  -webkit-user-select: none;
   white-space: nowrap;
 }
-.fx-natural-preview.hidden {
+.fx-math-field::-webkit-scrollbar {
   display: none;
 }
-.fx-eq-frac-preview {
-  justify-content: flex-start;
-  padding: 0 var(--fib-8);
+.fx-math-field.is-right {
+  justify-content: flex-end;
 }
-
-/* Interactive vertical fraction composer */
-.fx-frac-composer {
+.fx-math-field.is-left {
+  justify-content: flex-start;
+}
+.fx-math-line {
   display: inline-flex;
   align-items: center;
-  gap: var(--fib-13);
-  align-self: flex-end;
-  padding: var(--fib-8) var(--fib-13);
-  border-radius: var(--jam-rayon-m);
-  background: var(--jam-surface-2);
-  flex-shrink: 0;
-}
-.fx-eq-free .fx-frac-composer {
-  align-self: flex-start;
-}
-.fx-frac-composer.hidden {
-  display: none;
-}
-.fx-frac-in-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  min-width: 112px;
-}
-.fx-frac-in {
-  width: 120px;
-  height: 28px;
-  padding: 0 var(--fib-8);
-  border: 0;
-  outline: none;
-  border-radius: var(--fib-5);
-  background: var(--jam-surface-0);
-  color: var(--jam-texte);
+  gap: 0.5px;
+  min-height: 1.35em;
+  white-space: nowrap;
   font-family: var(--jam-police);
   font-variant-numeric: tabular-nums;
-  font-size: 14px;
-  font-weight: 700;
-  text-align: center;
-  user-select: text;
-  -webkit-user-select: text;
 }
-.fx-frac-in:focus {
-  background: rgb(var(--jam-encre) / 0.14);
+.fx-m-ch {
+  display: inline-block;
+  line-height: 1.1;
 }
-.fx-frac-in::placeholder {
-  color: rgb(var(--jam-encre) / 0.32);
+.fx-m-placeholder {
+  color: rgb(var(--jam-encre) / 0.30);
+  font-family: var(--jam-police);
   font-weight: 500;
+  font-size: clamp(16px, 1.9vw, 21px);
+  pointer-events: none;
 }
-.fx-frac-in-bar {
-  display: block;
-  width: 100%;
-  height: 2px;
+.fx-m-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin: 0 1px;
   border-radius: 1px;
   background: var(--jam-texte);
+  vertical-align: middle;
+  flex-shrink: 0;
+  animation: fx-caret-blink 1.05s steps(1) infinite;
 }
-.fx-frac-composer-actions {
-  display: flex;
+.fx-m-frac {
+  display: inline-flex;
   flex-direction: column;
-  gap: var(--fib-5);
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  margin: 0 3px;
+  gap: 2px;
+  line-height: 1.05;
 }
-.fx-frac-act-btn {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 999px;
-  font-family: var(--jam-police);
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: transform var(--jam-duree-courte) ease, background var(--jam-duree-courte) ease;
+.fx-m-num,
+.fx-m-den {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.66em;
+  min-width: 14px;
+  min-height: 1.15em;
+  padding: 0 3px;
+  border-radius: 4px;
+  line-height: 1.05;
 }
-.fx-frac-act-btn:active {
-  transform: scale(0.92);
+.fx-m-fbar {
+  display: block;
+  width: 100%;
+  min-width: 18px;
+  height: 1.8px;
+  border-radius: 1px;
+  background: currentColor;
 }
-.fx-frac-act-btn.is-ok {
-  background: rgb(var(--jam-encre));
-  color: rgb(var(--jam-papier));
+.fx-m-pow {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  font-size: 0.62em;
+  line-height: 1;
+  margin-left: 1px;
+  margin-right: 1px;
+  margin-top: 0;
+  transform: translateY(-0.18em);
+  vertical-align: super;
 }
-.fx-frac-act-btn.is-cancel {
-  background: var(--jam-surface-0);
-  color: var(--jam-texte-2);
+.fx-m-exp {
+  display: inline-flex;
+  align-items: center;
+  min-width: 10px;
+  min-height: 1.1em;
+  padding: 0 2px;
+  border-radius: 3px;
 }
-.fx-frac-act-btn.is-cancel:hover {
-  background: var(--jam-surface-3);
-  color: var(--jam-texte);
+.fx-m-slot.is-empty {
+  border: 1.5px dashed rgb(var(--jam-encre) / 0.34);
+  background: rgb(var(--jam-encre) / 0.04);
+}
+.fx-m-slot.is-active {
+  background: rgb(var(--jam-encre) / 0.11);
+}
+.fx-m-slot.is-empty.is-active {
+  border-color: rgb(var(--jam-encre) / 0.72);
+}
+.fx-m-slot .fx-m-caret {
+  height: 1.05em;
+  width: 1.6px;
+}
+.fx-sup {
+  font-size: 0.68em;
+  line-height: 1;
+  vertical-align: super;
 }
 
-/* Keypad vertical fraction icon */
+/* Keypad vertical fraction & power glyphs */
 .fx-key-frac-glyph {
   display: inline-flex;
   flex-direction: column;
@@ -580,6 +588,27 @@ html.theme-light .aerologie-surface {
   height: 1.8px;
   border-radius: 1px;
   background: currentColor;
+}
+.fx-key-pow-glyph {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1.5px;
+  pointer-events: none;
+  line-height: 1;
+}
+.fx-key-pow-base {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+}
+.fx-key-sup-box {
+  width: 7px;
+  height: 7px;
+  margin-top: -1px;
+  border: 1.5px solid currentColor;
+  border-radius: 1.5px;
+  opacity: 0.9;
 }
 
 /* =============================================
@@ -861,8 +890,8 @@ html.theme-light .aerologie-surface {
 .fx-eq-input {
   flex: 1;
   min-width: 0;
-  height: var(--fib-55);
-  padding: 0 var(--fib-21);
+  min-height: var(--fib-55);
+  padding: 6px var(--fib-21);
   border: 0;
   outline: none;
   border-radius: var(--jam-rayon-m);
@@ -873,16 +902,11 @@ html.theme-light .aerologie-surface {
   font-size: clamp(19px, 2.2vw, 25px);
   font-weight: 600;
   letter-spacing: -0.015em;
-  user-select: text;
-  -webkit-user-select: text;
   transition: background var(--jam-duree-courte) ease;
 }
-.fx-eq-input:focus {
+.fx-eq-input:focus,
+.fx-eq-input.is-focused {
   background: var(--jam-surface-2);
-}
-.fx-eq-input::placeholder {
-  color: rgb(var(--jam-encre) / 0.30);
-  font-weight: 500;
 }
 .fx-eq-sym-btn {
   width: var(--fib-55);

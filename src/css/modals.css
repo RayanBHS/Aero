@@ -1591,6 +1591,32 @@ html.theme-light .settings-update-progress-fill {
   letter-spacing: .05em;
   color: var(--popup-text-muted);
 }
+.popover-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fib-5);
+}
+.popover-icon-toggle {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--popup-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease, opacity .12s ease;
+}
+.popover-icon-toggle:hover {
+  background: var(--popup-pill);
+  color: var(--popup-text);
+}
+.popover-icon-toggle.is-muted {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
 .popover-close {
   background: var(--popup-pill);
   border: none;
@@ -1762,6 +1788,10 @@ html.theme-light .settings-update-progress-fill {
 .download-action-btn:hover {
   background: var(--popup-pill);
   color: var(--popup-text);
+}
+.download-action-btn--danger:hover {
+  background: rgba(255, 69, 58, 0.16);
+  color: #ff6b6b;
 }
 
 /* Shield Stats */
@@ -4135,6 +4165,12 @@ html.theme-light .easel-card-link {
 }
 .permission-prompt.is-stacked {
   top: 186px;
+}
+.pdf-download-prompt {
+  width: 332px;
+}
+.pdf-download-prompt .perm-prompt-actions {
+  justify-content: flex-end;
 }
 .perm-prompt-head {
   display: flex;
