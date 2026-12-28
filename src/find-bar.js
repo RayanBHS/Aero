@@ -146,14 +146,14 @@ function applySavedZoomToWebview(wv, url) {
 }
 
 function updateZoomBadge(tab) {
-  const badge = document.getElementById('omnibox-zoom-badge');
-  if (!badge) return;
   const factor = tab ? getZoomForUrl(tab.url) : 1.0;
-  if (Math.abs(factor - 1.0) < 0.01) {
-    badge.classList.add('hidden');
-  } else {
-    badge.textContent = `${Math.round(factor * 100)}%`;
-    badge.classList.remove('hidden');
+  const isDefault = Math.abs(factor - 1.0) < 0.01;
+  const label = `${Math.round(factor * 100)}%`;
+  for (const id of ['omnibox-zoom-badge', 'top-omnibox-zoom-badge']) {
+    const badge = document.getElementById(id);
+    if (!badge) continue;
+    badge.classList.toggle('hidden', isDefault);
+    if (!isDefault) badge.textContent = label;
   }
 }
 

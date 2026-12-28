@@ -22,6 +22,7 @@ function applySidebarTheme(bgHex) {
   root.style.setProperty('--sidebar-bg', bgHex);
   const dark = isDarkBackground(bgHex);
   root.classList.toggle('theme-light', !dark);
+  root.style.setProperty('--content-bg', dark ? '#000000' : '#ffffff');
 
   if (dark) {
     root.style.setProperty('--sb-text', '#ececf4');
@@ -66,12 +67,67 @@ function applySidebarTheme(bgHex) {
   }
 }
 
+function hexToHsl(hex) {
+  const clean = String(hex || '#6366f1').replace('#', '');
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return { h: 239, s: 84, l: 67 };
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    switch (max) {
+      case r: h = ((g - b) / d) + (g < b ? 6 : 0); break;
+      case g: h = ((b - r) / d) + 2; break;
+      case b: h = ((r - g) / d) + 4; break;
+    }
+    h /= 6;
+  }
+  return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+}
+
+function hslToHex(h, s, l) {
+  const hh = ((h % 360) + 360) % 360;
+  const ss = Math.max(0, Math.min(100, s)) / 100;
+  const ll = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * ll - 1)) * ss;
+  const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+  const m = ll - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (hh < 60) { r = c; g = x; }
+  else if (hh < 120) { r = x; g = c; }
+  else if (hh < 180) { g = c; b = x; }
+  else if (hh < 240) { g = x; b = c; }
+  else if (hh < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const toHex = v => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function computeSpaceHaloPalette(hex) {
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const { h, s, l } = hexToHsl(hex);
+  const c1 = hslToHex(h, clamp(s, 58, 86), clamp(l, 48, 62));
+  const c2 = hslToHex(h + 34, clamp(s * 0.94, 52, 82), clamp(l + 4, 50, 66));
+  const c3 = hslToHex(h - 38, clamp(s * 0.92, 50, 80), clamp(l + 6, 52, 68));
+  return [c1, c2, c3];
+}
+
 function applySpaceColor(spaceIndex) {
   const space = SPACES[spaceIndex];
   if (!space) return;
   const root = document.documentElement;
   root.style.setProperty('--space-color', space.color);
   root.style.setProperty('--space-color-rgb', space.rgb);
+  const [c1, c2, c3] = computeSpaceHaloPalette(space.color);
+  root.style.setProperty('--ntp-halo-1', c1);
+  root.style.setProperty('--ntp-halo-2', c2);
+  root.style.setProperty('--ntp-halo-3', c3);
   window.api.send('set-space-color', { color: space.color });
 }
 
@@ -150,9 +206,62 @@ function applyUserAgentToWebview(wv) {
 }
 
 // --- URL & HISTORY HELPERS ---
+function parseLocalFileAddress(value) {
+  let s = String(value || '').trim();
+  if (!s || /[\x00-\x1f]/.test(s)) return null;
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+    s = s.slice(1, -1).trim();
+  }
+  if (!s || /[\x00-\x1f]/.test(s)) return null;
+  try {
+    if (/^file:\/\//i.test(s)) {
+      const url = new URL(s.replace(/\\/g, '/'));
+      if (url.protocol !== 'file:' || url.username || url.password) return null;
+      const host = url.hostname.toLowerCase();
+      if (host !== '' && host !== 'localhost') return null;
+      return url.href;
+    }
+    if (/^[a-zA-Z]:[\\/]/.test(s)) {
+      const drive = s.slice(0, 2);
+      const rest = s.slice(2).replace(/\\/g, '/').replace(/^\/+/, '');
+      const encoded = rest ? rest.split('/').filter(Boolean).map(encodeURIComponent).join('/') : '';
+      const url = new URL(`file:///${drive}/${encoded}`);
+      return url.protocol === 'file:' ? url.href : null;
+    }
+    if (/^\/[^/\s]/.test(s) && (s.indexOf('/', 1) !== -1 || /\.[a-z0-9]{1,8}$/i.test(s))) {
+      const encoded = s.replace(/^\/+/, '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+      const url = new URL(`file:///${encoded}`);
+      return url.protocol === 'file:' ? url.href : null;
+    }
+  } catch { return null; }
+  return null;
+}
+
+function formatLocalFileDisplay(fileUrl) {
+  try {
+    const u = new URL(fileUrl);
+    if (u.protocol !== 'file:') return { pathText: fileUrl, fileName: fileUrl };
+    let decoded;
+    try { decoded = decodeURIComponent(u.pathname); } catch { decoded = u.pathname; }
+    if (/^\/[a-zA-Z]:/.test(decoded)) decoded = decoded.slice(1);
+    const segments = decoded.split('/').filter(Boolean);
+    const fileName = segments.length ? segments[segments.length - 1] : decoded;
+    return { pathText: decoded, fileName: fileName || 'Fichier local' };
+  } catch {
+    return { pathText: fileUrl, fileName: 'Fichier local' };
+  }
+}
+
 function parseAddress(value) {
+  if (typeof value !== 'string') return null;
+  const local = parseLocalFileAddress(value);
+  if (local) return local;
   const input = value.trim();
   if (!input || /\s/.test(input)) return null;
+  if (typeof resolveAerologieAddress === 'function') {
+    const appUrl = resolveAerologieAddress(input);
+    if (appUrl) return appUrl;
+  }
   if (input.toLowerCase() === 'about:blank') return 'about:blank';
   try {
     const explicit = /^https?:\/\//i.test(input);
@@ -183,10 +292,90 @@ function formatUrl(val) {
   return url;
 }
 
-function addToHistory(title, url, isPrivate = false) {
-  if (isPrivate || !url || url.startsWith('about:')) return;
+function extractSearchQueryFromUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const isGoogle = /(^|\.)google\.[a-z.]+$/.test(host) && u.pathname.startsWith('/search');
+    const isDdg = host === 'duckduckgo.com';
+    const isBing = host === 'bing.com' && u.pathname.startsWith('/search');
+    const isQwant = host === 'qwant.com';
+    if (!isGoogle && !isDdg && !isBing && !isQwant) return '';
+    return (u.searchParams.get('q') || '').trim().slice(0, 240);
+  } catch {
+    return '';
+  }
+}
+
+function loadSearchHistory() {
+  try {
+    const raw = localStorage.getItem('aero_search_history');
+    if (!raw) { state.searchHistory = []; return; }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) { state.searchHistory = []; return; }
+    state.searchHistory = parsed
+      .filter(it => it && typeof it.query === 'string' && it.query.trim())
+      .slice(0, 30)
+      .map(it => ({
+        query: it.query.trim().slice(0, 240),
+        engine: typeof it.engine === 'string' ? it.engine : 'google',
+        timestamp: Number.isFinite(it.timestamp) ? it.timestamp : Date.now()
+      }));
+  } catch {
+    state.searchHistory = [];
+  }
+}
+
+function saveSearchHistory() {
+  try {
+    localStorage.setItem('aero_search_history', JSON.stringify((state.searchHistory || []).slice(0, 30)));
+  } catch {}
+}
+
+function recordSearchQuery(rawQuery, isPrivate = false) {
+  if (isPrivate) return;
+  const query = String(rawQuery || '').trim().slice(0, 240);
+  if (!query) return;
+  if (!Array.isArray(state.searchHistory)) state.searchHistory = [];
+  const lower = query.toLowerCase();
+  state.searchHistory = state.searchHistory.filter(it => it.query.toLowerCase() !== lower);
+  state.searchHistory.unshift({
+    query,
+    engine: state.settings.searchEngine || 'google',
+    timestamp: Date.now()
+  });
+  if (state.searchHistory.length > 30) state.searchHistory.length = 30;
+  saveSearchHistory();
+}
+
+function removeSearchHistoryItem(query) {
+  const lower = String(query || '').trim().toLowerCase();
+  if (!Array.isArray(state.searchHistory)) return;
+  state.searchHistory = state.searchHistory.filter(it => it.query.toLowerCase() !== lower);
+  saveSearchHistory();
+}
+
+function clearSearchHistory() {
+  state.searchHistory = [];
+  saveSearchHistory();
+}
+
+function addToHistory(title, url, isPrivate = false, favicon = null) {
+  if (isPrivate || !url || url.startsWith('about:') || url.startsWith('aero:')) return;
+  const q = extractSearchQueryFromUrl(url);
+  if (q) recordSearchQuery(q, false);
+  const prev = state.history.find(h => h.url === url);
+  const candidateFav = favicon || prev?.favicon || null;
+  const bestFav = typeof getCachedFaviconForUrl === 'function'
+    ? getCachedFaviconForUrl(url, candidateFav)
+    : candidateFav;
   state.history = state.history.filter(h => h.url !== url);
-  state.history.unshift({ title: title || url, url, timestamp: Date.now() });
+  const entry = { title: title || url, url, timestamp: Date.now() };
+  if (bestFav && (typeof isSafeFaviconUrl !== 'function' || isSafeFaviconUrl(bestFav))) {
+    entry.favicon = bestFav;
+  }
+  state.history.unshift(entry);
   if (state.history.length > 200) state.history.pop();
   saveHistory();
 }
@@ -225,16 +414,19 @@ async function runMaintenance() {
     const settings = state.settings;
     const visibleIds = new Set(Object.values(state.activeTabId).filter(Boolean));
     const visible = tab => visibleIds.has(tab.id);
-    const ordinary = tab => !tab.pinned && !tab.favorite && !tab.private;
+    const ordinary = tab => !tab.pinned && !tab.favorite && !tab.private && !tab.keepActive;
     const views = new Map([...document.querySelectorAll('webview')].map(view => [view.dataset.id, view]));
+    const suspendMin = Number.isFinite(settings.suspendTimeMinutes) && settings.suspendTimeMinutes > 0
+      ? settings.suspendTimeMinutes
+      : 15;
     const live = state.tabs.filter(t => ordinary(t) && views.has(t.id)).sort((a,b) => b.lastAccessed - a.lastAccessed);
-    const excess = new Set(settings.liveTabLimit ? live.slice(settings.liveTabLimit) : []);
+    const excess = new Set(settings.liveTabLimit > 0 ? live.slice(settings.liveTabLimit) : []);
     function action(tab) {
       if (!ordinary(tab) || visible(tab)) return;
       const idle = now - tab.lastAccessed;
       if (settings.archiveEnabled && settings.archiveTimeHours > 0 && idle > settings.archiveTimeHours * 3600000) return 'archive';
       if (settings.tabSuspendEnabled && views.has(tab.id) &&
-          (idle >= settings.suspendTimeMinutes * 60000 || (excess.has(tab) && idle >= 120000))) return 'sleep';
+          (idle >= suspendMin * 60000 || (excess.has(tab) && idle >= 120000))) return 'sleep';
     }
     const candidates = state.tabs.filter(action);
     let changed = false;
@@ -255,6 +447,7 @@ async function runMaintenance() {
         const view = views.get(tab.id);
         if (view) {
           if (!allowed?.includes(ids.get(tab)) || !view.isConnected || !view.classList.contains('offscreen-tab')) continue;
+          if (typeof unregisterWebviewIndex === 'function') unregisterWebviewIndex(tab.id, view);
           view.remove();
         }
         if (next === 'archive') archived.add(tab);
@@ -271,4 +464,63 @@ async function runMaintenance() {
     }
     if (changed) saveTabs();
   } finally { maintaining = false; }
+}
+
+// --- AERO IN-APP CONFIRM DIALOG (replaces native Windows confirm()) ---
+let aeroConfirmCleanup = null;
+function showAeroConfirm({ title = 'Confirmer', message = '', confirmLabel = 'Confirmer', cancelLabel = 'Annuler', danger = false } = {}) {
+  const modal = document.getElementById('aero-confirm-modal');
+  const titleEl = document.getElementById('aero-confirm-title');
+  const msgEl = document.getElementById('aero-confirm-message');
+  const iconEl = document.getElementById('aero-confirm-icon');
+  const okBtn = document.getElementById('aero-confirm-ok');
+  const cancelBtn = document.getElementById('aero-confirm-cancel');
+  if (!modal || !titleEl || !msgEl || !okBtn || !cancelBtn) {
+    return Promise.resolve(false);
+  }
+  if (typeof aeroConfirmCleanup === 'function') {
+    aeroConfirmCleanup(false);
+  }
+  titleEl.textContent = title;
+  msgEl.textContent = message;
+  okBtn.textContent = confirmLabel;
+  cancelBtn.textContent = cancelLabel;
+  iconEl?.classList.toggle('is-danger', Boolean(danger));
+  okBtn.classList.toggle('is-danger', Boolean(danger));
+  modal.classList.add('show');
+
+  return new Promise(resolve => {
+    let settled = false;
+    const settle = result => {
+      if (settled) return;
+      settled = true;
+      aeroConfirmCleanup = null;
+      modal.classList.remove('show');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      modal.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKeydown, true);
+      resolve(Boolean(result));
+    };
+    const onOk = () => settle(true);
+    const onCancel = () => settle(false);
+    const onBackdrop = e => { if (e.target === modal) settle(false); };
+    const onKeydown = e => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        settle(false);
+      } else if (e.key === 'Enter' && document.activeElement !== cancelBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        settle(true);
+      }
+    };
+    aeroConfirmCleanup = settle;
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    modal.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKeydown, true);
+    requestAnimationFrame(() => (danger ? cancelBtn : okBtn).focus());
+  });
 }

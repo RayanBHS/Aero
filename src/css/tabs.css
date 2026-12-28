@@ -2,6 +2,7 @@
    TABS SCROLL AREA & ARC HIERARCHY
    ============================================= */
 .tabs-scroll-area {
+  position: relative;
   flex-grow: 1;
   min-height: 0;
   overflow-y: auto;
@@ -9,9 +10,66 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 0 2px;
+  padding: 0 var(--fib-2);
 }
-.tabs-scroll-area > * { flex-shrink: 0; }
+.space-scroll-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 100%;
+  width: 100%;
+}
+.space-scroll-inner > * { flex-shrink: 0; }
+.space-slide-ghost {
+  position: absolute;
+  top: 0;
+  left: 2px;
+  right: 2px;
+  pointer-events: none;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  will-change: transform, opacity;
+}
+.space-slide-ghost > * { flex-shrink: 0; }
+.space-scroll-inner.is-entering-next {
+  will-change: transform, opacity;
+  animation: spaceSlideInNext 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.space-scroll-inner.is-entering-prev {
+  will-change: transform, opacity;
+  animation: spaceSlideInPrev 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.space-slide-ghost.is-leaving-next {
+  animation: spaceSlideOutNext 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.space-slide-ghost.is-leaving-prev {
+  animation: spaceSlideOutPrev 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes spaceSlideInNext {
+  from { transform: translateX(100%); opacity: 0.45; }
+  to   { transform: translateX(0); opacity: 1; }
+}
+@keyframes spaceSlideInPrev {
+  from { transform: translateX(-100%); opacity: 0.45; }
+  to   { transform: translateX(0); opacity: 1; }
+}
+@keyframes spaceSlideOutNext {
+  from { transform: translateX(0); opacity: 1; }
+  to   { transform: translateX(-100%); opacity: 0.25; }
+}
+@keyframes spaceSlideOutPrev {
+  from { transform: translateX(0); opacity: 1; }
+  to   { transform: translateX(100%); opacity: 0.25; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .space-scroll-inner.is-entering-next,
+  .space-scroll-inner.is-entering-prev,
+  .space-slide-ghost.is-leaving-next,
+  .space-slide-ghost.is-leaving-prev {
+    animation: none;
+  }
+}
 .tabs-scroll-area::-webkit-scrollbar { width: 2px; }
 .tabs-scroll-area::-webkit-scrollbar-thumb { background: rgba(var(--space-color-rgb), 0.65); border-radius: 999px; }
 
@@ -42,7 +100,7 @@
 .group-title-wrap {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--fib-5);
   min-width: 0;
   flex: 1;
 }
@@ -75,7 +133,7 @@
 }
 .group-actions {
   display: flex;
-  gap: 2px;
+  gap: var(--fib-2);
   opacity: 0.45;
   transition: opacity .15s;
 }
@@ -104,8 +162,8 @@
 .space-tabs-divider {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 10px 6px;
+  gap: var(--fib-8);
+  padding: var(--fib-8) var(--fib-8) var(--fib-5);
   min-height: 24px;
 }
 .space-divider-line {
@@ -152,7 +210,7 @@
 .tabs-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--fib-2);
 }
 
 .tab-item, .fav-item {
@@ -163,8 +221,8 @@
 .tab-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: var(--fib-8);
+  padding: var(--fib-5) var(--fib-8);
   border-radius: 9px;
   font-size: 13px;
   font-weight: 450;
@@ -172,7 +230,7 @@
   cursor: pointer;
   transition: background .12s, color .12s;
   position: relative;
-  min-height: 35px;
+  min-height: var(--fib-34);
 }
 .tab-item:hover {
   background: var(--sb-hover);
@@ -239,13 +297,32 @@
 .folder-items {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-left: 14px;
+  gap: var(--fib-2);
+  padding-left: var(--fib-13);
   border-left: 1px solid var(--sb-border);
   margin-left: 17px;
 }
 .folder-group.collapsed .folder-items {
   display: none;
+}
+.folder-group.is-subfolder .folder-header {
+  min-height: 31px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.folder-group.is-subfolder .folder-icon {
+  opacity: 0.82;
+}
+.folder-group.is-subfolder .folder-items {
+  margin-left: 14px;
+  padding-left: 10px;
+}
+.folder-group[data-depth="4"] .folder-items,
+.folder-group[data-depth="5"] .folder-items,
+.folder-group[data-depth="6"] .folder-items {
+  margin-left: 11px;
+  padding-left: 8px;
 }
 
 .tab-fav {
@@ -255,6 +332,46 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+}
+.tab-item.has-peek-badge .tab-fav > img,
+.tab-item.has-peek-badge .tab-fav > svg,
+.split-tab-half.has-peek-badge .tab-fav > img,
+.split-tab-half.has-peek-badge .tab-fav > svg {
+  transform: translate(-2px, -2px) scale(0.88);
+  transition: transform .16s var(--ease);
+}
+.peek-fav-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 4.5px;
+  background: var(--popup-bg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.42), 0 0 0 1.5px var(--sidebar-bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  z-index: 4;
+  pointer-events: none;
+  animation: peekBadgePop .18s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+.peek-fav-badge img {
+  width: 11px;
+  height: 11px;
+  border-radius: 2.5px;
+  object-fit: contain;
+}
+.peek-fav-badge svg {
+  width: 9.5px;
+  height: 9.5px;
+  color: var(--popup-text);
+}
+@keyframes peekBadgePop {
+  from { opacity: 0; transform: scale(0.5); }
+  to   { opacity: 1; transform: scale(1); }
 }
 .tab-fav img { width: 15px; height: 15px; border-radius: 3px; }
 .tab-fav svg { width: 15px; height: 15px; color: var(--sb-text-muted); }
@@ -287,6 +404,14 @@
 }
 .tab-audio-btn { color: var(--space-color); }
 .tab-audio-btn.muted { color: #ef4444; }
+.tab-keep-active-btn {
+  color: var(--sb-text-muted);
+  opacity: 0.78;
+}
+.tab-keep-active-btn:hover {
+  color: var(--sb-text);
+  opacity: 1;
+}
 
 .tab-close-btn {
   width: 20px;
@@ -311,8 +436,8 @@
 .new-tab-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: var(--fib-8);
+  padding: var(--fib-5) var(--fib-8);
   background: transparent;
   border: none;
   border-radius: 9px;
@@ -322,8 +447,8 @@
   font-weight: 500;
   cursor: pointer;
   transition: background .14s, color .14s;
-  margin: 0 0 2px;
-  min-height: 35px;
+  margin: 0 0 var(--fib-2);
+  min-height: var(--fib-34);
   text-align: left;
 }
 .new-tab-icon {
@@ -348,11 +473,18 @@
   gap: 0;
   padding: 0;
   position: relative;
-  background: var(--sb-active);
+  background: var(--sb-overlay);
   border-radius: 9px;
   overflow: hidden;
   height: 35px;
   min-height: 35px;
+  transition: background .12s;
+}
+.tab-item.split-tab-item:hover {
+  background: var(--sb-hover);
+}
+.tab-item.split-tab-item.active {
+  background: var(--sb-active);
 }
 .tab-item.split-tab-item.insert-before,
 .tab-item.split-tab-item.insert-after {
@@ -363,8 +495,8 @@
   flex: 1;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 9px;
+  gap: var(--fib-5);
+  padding: var(--fib-5) var(--fib-8);
   min-width: 0;
   height: 100%;
   position: relative;
@@ -528,25 +660,28 @@
   right: -5px;
 }
 
-/* Split View drop zone overlay on content frame only */
-.split-view-container.drop-target::after,
-.split-panel.drop-target::after {
-  content: 'Afficher dans ce volet';
+/* Directional Split View drop preview overlay */
+.split-drop-preview {
   position: absolute;
-  inset: 8px;
+  z-index: 60;
+  pointer-events: none;
+  border-radius: 12px;
+  background: rgba(var(--space-color-rgb), 0.22);
+  box-shadow: inset 0 0 0 2px var(--space-color), 0 8px 28px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
-  pointer-events: none;
-  background: rgba(30, 31, 46, 0.72);
-  backdrop-filter: blur(6px);
-  color: white;
-  font-size: 13.5px;
-  font-weight: 600;
-  border-radius: 10px;
+  transition: left .1s ease, top .1s ease, width .1s ease, height .1s ease;
 }
-.split-view-container.drop-target::after {
-  left: 68%;
-  content: 'Partager la vue';
+.split-drop-label {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--popup-bg);
+  color: var(--popup-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
 }
 
 /* =============================================

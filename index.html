@@ -2,15 +2,51 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'sha256-XNfYdUW7S7AWSxlvq47SGsGIxvvzKwvUGdsFQQ/zXf4='; font-src 'self'; img-src https: http: data:; frame-src https: http: about:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'sha256-XNfYdUW7S7AWSxlvq47SGsGIxvvzKwvUGdsFQQ/zXf4='; font-src 'self'; img-src 'self' https: http: data:; frame-src https: http: about:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Aero Browser</title>
-  <link rel="stylesheet" href="src/styles.css">
+  <link rel="stylesheet" href="src/css/base.css">
+  <link rel="stylesheet" href="src/css/sidebar.css">
+  <link rel="stylesheet" href="src/css/tabs.css">
+  <link rel="stylesheet" href="src/css/content.css">
+  <link rel="stylesheet" href="src/css/aerologie.css">
+  <link rel="stylesheet" href="src/css/top-tabs.css">
+  <link rel="stylesheet" href="src/css/modals.css">
 </head>
 <body>
 
   <div class="app-shell" id="app-shell">
+    <!-- ============================================ -->
+    <!-- TOP TABS CHROME (visible in tabs-top mode)   -->
+    <!-- ============================================ -->
+    <header class="top-chrome" id="top-chrome">
+      <div class="top-tabs-row">
+        <div class="top-tabs-strip" id="top-tabs-strip" role="tablist" aria-label="Onglets"></div>
+        <button type="button" class="top-new-tab-btn" id="top-new-tab-btn" title="Nouvel onglet (Ctrl+T)" aria-label="Nouvel onglet">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <div class="top-drag-spacer"></div>
+        <div class="top-right-controls">
+          <button type="button" class="top-spaces-btn" id="top-spaces-btn" title="Changer d’espace">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+            <span class="top-space-dot" id="top-space-dot"></span>
+          </button>
+          <div class="top-window-controls">
+            <button type="button" class="top-wc-btn" id="top-btn-minimize" title="Réduire" aria-label="Réduire">
+              <svg width="12" height="12" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+            </button>
+            <button type="button" class="top-wc-btn" id="top-btn-maximize" title="Agrandir" aria-label="Agrandir">
+              <svg width="12" height="12" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+            </button>
+            <button type="button" class="top-wc-btn top-wc-close" id="top-btn-close" title="Fermer" aria-label="Fermer">
+              <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
     <!-- ============================================ -->
     <!-- SIDEBAR                                      -->
     <!-- ============================================ -->
@@ -50,8 +86,27 @@
         </div>
         <span class="omnibox-text" id="omnibox-text">Rechercher ou saisir une URL...</span>
         <button class="omnibox-chip hidden" id="omnibox-zoom-badge" title="Réinitialiser le zoom (Ctrl+0)">100%</button>
+        <button type="button" class="omnibox-tool-btn omnibox-pwd-btn hidden" id="omnibox-pwd-btn" title="Mots de passe" aria-label="Mots de passe">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+        </button>
+        <button type="button" class="omnibox-tool-btn omnibox-ai-btn" id="omnibox-ai-btn" title="Aero Max · Aero IA (Ctrl+Maj+A)" aria-label="Aero Max · Aero IA">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M5 18l.8 2.2L8 21l-2.2.8L5 24l-.8-2.2L2 21l2.2-.8L5 18z"/></svg>
+        </button>
         <button class="omnibox-tool-btn" id="omnibox-boost-btn" title="Personnaliser ce site (Aero Boost)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8L12 2z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/></svg>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        </button>
+      </div>
+
+      <!-- Split View Window Controls (replaces #omnibox in sidebar when split is active) -->
+      <div class="split-toolbar hidden" id="split-toolbar">
+        <button class="split-tool-btn split-layout-trigger" id="split-orientation-btn" title="Choisir la disposition de la vue partagée">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+          <span id="split-layout-label">Disposition</span>
+          <svg class="split-layout-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <button class="split-tool-btn" id="split-add-pane-btn" title="Ajouter un volet (jusqu’à 4)">+ Volet</button>
+        <button class="split-tool-btn split-exit-btn" id="split-exit-btn" title="Quitter la vue partagée" aria-label="Quitter la vue partagée">
+          <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
         </button>
       </div>
 
@@ -61,7 +116,8 @@
       </div>
 
       <!-- Scrollable Tab Sections -->
-      <div class="tabs-scroll-area">
+      <div class="tabs-scroll-area" id="tabs-scroll-area">
+        <div class="space-scroll-inner" id="space-scroll-inner">
 
         <div class="group-header">
           <div class="group-title-wrap">
@@ -102,20 +158,49 @@
           <div class="tabs-list" id="today-tabs-list"></div>
         </div>
 
+        </div>
       </div>
 
-      <!-- Sidebar Audio Mini-Player (visible when any tab plays audio) -->
-      <div class="audio-mini-player hidden" id="audio-mini-player">
-        <button class="audio-player-jump" id="audio-player-jump" title="Aller à l’onglet audio">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-          <span class="audio-player-title" id="audio-player-title">Lecture en cours</span>
-        </button>
-        <div class="audio-player-controls">
-          <button class="audio-ctrl-btn" id="audio-player-pip" title="Picture-in-Picture">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="7" rx="1"/></svg>
+      <!-- Sidebar Media Controller (persists when paused, clean Aero D.A.) -->
+      <div class="audio-mini-player media-card hidden" id="audio-mini-player" role="region" aria-label="Lecteur multimédia">
+        <div class="media-card-head">
+          <button type="button" class="media-card-jump" id="audio-player-jump" title="Aller à l’onglet multimédia">
+            <span class="media-card-art" id="audio-player-art">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </span>
+            <span class="media-card-meta">
+              <span class="media-card-title" id="audio-player-title">Lecture en cours</span>
+              <span class="media-card-artist" id="audio-player-artist"></span>
+            </span>
           </button>
-          <button class="audio-ctrl-btn" id="audio-player-mute" title="Couper le son">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+          <button type="button" class="media-all-btn hidden" id="audio-player-all-btn" title="Gérer tous les médias actifs" aria-label="Gérer tous les médias actifs">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>
+            <span class="media-all-count" id="audio-player-all-count">2</span>
+          </button>
+          <button type="button" class="media-card-dismiss" id="audio-player-dismiss" title="Fermer le lecteur" aria-label="Fermer le lecteur">
+            <svg width="10" height="10" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <div class="media-progress" id="audio-player-progress" role="slider" aria-label="Progression de la lecture" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+          <div class="media-progress-fill" id="audio-player-progress-fill"></div>
+        </div>
+        <div class="media-card-controls">
+          <button type="button" class="media-ctrl-btn" id="audio-player-mute" title="Couper le son" aria-label="Couper le son">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          </button>
+          <div class="media-card-transport">
+            <button type="button" class="media-ctrl-btn" id="audio-player-prev" title="Précédent / -10 s" aria-label="Précédent">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="5" width="2.2" height="14" rx="1"/></svg>
+            </button>
+            <button type="button" class="media-ctrl-btn is-play" id="audio-player-play" title="Lecture / Pause" aria-label="Lecture / Pause">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.5" height="16" rx="1"/><rect x="13.5" y="4" width="4.5" height="16" rx="1"/></svg>
+            </button>
+            <button type="button" class="media-ctrl-btn" id="audio-player-next" title="Suivant / +10 s" aria-label="Suivant">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.8" y="5" width="2.2" height="14" rx="1"/></svg>
+            </button>
+          </div>
+          <button type="button" class="media-ctrl-btn" id="audio-player-pip" title="Picture-in-Picture" aria-label="Picture-in-Picture">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="7" rx="1"/></svg>
           </button>
         </div>
       </div>
@@ -151,72 +236,204 @@
         </div>
       </div>
 
-      <!-- ========== POPOVER PANELS ========== -->
-
-      <!-- Downloads Panel -->
-      <div class="popover-panel" id="downloads-panel">
-        <div class="popover-header">
-          <span class="popover-title">Téléchargements</span>
-          <button class="popover-close" data-close="downloads-panel">&times;</button>
-        </div>
-        <div class="popover-body" id="downloads-list">
-          <div class="popover-empty">Aucun téléchargement récent</div>
-        </div>
-      </div>
-
-      <!-- History Panel -->
-      <div class="popover-panel" id="history-panel">
-        <div class="popover-header">
-          <span class="popover-title">Historique</span>
-          <button class="popover-close" data-close="history-panel">&times;</button>
-        </div>
-        <div class="popover-body" id="history-list">
-          <div class="popover-empty">Aucun historique</div>
-        </div>
-        <div class="popover-footer-bar">
-          <button class="popover-action-btn" id="clear-history-btn">Effacer l'historique</button>
-        </div>
-      </div>
-
-      <!-- Shield / AdBlocker Stats Panel -->
-      <div class="popover-panel" id="shield-panel">
-        <div class="popover-header">
-          <span class="popover-title">Aero Shield</span>
-          <button class="popover-close" data-close="shield-panel">&times;</button>
-        </div>
-        <div class="popover-body">
-          <div class="shield-stats">
-            <div class="shield-stat-card">
-              <div class="shield-stat-number" id="shield-blocked-count">0</div>
-              <div class="shield-stat-label">Pubs / trackers bloqués</div>
-            </div>
-            <div class="shield-stat-card">
-              <div class="shield-stat-number" id="shield-time-saved">0s</div>
-              <div class="shield-stat-label">Temps économisé</div>
-            </div>
-            <div class="shield-stat-card">
-              <div class="shield-stat-number" id="shield-domains">0</div>
-              <div class="shield-stat-label">Domaines dans la blocklist</div>
-            </div>
-          </div>
-          <div class="shield-status" id="shield-status-container">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-            <span id="shield-status-text">Blocage activé</span>
-          </div>
-          <div class="shield-mode-block">
-            <span class="shield-mode-label">Mode de filtrage</span>
-            <div class="shield-mode-pills" id="shield-mode-pills">
-              <button type="button" class="shield-mode-pill" data-level="disabled">Couper</button>
-              <button type="button" class="shield-mode-pill" data-level="standard">Standard</button>
-              <button type="button" class="shield-mode-pill" data-level="strict">Strict</button>
-            </div>
-            <input type="checkbox" id="shield-toggle-input" class="sr-only-select" checked>
-          </div>
-        </div>
-      </div>
-
       <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Largeur de la barre latérale" tabindex="0" title="Glisser pour ajuster · Double-clic pour réinitialiser"></div>
     </aside>
+
+    <!-- ========== POPOVER PANELS (shared across left/right/top modes) ========== -->
+
+    <!-- Downloads Panel -->
+    <div class="popover-panel" id="downloads-panel">
+      <div class="popover-header">
+        <span class="popover-title">Téléchargements</span>
+        <button class="popover-close" data-close="downloads-panel">&times;</button>
+      </div>
+      <div class="popover-body" id="downloads-list">
+        <div class="popover-empty">Aucun téléchargement récent</div>
+      </div>
+    </div>
+
+    <!-- History Panel -->
+    <div class="popover-panel" id="history-panel">
+      <div class="popover-header">
+        <span class="popover-title">Historique</span>
+        <button class="popover-close" data-close="history-panel">&times;</button>
+      </div>
+      <div class="popover-body" id="history-list">
+        <div class="popover-empty">Aucun historique</div>
+      </div>
+      <div class="popover-footer-bar">
+        <button class="popover-action-btn" id="clear-history-btn">Effacer l'historique</button>
+      </div>
+    </div>
+
+    <!-- Shield / AdBlocker Stats Panel -->
+    <div class="popover-panel" id="shield-panel">
+      <div class="popover-header">
+        <span class="popover-title">Aero Shield</span>
+        <button class="popover-close" data-close="shield-panel">&times;</button>
+      </div>
+      <div class="popover-body">
+        <div class="shield-stats">
+          <div class="shield-stat-card">
+            <div class="shield-stat-number" id="shield-blocked-count">0</div>
+            <div class="shield-stat-label">Pubs / trackers bloqués</div>
+          </div>
+          <div class="shield-stat-card">
+            <div class="shield-stat-number" id="shield-time-saved">0s</div>
+            <div class="shield-stat-label">Temps économisé</div>
+          </div>
+          <div class="shield-stat-card">
+            <div class="shield-stat-number" id="shield-domains">0</div>
+            <div class="shield-stat-label">Domaines dans la blocklist</div>
+          </div>
+        </div>
+        <div class="shield-status" id="shield-status-container">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          <span id="shield-status-text">Blocage activé</span>
+        </div>
+        <div class="shield-mode-block">
+          <span class="shield-mode-label">Mode de filtrage</span>
+          <div class="shield-mode-pills" id="shield-mode-pills">
+            <button type="button" class="shield-mode-pill" data-level="disabled">Couper</button>
+            <button type="button" class="shield-mode-pill" data-level="standard">Standard</button>
+            <button type="button" class="shield-mode-pill" data-level="strict">Strict</button>
+          </div>
+          <input type="checkbox" id="shield-toggle-input" class="sr-only-select" checked>
+        </div>
+        <div class="shield-site-section hidden" id="shield-site-section">
+          <div class="shield-site-head">
+            <span class="shield-site-host" id="shield-site-host"></span>
+            <span class="shield-site-secure" id="shield-site-secure">HTTPS</span>
+          </div>
+          <div class="shield-site-perms" id="shield-site-perms"></div>
+          <button type="button" class="shield-clear-site-btn" id="shield-clear-site-btn">Effacer les cookies de ce site</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top-Bar Pinned Folders Popover -->
+    <div class="popover-panel top-folders-popover" id="top-folders-popover" role="region" aria-label="Dossiers et onglets épinglés">
+      <div class="popover-header">
+        <span class="popover-title">Dossiers épinglés</span>
+        <button class="popover-close" data-close="top-folders-popover">&times;</button>
+      </div>
+      <div class="popover-body" id="top-folders-list"></div>
+    </div>
+
+    <!-- Top Tabs Media Popover -->
+    <div class="popover-panel top-media-panel" id="top-media-panel" role="region" aria-label="Contrôles multimédia">
+      <div class="media-card" id="top-media-card">
+        <div class="media-card-head">
+          <button type="button" class="media-card-jump" id="top-media-jump" title="Aller à l’onglet multimédia">
+            <span class="media-card-art" id="top-media-art">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </span>
+            <span class="media-card-meta">
+              <span class="media-card-title" id="top-media-title">Lecture en cours</span>
+              <span class="media-card-artist" id="top-media-artist"></span>
+            </span>
+          </button>
+          <button type="button" class="media-all-btn hidden" id="top-media-all-btn" title="Gérer tous les médias actifs" aria-label="Gérer tous les médias actifs">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor"/><circle cx="4" cy="12" r="1" fill="currentColor"/><circle cx="4" cy="18" r="1" fill="currentColor"/></svg>
+            <span class="media-all-count" id="top-media-all-count">2</span>
+          </button>
+          <button type="button" class="media-card-dismiss" id="top-media-dismiss" title="Fermer le lecteur" aria-label="Fermer le lecteur">
+            <svg width="10" height="10" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <div class="media-progress" id="top-media-progress" role="slider" aria-label="Progression de la lecture" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+          <div class="media-progress-fill" id="top-media-progress-fill"></div>
+        </div>
+        <div class="media-card-controls">
+          <button type="button" class="media-ctrl-btn" id="top-media-mute" title="Couper le son" aria-label="Couper le son">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+          </button>
+          <div class="media-card-transport">
+            <button type="button" class="media-ctrl-btn" id="top-media-prev" title="Précédent / -10 s" aria-label="Précédent">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="5" width="2.2" height="14" rx="1"/></svg>
+            </button>
+            <button type="button" class="media-ctrl-btn is-play" id="top-media-play" title="Lecture / Pause" aria-label="Lecture / Pause">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.5" height="16" rx="1"/><rect x="13.5" y="4" width="4.5" height="16" rx="1"/></svg>
+            </button>
+            <button type="button" class="media-ctrl-btn" id="top-media-next" title="Suivant / +10 s" aria-label="Suivant">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.8" y="5" width="2.2" height="14" rx="1"/></svg>
+            </button>
+          </div>
+          <button type="button" class="media-ctrl-btn" id="top-media-pip" title="Picture-in-Picture" aria-label="Picture-in-Picture">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="11" width="8" height="7" rx="1"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Multi-Audio Manager Popover -->
+    <div class="popover-panel media-manager-panel" id="media-manager-panel" role="dialog" aria-label="Gestionnaire audio">
+      <div class="media-manager-header">
+        <div class="media-manager-title-wrap">
+          <span class="popover-title">Lecteurs actifs</span>
+          <span class="media-manager-count" id="media-manager-count">0</span>
+        </div>
+        <div class="media-manager-header-actions">
+          <button type="button" class="media-mgr-pause-all hidden" id="media-manager-pause-all">Tout en pause</button>
+          <button type="button" class="popover-close" id="media-manager-close" aria-label="Fermer">&times;</button>
+        </div>
+      </div>
+      <div class="media-manager-list" id="media-manager-list"></div>
+    </div>
+
+    <!-- Unified Tools & Settings Menu Popup (Top Tabs mode) -->
+    <div class="popover-panel tools-menu-panel" id="tools-menu-panel" role="menu" aria-label="Menu et outils">
+      <button type="button" class="tools-menu-item" id="menu-downloads-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--vert">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </span>
+        <span class="tools-menu-label">Téléchargements</span>
+      </button>
+      <button type="button" class="tools-menu-item" id="menu-history-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--bleu">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        </span>
+        <span class="tools-menu-label">Historique</span>
+      </button>
+      <button type="button" class="tools-menu-item" id="menu-notes-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--ambre">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        </span>
+        <span class="tools-menu-label">Notes &amp; Easels</span>
+      </button>
+      <button type="button" class="tools-menu-item" id="menu-shield-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--vert">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        </span>
+        <span class="tools-menu-label">Aero Shield</span>
+        <span class="tools-menu-badge" id="tools-menu-shield-badge">Actif</span>
+      </button>
+      <button type="button" class="tools-menu-item" id="menu-split-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--gris">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+        </span>
+        <span class="tools-menu-label">Vue partagée</span>
+      </button>
+      <button type="button" class="tools-menu-item" id="menu-passwords-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--violet">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+        </span>
+        <span class="tools-menu-label">Mots de passe</span>
+      </button>
+      <button type="button" class="tools-menu-item" id="menu-open-file-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--gris">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        </span>
+        <span class="tools-menu-label">Ouvrir un fichier…</span>
+      </button>
+      <div class="tools-menu-sep"></div>
+      <button type="button" class="tools-menu-item" id="menu-settings-btn" role="menuitem">
+        <span class="tools-menu-icon reglages-icone--rose">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 5.18 15 1.65 1.65 0 0 0 4.6 14H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 9 3.09V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </span>
+        <span class="tools-menu-label">Paramètres</span>
+      </button>
+    </div>
 
     <!-- Thin Expand Strip (visible when sidebar is collapsed) -->
     <button class="expand-strip" id="expand-sidebar-btn" title="Afficher la barre latérale (Ctrl+S)" aria-label="Afficher la barre latérale">
@@ -227,39 +444,168 @@
     <!-- MAIN WEBVIEW CONTENT AREA                    -->
     <!-- ============================================ -->
     <main class="content-area" id="content-area">
+      <!-- Top Tabs Navigation Card Header (visible inside content-area in tabs-top mode) -->
+      <div class="top-nav-row" id="top-nav-row">
+        <div class="top-nav-controls">
+          <button type="button" class="top-nav-btn" id="top-back-btn" disabled title="Précédent" aria-label="Précédent">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <button type="button" class="top-nav-btn" id="top-forward-btn" disabled title="Suivant" aria-label="Suivant">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <button type="button" class="top-nav-btn" id="top-reload-btn" title="Actualiser" aria-label="Actualiser">
+            <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button type="button" class="top-action-btn" id="top-shield-btn" title="Aero Shield" aria-label="Aero Shield">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </button>
+        </div>
+
+        <div class="top-omnibox" id="top-omnibox" tabindex="0" role="button" aria-label="Adresse de la page (Ctrl+L)" title="Modifier l’adresse (Ctrl+L)">
+          <span class="top-omnibox-favicon" id="top-omnibox-favicon">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          </span>
+          <span class="top-omnibox-text is-empty" id="top-omnibox-text">Rechercher ou saisir une URL...</span>
+          <button type="button" class="top-omnibox-chip hidden" id="top-omnibox-zoom-badge" title="Réinitialiser le zoom (Ctrl+0)">100%</button>
+        </div>
+
+        <div class="top-split-controls hidden" id="top-split-controls">
+          <button type="button" class="split-tool-btn split-layout-trigger" id="top-split-orientation-btn" title="Choisir la disposition de la vue partagée">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+            <span>Disposition</span>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <button type="button" class="split-tool-btn" id="top-split-add-pane-btn" title="Ajouter un volet (jusqu’à 4)">+ Volet</button>
+          <button type="button" class="split-tool-btn split-exit-btn" id="top-split-exit-btn" title="Quitter la vue partagée" aria-label="Quitter la vue partagée">
+            <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+
+        <div class="top-actions-cluster">
+          <button type="button" class="top-action-btn top-media-btn hidden" id="top-media-btn" title="Contrôles multimédia" aria-label="Contrôles multimédia">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </button>
+          <button type="button" class="top-action-btn top-pwd-btn hidden" id="top-pwd-btn" title="Mots de passe" aria-label="Mots de passe">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+          </button>
+          <button type="button" class="top-action-btn" id="top-copy-btn" title="Copier l’adresse" aria-label="Copier l’adresse">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          </button>
+          <button type="button" class="top-action-btn" id="top-boost-btn" title="Personnaliser ce site (Aero Boost)" aria-label="Aero Boost">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          </button>
+          <button type="button" class="top-action-btn hidden" id="top-folders-btn" title="Dossiers épinglés" aria-label="Dossiers épinglés">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          </button>
+          <div class="top-extensions-cluster hidden" id="top-extensions-cluster" aria-label="Extensions installées"></div>
+          <button type="button" class="top-action-btn" id="top-tools-menu-btn" title="Menu et outils" aria-label="Menu et outils">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+          </button>
+          <button type="button" class="top-max-pill" id="top-max-btn" title="Aero Max · Aero IA (Ctrl+Maj+A)" aria-label="Aero Max · Aero IA" aria-expanded="false">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M19 16l.7 1.8L21.5 18.5l-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7L19 16z"/></svg>
+            <span>Aero Max</span>
+          </button>
+        </div>
+      </div>
+
       <div class="webview-frame" id="webview-frame">
         <div class="split-view-container" id="split-container">
 
-          <!-- Floating Split Controls (Orientation & + Pane) -->
-          <div class="split-toolbar hidden" id="split-toolbar">
-            <button class="split-tool-btn" id="split-orientation-btn" title="Choisir la disposition de la vue partagée">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/></svg>
-              <span>Disposition</span>
-            </button>
-            <button class="split-tool-btn" id="split-add-pane-btn" title="Ajouter un volet (jusqu’à 4)">+ Volet</button>
+          <!-- Directional Drop Preview Overlay -->
+          <div class="split-drop-preview hidden" id="split-drop-preview">
+            <span class="split-drop-label" id="split-drop-label"></span>
           </div>
 
           <div class="split-panel active" id="left-panel">
-            <div class="panel-header hidden" id="left-panel-header">
-              <span class="panel-title" id="left-panel-title"></span>
+            <div class="panel-header is-light-surface hidden" id="left-panel-header">
+              <div class="panel-nav">
+                <button class="panel-nav-btn" data-pane="left" data-nav="back" title="Précédent">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="left" data-nav="forward" title="Suivant">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="left" data-nav="reload" title="Recharger">
+                  <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                </button>
+              </div>
+              <button class="panel-url-pill no-domain" data-pane="left" title="Modifier l’adresse de ce volet">
+                <span class="panel-domain" id="left-panel-domain"></span>
+                <span class="panel-sep hidden" id="left-panel-sep">/</span>
+                <span class="panel-title" id="left-panel-title">Nouvel onglet</span>
+              </button>
               <button class="panel-close-btn" id="left-panel-close" title="Fermer ce volet">
-                <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               </button>
             </div>
-            <div class="panel-placeholder" id="left-placeholder">
-              <div class="placeholder-logo"></div>
-              <h2>Aero Browser</h2>
-              <p>Appuyez sur <kbd>Ctrl + T</kbd> pour naviguer.</p>
+            <div class="panel-placeholder hidden" id="left-placeholder" aria-hidden="true"></div>
+            <div class="aero-ntp hidden" id="aero-ntp" aria-label="Nouvel onglet Aero">
+              <div class="ntp-halo" aria-hidden="true">
+                <span class="ntp-halo-orb ntp-halo-orb--1"></span>
+                <span class="ntp-halo-orb ntp-halo-orb--2"></span>
+                <span class="ntp-halo-orb ntp-halo-orb--3"></span>
+              </div>
+              <div class="ntp-scroll" id="ntp-scroll">
+                <div class="ntp-hero">
+                  <div class="ntp-stage">
+                    <div class="ntp-brand">
+                      <div class="ntp-logo" aria-hidden="true">
+                        <span class="ntp-logo-aura"></span>
+                        <img class="ntp-logo-img ntp-logo-img--dark" src="assets/aero-logo-white.png" alt="" draggable="false">
+                        <img class="ntp-logo-img ntp-logo-img--light" src="assets/aero-logo.png" alt="" draggable="false">
+                      </div>
+                      <span class="ntp-private-pill hidden" id="ntp-private-pill">Navigation privée</span>
+                    </div>
+                    <div class="ntp-search-wrap" id="ntp-search-wrap">
+                      <form class="ntp-search-box" id="ntp-search-form" autocomplete="off">
+                        <button type="button" class="ntp-engine-btn" id="ntp-engine-btn" title="Changer de moteur de recherche" aria-label="Changer de moteur de recherche"></button>
+                        <input type="text" class="ntp-input" id="ntp-input" placeholder="Rechercher ou saisir une adresse" autocomplete="off" spellcheck="false" aria-label="Rechercher ou saisir une adresse">
+                        <button type="submit" class="ntp-submit-btn" id="ntp-submit-btn" title="Rechercher" aria-label="Rechercher">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>
+                        </button>
+                      </form>
+                      <div class="ntp-history-panel hidden" id="ntp-history-panel" role="listbox" aria-label="Historique de recherche"></div>
+                    </div>
+                  </div>
+                  <button type="button" class="ntp-aerologie-cue" id="ntp-aerologie-cue" aria-label="Découvrir L’Aérologie">
+                    <span>L’Aérologie</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                </div>
+
+                <section class="ntp-aerologie" id="ntp-aerologie-section" aria-labelledby="ntp-aerologie-title">
+                  <div class="ntp-aerologie-head">
+                    <h2 id="ntp-aerologie-title">L’Aérologie</h2>
+                  </div>
+                  <div class="aerologie-grid" id="ntp-aerologie-grid"></div>
+                </section>
+              </div>
             </div>
           </div>
 
           <div class="split-resizer hidden" id="split-resizer" title="Glisser pour redimensionner · Double-clic pour 50/50"></div>
+          <div class="split-resizer split-resizer-row hidden" id="split-resizer-row" title="Glisser pour redimensionner · Double-clic pour 50/50"></div>
 
           <div class="split-panel hidden" id="right-panel">
-            <div class="panel-header hidden" id="right-panel-header">
-              <span class="panel-title" id="right-panel-title"></span>
+            <div class="panel-header is-light-surface hidden" id="right-panel-header">
+              <div class="panel-nav">
+                <button class="panel-nav-btn" data-pane="right" data-nav="back" title="Précédent">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="right" data-nav="forward" title="Suivant">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="right" data-nav="reload" title="Recharger">
+                  <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                </button>
+              </div>
+              <button class="panel-url-pill no-domain" data-pane="right" title="Modifier l’adresse de ce volet">
+                <span class="panel-domain" id="right-panel-domain"></span>
+                <span class="panel-sep hidden" id="right-panel-sep">/</span>
+                <span class="panel-title" id="right-panel-title">Vue partagée</span>
+              </button>
               <button class="panel-close-btn" id="right-panel-close" title="Fermer ce volet">
-                <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               </button>
             </div>
             <div class="panel-placeholder" id="right-placeholder">
@@ -269,10 +615,25 @@
           </div>
 
           <div class="split-panel hidden" id="pane3-panel">
-            <div class="panel-header hidden" id="pane3-panel-header">
-              <span class="panel-title" id="pane3-panel-title"></span>
+            <div class="panel-header is-light-surface hidden" id="pane3-panel-header">
+              <div class="panel-nav">
+                <button class="panel-nav-btn" data-pane="pane3" data-nav="back" title="Précédent">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="pane3" data-nav="forward" title="Suivant">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="pane3" data-nav="reload" title="Recharger">
+                  <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                </button>
+              </div>
+              <button class="panel-url-pill no-domain" data-pane="pane3" title="Modifier l’adresse de ce volet">
+                <span class="panel-domain" id="pane3-panel-domain"></span>
+                <span class="panel-sep hidden" id="pane3-panel-sep">/</span>
+                <span class="panel-title" id="pane3-panel-title">Volet 3</span>
+              </button>
               <button class="panel-close-btn" id="pane3-panel-close" title="Fermer ce volet">
-                <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               </button>
             </div>
             <div class="panel-placeholder" id="pane3-placeholder">
@@ -282,10 +643,25 @@
           </div>
 
           <div class="split-panel hidden" id="pane4-panel">
-            <div class="panel-header hidden" id="pane4-panel-header">
-              <span class="panel-title" id="pane4-panel-title"></span>
+            <div class="panel-header is-light-surface hidden" id="pane4-panel-header">
+              <div class="panel-nav">
+                <button class="panel-nav-btn" data-pane="pane4" data-nav="back" title="Précédent">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="pane4" data-nav="forward" title="Suivant">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
+                </button>
+                <button class="panel-nav-btn" data-pane="pane4" data-nav="reload" title="Recharger">
+                  <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                </button>
+              </div>
+              <button class="panel-url-pill no-domain" data-pane="pane4" title="Modifier l’adresse de ce volet">
+                <span class="panel-domain" id="pane4-panel-domain"></span>
+                <span class="panel-sep hidden" id="pane4-panel-sep">/</span>
+                <span class="panel-title" id="pane4-panel-title">Volet 4</span>
+              </button>
               <button class="panel-close-btn" id="pane4-panel-close" title="Fermer ce volet">
-                <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               </button>
             </div>
             <div class="panel-placeholder" id="pane4-placeholder">
@@ -307,95 +683,364 @@
             <div class="find-ai-answer hidden" id="find-ai-answer"></div>
           </div>
 
-          <!-- Floating Arc Boost Studio Panel -->
+          <!-- Floating Aero Boost Studio Panel -->
           <div class="boost-panel" id="boost-panel">
             <div class="boost-header">
-              <div>
-                <span class="boost-title">Aero Boost</span>
-                <span class="boost-host" id="boost-host-label">example.com</span>
-              </div>
-              <button class="popover-close" id="boost-close-btn">&times;</button>
-            </div>
-            <div class="boost-body">
-              <div class="boost-row">
-                <span>Mode sombre forcé</span>
-                <label class="switch"><input type="checkbox" id="boost-invert-toggle"><span class="slider"></span></label>
-              </div>
-              <div class="boost-row">
-                <span>Teinte colorée</span>
-                <div class="boost-tint-controls">
-                  <label class="switch"><input type="checkbox" id="boost-tint-enabled"><span class="slider"></span></label>
-                  <input type="color" id="boost-tint-color" class="color-picker" value="#6366f1">
+              <div class="boost-head-brand">
+                <span class="boost-logo-pill" aria-hidden="true">
+                  <span class="aero-mark aero-mark--sm">
+                    <img class="aero-mark__dark" src="assets/aero-logo-white.png" alt="" draggable="false">
+                    <img class="aero-mark__light" src="assets/aero-logo.png" alt="" draggable="false">
+                  </span>
+                </span>
+                <div class="boost-head-meta">
+                  <span class="boost-title">Aero Boost</span>
+                  <span class="boost-host" id="boost-host-label">example.com</span>
                 </div>
               </div>
-              <div class="boost-row">
-                <span>Typographie</span>
-                <button type="button" class="espace-profil-select boost-mode-btn" id="boost-font-btn">Originale du site</button>
-                <select id="boost-font-select" class="sr-only-select">
-                  <option value="">Originale du site</option>
-                  <option value="sans">Inter / Moderne</option>
-                  <option value="serif">Georgia / Lecture</option>
-                  <option value="mono">Monospace / Code</option>
-                </select>
+              <button type="button" class="popover-close" id="boost-close-btn" aria-label="Fermer">
+                <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+            <div class="boost-body">
+              <div class="boost-group">
+                <div class="boost-row">
+                  <span class="boost-row-label">
+                    <span class="boost-row-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                    </span>
+                    <span>Mode sombre</span>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="boost-invert-toggle"><span class="slider"></span></label>
+                </div>
+
+                <div class="boost-row boost-row--col">
+                  <div class="boost-row-top">
+                    <span class="boost-row-label">
+                      <span class="boost-row-icon" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+                      </span>
+                      <span>Teinte colorée</span>
+                    </span>
+                    <label class="switch"><input type="checkbox" id="boost-tint-enabled"><span class="slider"></span></label>
+                  </div>
+                  <div class="boost-swatches" role="group" aria-label="Couleurs de teinte">
+                    <button type="button" class="boost-swatch" data-tint="#6366f1" title="Indigo" aria-label="Indigo"></button>
+                    <button type="button" class="boost-swatch" data-tint="#10b981" title="Émeraude" aria-label="Émeraude"></button>
+                    <button type="button" class="boost-swatch" data-tint="#f59e0b" title="Ambre" aria-label="Ambre"></button>
+                    <button type="button" class="boost-swatch" data-tint="#ec4899" title="Rose" aria-label="Rose"></button>
+                    <button type="button" class="boost-swatch" data-tint="#38bdf8" title="Azur" aria-label="Azur"></button>
+                    <label class="boost-color-custom" title="Couleur personnalisée">
+                      <input type="color" id="boost-tint-color" class="boost-color-input" value="#6366f1" aria-label="Couleur personnalisée">
+                    </label>
+                  </div>
+                </div>
+
+                <div class="boost-row boost-row--col">
+                  <span class="boost-row-label">
+                    <span class="boost-row-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+                    </span>
+                    <span>Typographie</span>
+                  </span>
+                  <div class="boost-font-pills" role="group" aria-label="Typographie du Boost">
+                    <button type="button" class="boost-font-pill is-active" data-font="" aria-pressed="true">Site</button>
+                    <button type="button" class="boost-font-pill" data-font="sans" aria-pressed="false">Sans</button>
+                    <button type="button" class="boost-font-pill" data-font="serif" aria-pressed="false">Serif</button>
+                    <button type="button" class="boost-font-pill" data-font="mono" aria-pressed="false">Mono</button>
+                  </div>
+                  <select id="boost-font-select" class="sr-only-select">
+                    <option value="">Originale du site</option>
+                    <option value="sans">Inter / Moderne</option>
+                    <option value="serif">Georgia / Lecture</option>
+                    <option value="mono">Monospace / Code</option>
+                  </select>
+                </div>
               </div>
-              <div class="boost-zap-bar">
-                <button class="modal-btn primary" id="boost-zap-btn">Zap un élément</button>
-                <span class="boost-zap-count" id="boost-zap-count">0 élément(s) masqué(s)</span>
-                <button class="popover-action-btn" id="boost-reset-zaps-btn">Rétablir</button>
+
+              <div class="boost-zap-card">
+                <div class="boost-zap-meta">
+                  <span class="boost-zap-title">Masquer un élément</span>
+                  <span class="boost-zap-count" id="boost-zap-count">Aucun élément masqué</span>
+                </div>
+                <div class="boost-zap-actions">
+                  <button type="button" class="popover-action-btn hidden" id="boost-reset-zaps-btn">Rétablir</button>
+                  <button type="button" class="boost-zap-btn" id="boost-zap-btn">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                    <span>Zap</span>
+                  </button>
+                </div>
               </div>
-              <label class="boost-field-label" for="boost-css-input">CSS personnalisé</label>
-              <textarea id="boost-css-input" class="boost-code-input" rows="3" placeholder="/* ex: header { display: none; } */" spellcheck="false"></textarea>
-              <label class="boost-field-label" for="boost-js-input">Script JS (monde isolé)</label>
-              <textarea id="boost-js-input" class="boost-code-input" rows="2" placeholder="// ex: document.title = 'Mon site';" spellcheck="false"></textarea>
+
+              <div class="boost-code-section">
+                <button type="button" class="boost-code-toggle" id="boost-code-toggle" aria-expanded="false">
+                  <span class="boost-row-label">
+                    <span class="boost-row-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+                    </span>
+                    <span>Code personnalisé</span>
+                  </span>
+                  <span class="boost-code-toggle-right">
+                    <span class="boost-code-dot hidden" id="boost-code-dot"></span>
+                    <svg class="boost-code-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                  </span>
+                </button>
+                <div class="boost-code-body hidden" id="boost-code-body">
+                  <div class="boost-ai-bar hidden" id="boost-ai-bar">
+                    <input type="text" id="boost-ai-prompt" class="boost-ai-input" placeholder="Ex : thème sombre doux, cache la pub…" spellcheck="false" autocomplete="off">
+                    <button type="button" class="boost-ai-btn" id="boost-ai-generate">Générer</button>
+                  </div>
+                  <div class="boost-code-tabs" role="tablist" aria-label="Type de code">
+                    <button type="button" class="boost-code-tab is-active" data-code-tab="css" role="tab" aria-selected="true">CSS</button>
+                    <button type="button" class="boost-code-tab" data-code-tab="js" role="tab" aria-selected="false">JS</button>
+                  </div>
+                  <textarea id="boost-css-input" class="boost-code-input" rows="4" placeholder="/* ex: header { display: none; } */" spellcheck="false"></textarea>
+                  <textarea id="boost-js-input" class="boost-code-input hidden" rows="4" placeholder="// ex: document.title = 'Mon site';" spellcheck="false"></textarea>
+                </div>
+              </div>
+
               <div class="boost-footer">
-                <button class="modal-btn secondary" id="boost-reset-all-btn">Tout réinitialiser</button>
-                <button class="modal-btn primary" id="boost-apply-js-btn">Appliquer</button>
+                <button type="button" class="boost-reset-ghost" id="boost-reset-all-btn">Réinitialiser</button>
+                <button type="button" class="boost-apply-btn" id="boost-apply-js-btn">Appliquer</button>
               </div>
             </div>
           </div>
 
         </div>
-      </div>
-    </main>
-  </div>
 
-  <!-- ============================================ -->
-  <!-- AERO PEEK (QUICK MODAL PREVIEW)              -->
-  <!-- ============================================ -->
-  <div class="peek-overlay" id="peek-overlay">
-    <div class="peek-card" role="dialog" aria-modal="true" aria-label="Aperçu rapide">
-      <div class="peek-header">
-        <div class="peek-nav">
-          <button type="button" class="peek-icon-btn" id="peek-back-btn" disabled title="Précédent" aria-label="Précédent">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-          </button>
-          <button type="button" class="peek-icon-btn" id="peek-forward-btn" disabled title="Suivant" aria-label="Suivant">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-          <button type="button" class="peek-icon-btn" id="peek-reload-btn" title="Actualiser" aria-label="Actualiser">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-          </button>
+        <!-- Embedded DevTools Drawer (F12 / Ctrl+Shift+I — Simple Aero Chrome) -->
+        <div class="devtools-resizer hidden" id="devtools-resizer" role="separator" aria-label="Taille du panneau développeur" title="Glisser pour redimensionner · Double-clic pour réinitialiser"></div>
+        <section class="devtools-drawer hidden" id="devtools-drawer" aria-label="Outils développeur">
+          <div class="devtools-header">
+            <div class="devtools-title-wrap">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              <span class="devtools-title">Outils dev</span>
+              <span class="devtools-host" id="devtools-host"></span>
+            </div>
+            <div class="devtools-actions">
+              <button type="button" class="devtools-icon-btn" id="devtools-dock-btn" title="Ancrer en bas / à droite" aria-label="Changer l’ancrage">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="15" x2="21" y2="15"/></svg>
+              </button>
+              <button type="button" class="devtools-icon-btn" id="devtools-detach-btn" title="Ouvrir dans une fenêtre séparée" aria-label="Détacher les outils dev">
+                <svg width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              </button>
+              <button type="button" class="devtools-icon-btn" id="devtools-close-btn" title="Fermer (F12)" aria-label="Fermer les outils dev">
+                <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="devtools-body" id="devtools-body"></div>
+        </section>
+
+        <!-- Docked Aero IA Assistant Side Panel (Ctrl+Shift+A) -->
+        <div class="ai-sidebar-resizer hidden" id="ai-sidebar-resizer" role="separator" aria-label="Largeur du panneau Aero IA" title="Glisser pour redimensionner"></div>
+        <aside class="ai-sidebar hidden" id="ai-sidebar" aria-label="Assistant Aero IA">
+          <div class="ai-sidebar-header">
+            <div class="ai-sidebar-brand">
+              <span class="ai-sidebar-title">Aero IA</span>
+              <span class="ai-sidebar-model" id="ai-panel-model-badge">Clé requise</span>
+            </div>
+            <div class="ai-sidebar-actions">
+              <button type="button" class="devtools-icon-btn" id="ai-panel-reset" title="Nouvelle conversation" aria-label="Nouvelle conversation">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              </button>
+              <button type="button" class="devtools-icon-btn" id="ai-panel-settings" title="Paramètres IA" aria-label="Paramètres IA">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 5.18 15 1.65 1.65 0 0 0 4.6 14H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 9 3.09V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button type="button" class="devtools-icon-btn" id="ai-panel-close" title="Fermer (Ctrl+Maj+A)" aria-label="Fermer Aero IA">
+                <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="ai-panel-locked" id="ai-panel-locked">
+            <div class="ai-locked-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M5 17l.6 1.4L7 19l-1.4.6L5 21l-.6-1.4L3 19l1.4-.6L5 17z"/></svg>
+            </div>
+            <strong>Débloquez Aero IA</strong>
+            <p>Ajoutez votre clé API (Gemini, OpenAI, Anthropic, Groq, OpenRouter) ou connectez Ollama / LM Studio en local.</p>
+            <button type="button" id="ai-panel-go-settings">Configurer une clé API</button>
+          </div>
+
+          <div class="ai-quick-actions hidden" id="ai-quick-actions">
+            <div class="ai-empty-head">
+              <span class="ai-empty-heading">Que voulez-vous explorer&nbsp;?</span>
+              <span class="ai-empty-sub" id="ai-empty-host">Aucune page active</span>
+            </div>
+            <button type="button" class="ai-quick-btn" data-ai-mode="summarize">
+              <span>Résumer la page</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+            </button>
+            <button type="button" class="ai-quick-btn" data-ai-mode="keypoints">
+              <span>Points clés</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+            </button>
+            <button type="button" class="ai-quick-btn" data-ai-mode="translate">
+              <span>Traduire en français</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+            </button>
+            <button type="button" class="ai-quick-btn" data-ai-mode="explain">
+              <span>Expliquer simplement</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+            </button>
+          </div>
+
+          <div class="ai-panel-messages hidden" id="ai-panel-messages"></div>
+
+          <form class="ai-panel-form hidden" id="ai-panel-form">
+            <div class="ai-composer-card">
+              <textarea id="ai-panel-input" class="ai-panel-input" rows="2" placeholder="Posez une question…" spellcheck="true"></textarea>
+              <div class="ai-composer-foot">
+                <div class="ai-context-bar hidden" id="ai-context-bar">
+                  <button type="button" class="ai-ctx-chip is-active" id="ai-ctx-page-btn" aria-pressed="true" title="Inclure le contenu de cette page dans la réponse IA">
+                    <svg class="ai-ctx-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                    <span id="ai-ctx-page-label">Lire la page</span>
+                  </button>
+                  <button type="button" class="ai-ctx-chip" id="ai-ctx-tabs-btn" aria-pressed="false" title="Inclure la liste de vos onglets ouverts dans la réponse IA">
+                    <svg class="ai-ctx-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="14" height="11" rx="2"/><path d="M7 19h12a2 2 0 0 0 2-2V8"/></svg>
+                    <span>Lire les onglets</span>
+                  </button>
+                </div>
+                <button type="submit" class="ai-panel-send" id="ai-panel-send" title="Envoyer (Entrée)" aria-label="Envoyer">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6 11 12 5 18 11"/></svg>
+                </button>
+              </div>
+            </div>
+          </form>
+        </aside>
+
+        <!-- Floating Password Save / Autofill Prompt -->
+        <div class="password-prompt hidden" id="password-prompt" role="dialog" aria-label="Mots de passe">
+          <div id="password-prompt-save-view">
+            <div class="pwd-prompt-head">
+              <div class="pwd-prompt-title-wrap">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+                <strong id="pwd-prompt-title">Enregistrer ce mot de passe ?</strong>
+              </div>
+              <button type="button" class="pwd-prompt-close" id="pwd-prompt-close-btn" aria-label="Fermer">&times;</button>
+            </div>
+            <div class="pwd-prompt-host" id="pwd-prompt-host"></div>
+            <div class="pwd-prompt-fields">
+              <input type="text" id="pwd-prompt-user" class="pwd-input" placeholder="Identifiant ou e-mail" autocomplete="off" spellcheck="false">
+              <div class="pwd-pass-row">
+                <input type="password" id="pwd-prompt-pass" class="pwd-input" placeholder="Mot de passe" autocomplete="off" spellcheck="false">
+                <button type="button" class="pwd-icon-btn" id="pwd-prompt-toggle" title="Afficher / masquer">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="pwd-prompt-actions">
+              <button type="button" class="modal-btn secondary" id="pwd-prompt-dismiss">Plus tard</button>
+              <button type="button" class="modal-btn primary" id="pwd-prompt-save">Enregistrer</button>
+            </div>
+          </div>
+          <div id="password-prompt-fill-view" class="hidden">
+            <div class="pwd-prompt-head">
+              <div class="pwd-prompt-title-wrap">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+                <strong id="pwd-fill-title">Remplir ce site</strong>
+              </div>
+              <button type="button" class="pwd-prompt-close" id="pwd-fill-close-btn" aria-label="Fermer">&times;</button>
+            </div>
+            <div class="pwd-fill-list" id="pwd-fill-list"></div>
+          </div>
         </div>
-        <div class="peek-address">
-          <span class="peek-domain" id="peek-domain"></span>
-          <span class="peek-sep" id="peek-sep">/</span>
-          <span class="peek-title" id="peek-title">Aperçu</span>
+
+        <!-- Floating Aero Permission Prompt -->
+        <div class="permission-prompt hidden" id="permission-prompt" role="dialog" aria-label="Autorisation du site">
+          <div class="perm-prompt-head">
+            <div class="perm-prompt-title-wrap">
+              <span class="perm-prompt-icon" id="perm-prompt-icon">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </span>
+              <strong>Autoriser l’accès ?</strong>
+            </div>
+            <button type="button" class="pwd-prompt-close" id="perm-prompt-close" aria-label="Fermer">&times;</button>
+          </div>
+          <div class="perm-prompt-host" id="perm-prompt-host"></div>
+          <div class="perm-prompt-label" id="perm-prompt-label"></div>
+          <div class="perm-prompt-actions">
+            <button type="button" class="modal-btn secondary" id="perm-prompt-deny">Refuser</button>
+            <button type="button" class="modal-btn secondary" id="perm-prompt-session">Cette session</button>
+            <button type="button" class="modal-btn primary" id="perm-prompt-always">Toujours</button>
+          </div>
         </div>
-        <div class="peek-actions">
-          <button type="button" class="peek-icon-btn" id="peek-split-btn" title="Ouvrir en vue partagée" aria-label="Ouvrir en vue partagée">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
-          </button>
-          <button type="button" class="peek-icon-btn" id="peek-expand-btn" title="Ouvrir dans un onglet complet" aria-label="Ouvrir dans un onglet complet">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-          </button>
-          <button type="button" class="peek-icon-btn peek-close" id="peek-close-btn" title="Fermer (Échap)" aria-label="Fermer">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-          </button>
+
+        <!-- In-pane placeholder shown only while the active tab plays in the OS PiP window -->
+        <div class="aero-pip-placeholder hidden" id="aero-pip-placeholder" role="status" aria-label="Lecture en Picture-in-Picture">
+          <div class="aero-pip-placeholder-card">
+            <div class="aero-pip-placeholder-icon" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="10" width="8" height="6" rx="1"/></svg>
+            </div>
+            <div class="aero-pip-placeholder-text">
+              <div class="aero-pip-placeholder-heading">Lecture en Picture-in-Picture</div>
+              <div class="aero-pip-placeholder-title" id="aero-pip-placeholder-title">Fenêtre vidéo active au-dessus du bureau</div>
+            </div>
+            <div class="aero-pip-placeholder-actions">
+              <button type="button" class="modal-btn primary" id="aero-pip-return">Ramener la vidéo ici</button>
+              <button type="button" class="modal-btn secondary" id="aero-pip-close">Fermer</button>
+            </div>
+          </div>
         </div>
-      </div>
-      <div class="peek-body" id="peek-body"></div>
-    </div>
-  </div>
+
+        <!-- Reader Mode Overlay (confined to webview frame) -->
+        <div class="reader-overlay hidden" id="reader-mode-overlay" data-reader-theme="dark" role="dialog" aria-label="Mode lecture">
+          <div class="reader-toolbar">
+            <span class="reader-title-bar" id="reader-title-bar">Mode lecture</span>
+            <div class="reader-controls">
+              <button type="button" class="reader-ctrl-btn" id="reader-font-dec" title="Réduire le texte" aria-label="Réduire le texte">A-</button>
+              <button type="button" class="reader-ctrl-btn" id="reader-font-inc" title="Agrandir le texte" aria-label="Agrandir le texte">A+</button>
+              <div class="reader-theme-pills" role="group" aria-label="Thème de lecture">
+                <button type="button" class="reader-theme-pill is-active" data-reader-theme="dark">Sombre</button>
+                <button type="button" class="reader-theme-pill" data-reader-theme="sepia">Sépia</button>
+                <button type="button" class="reader-theme-pill" data-reader-theme="light">Clair</button>
+              </div>
+              <button type="button" class="reader-ctrl-btn reader-close-btn" id="reader-close-btn" title="Fermer le mode lecture (Échap)" aria-label="Fermer">&times;</button>
+            </div>
+          </div>
+          <div class="reader-scroll-body" id="reader-scroll-body">
+            <article class="reader-article" id="reader-article-content"></article>
+          </div>
+        </div>
+
+        <!-- ============================================ -->
+        <!-- AERO PEEK (CONFINED TO WEBVIEW FRAME)        -->
+        <!-- ============================================ -->
+        <div class="peek-overlay" id="peek-overlay">
+          <div class="peek-card" role="dialog" aria-modal="true" aria-label="Aperçu rapide">
+            <div class="peek-header">
+              <div class="peek-nav">
+                <button type="button" class="peek-icon-btn" id="peek-back-btn" disabled title="Précédent" aria-label="Précédent">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
+                <button type="button" class="peek-icon-btn" id="peek-forward-btn" disabled title="Suivant" aria-label="Suivant">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+                <button type="button" class="peek-icon-btn" id="peek-reload-btn" title="Actualiser" aria-label="Actualiser">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
+              </div>
+              <div class="peek-address">
+                <span class="peek-favicon" id="peek-favicon"></span>
+                <span class="peek-domain" id="peek-domain"></span>
+                <span class="peek-sep" id="peek-sep">/</span>
+                <span class="peek-title" id="peek-title">Aperçu</span>
+              </div>
+              <div class="peek-actions">
+                <button type="button" class="peek-icon-btn" id="peek-split-btn" title="Ouvrir en vue partagée" aria-label="Ouvrir en vue partagée">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="3" x2="12" y2="21"/></svg>
+                </button>
+                <button type="button" class="peek-icon-btn" id="peek-expand-btn" title="Ouvrir dans un onglet complet" aria-label="Ouvrir dans un onglet complet">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                </button>
+                <button type="button" class="peek-icon-btn peek-close" id="peek-close-btn" title="Fermer (Échap)" aria-label="Fermer">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="peek-body" id="peek-body"></div>
+          </div>
+        </div>
 
   <!-- ============================================ -->
   <!-- NOTES & EASELS STUDIO OVERLAY                -->
@@ -404,43 +1049,35 @@
     <div class="studio-modal">
       <div class="studio-sidebar">
         <div class="studio-sidebar-top">
-          <button class="modal-btn primary" id="studio-new-note-btn">+ Note</button>
-          <button class="modal-btn secondary" id="studio-new-easel-btn">+ Easel</button>
+          <button type="button" class="modal-btn primary" id="studio-new-note-btn">+ Note</button>
+          <button type="button" class="modal-btn secondary" id="studio-new-easel-btn">+ Easel</button>
         </div>
+        <div class="jam-selecteur studio-filter-sel" id="studio-filter-sel" role="group" aria-label="Filtrer">
+          <span class="jam-selecteur__lentille" aria-hidden="true"></span>
+          <button type="button" class="jam-selecteur__choix" data-studio-filter="all">Tout</button>
+          <button type="button" class="jam-selecteur__choix" data-studio-filter="note">Notes</button>
+          <button type="button" class="jam-selecteur__choix" data-studio-filter="easel">Easels</button>
+        </div>
+        <input type="search" id="studio-search-input" class="studio-search-input" placeholder="Rechercher…" spellcheck="false" aria-label="Rechercher dans Notes et Easels">
         <div class="studio-list" id="studio-list"></div>
       </div>
       <div class="studio-main">
         <div class="studio-header">
-          <input type="text" id="studio-title-input" class="studio-title-input" placeholder="Titre…" spellcheck="false">
-          <button class="modal-close" id="studio-close-btn">&times;</button>
+          <input type="text" id="studio-title-input" class="studio-title-input" placeholder="Sans titre" spellcheck="false">
+          <span class="studio-meta" id="studio-meta"></span>
+          <button type="button" class="modal-close studio-close-btn" id="studio-close-btn" aria-label="Fermer">&times;</button>
         </div>
-        <textarea id="studio-note-editor" class="studio-note-editor" placeholder="Prenez vos notes ici…"></textarea>
+        <textarea id="studio-note-editor" class="studio-note-editor" placeholder="Écrivez librement ici…"></textarea>
         <div id="studio-easel-wrap" class="studio-easel-wrap hidden">
           <div class="studio-easel-toolbar">
-            <button class="settings-btn-action" id="easel-add-text-btn">+ Carte texte</button>
-            <button class="settings-btn-action" id="easel-add-link-btn">+ Épingler l’onglet actif</button>
-            <button class="settings-btn-action" id="easel-capture-btn">Capturer une zone (Ctrl+Maj+S)</button>
+            <button type="button" class="settings-btn-action" id="easel-add-text-btn">+ Carte texte</button>
+            <button type="button" class="settings-btn-action" id="easel-add-link-btn">+ Épingler l’onglet actif</button>
+            <button type="button" class="settings-btn-action studio-capture-pill" id="easel-capture-btn">Capturer une zone</button>
           </div>
           <div class="studio-easel-canvas" id="studio-easel-canvas"></div>
         </div>
       </div>
     </div>
-  </div>
-
-  <!-- Region Capture Selection Overlay -->
-  <div class="capture-overlay" id="capture-overlay">
-    <div class="capture-hint">Glissez pour capturer une zone vers le presse-papiers et votre Easel · Échap pour annuler</div>
-    <div class="capture-selection-box hidden" id="capture-selection-box"></div>
-  </div>
-
-  <!-- 5-Second Preview Tooltip Card -->
-  <div class="five-sec-card hidden" id="five-sec-preview">
-    <div class="five-sec-header">
-      <span class="five-sec-badge">Aero Max · 5s</span>
-      <button class="five-sec-close" id="five-sec-close">&times;</button>
-    </div>
-    <div class="five-sec-title" id="five-sec-title"></div>
-    <div class="five-sec-body" id="five-sec-body"></div>
   </div>
 
   <!-- Ctrl+Tab Visual Recent Tab Switcher -->
@@ -503,11 +1140,32 @@
             <span>Onglets</span>
           </button>
 
+          <button type="button" class="prefs-nav-btn" data-pane="import" role="tab" aria-selected="false">
+            <span class="reglages-nav__icone reglages-icone--bleu">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
+            <span>Importer</span>
+          </button>
+
           <button type="button" class="prefs-nav-btn" data-pane="privacy" role="tab" aria-selected="false">
             <span class="reglages-nav__icone reglages-icone--vert">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </span>
             <span>Vie privée</span>
+          </button>
+
+          <button type="button" class="prefs-nav-btn" data-pane="passwords" role="tab" aria-selected="false">
+            <span class="reglages-nav__icone reglages-icone--violet">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+            </span>
+            <span>Mots de passe</span>
+          </button>
+
+          <button type="button" class="prefs-nav-btn" data-pane="ai" role="tab" aria-selected="false">
+            <span class="reglages-nav__icone reglages-icone--violet">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M5 17l.6 1.4L7 19l-1.4.6L5 21l-.6-1.4L3 19l1.4-.6L5 17z"/></svg>
+            </span>
+            <span>IA</span>
           </button>
 
           <button type="button" class="prefs-nav-btn" data-pane="advanced" role="tab" aria-selected="false">
@@ -518,7 +1176,13 @@
           </button>
         </nav>
 
-        <div class="reglages-rail__pied">Aero Browser · Chromium</div>
+        <div class="reglages-rail__pied">
+          <span class="aero-mark aero-mark--sm" aria-hidden="true">
+            <img class="aero-mark__dark" src="assets/aero-logo-white.png" alt="" draggable="false">
+            <img class="aero-mark__light" src="assets/aero-logo.png" alt="" draggable="false">
+          </span>
+          <span id="settings-rail-version">Aero Browser · Chromium</span>
+        </div>
       </aside>
 
       <!-- Zone principale droite -->
@@ -614,6 +1278,42 @@
                   </span>
                   <label class="switch"><input type="checkbox" id="setting-tidy-downloads" checked><span class="slider"></span></label>
                 </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--bleu">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Importer depuis un navigateur</strong>
+                    <small>Transférer espaces, favoris, dossiers et sous-dossiers depuis Arc, Dia, Chrome…</small>
+                  </span>
+                  <button type="button" class="reglages-bouton" id="btn-open-import-pane">Importer…</button>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--gris">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Navigateur par défaut</strong>
+                    <small id="default-browser-status">Ouvrir les liens HTTP/HTTPS, HTML et PDF avec Aero.</small>
+                  </span>
+                  <button type="button" class="reglages-bouton" id="btn-set-default-browser">Définir par défaut</button>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--vert">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Sauvegarde complète Aero</strong>
+                    <small>Exporter ou restaurer espaces, dossiers, favoris, réglages, boosts et notes.</small>
+                  </span>
+                  <div class="reglages-actions-pair">
+                    <button type="button" class="reglages-bouton" id="btn-export-aero-backup">Exporter</button>
+                    <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-import-aero-backup">Restaurer</button>
+                  </div>
+                </div>
               </div>
             </section>
           </div>
@@ -676,13 +1376,14 @@
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
                   </span>
                   <span class="reglages-ligne__texte">
-                    <strong>Côté de la barre</strong>
+                    <strong>Position des onglets</strong>
                     <small>Place des onglets à l’écran</small>
                   </span>
                   <div class="selecteur-pilule selecteur-pilule--compact" data-pills-for="setting-sidebar-alignment"></div>
-                  <select id="setting-sidebar-alignment" class="sr-only-select" aria-label="Position de la barre latérale">
+                  <select id="setting-sidebar-alignment" class="sr-only-select" aria-label="Position des onglets">
                     <option value="left">Gauche</option>
                     <option value="right">Droite</option>
+                    <option value="top">Haut</option>
                   </select>
                 </div>
 
@@ -731,8 +1432,8 @@
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
                   </span>
                   <span class="reglages-ligne__texte">
-                    <strong>Veille automatique</strong>
-                    <small>Endort les onglets inactifs sans couper le son ni les formulaires</small>
+                    <strong>Figer les onglets inactifs</strong>
+                    <small>Libère la mémoire vive sans couper le son ni les formulaires</small>
                   </span>
                   <label class="switch"><input type="checkbox" id="setting-tab-suspend" checked><span class="slider"></span></label>
                 </div>
@@ -748,9 +1449,10 @@
                   <div class="selecteur-pilule selecteur-pilule--compact" data-pills-for="setting-suspend-time"></div>
                   <select id="setting-suspend-time" class="sr-only-select">
                     <option value="5">5 min</option>
-                    <option value="10" selected>10 min</option>
+                    <option value="15" selected>15 min</option>
                     <option value="30">30 min</option>
                     <option value="60">1 h</option>
+                    <option value="120">2 h</option>
                   </select>
                 </div>
 
@@ -759,16 +1461,16 @@
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="5" rx="1.5"/><rect x="2" y="11" width="20" height="5" rx="1.5"/><line x1="6" y1="19" x2="18" y2="19"/></svg>
                   </span>
                   <span class="reglages-ligne__texte">
-                    <strong>Onglets gardés vifs</strong>
-                    <small>Seuil maintenu en mémoire</small>
+                    <strong>Onglets max en mémoire</strong>
+                    <small>Nombre maximum gardé actif simultanément</small>
                   </span>
                   <div class="selecteur-pilule selecteur-pilule--compact" data-pills-for="setting-live-limit"></div>
-                  <select id="setting-live-limit" class="sr-only-select" aria-label="Onglets gardés en mémoire">
-                    <option value="6">6</option>
+                  <select id="setting-live-limit" class="sr-only-select" aria-label="Onglets max en mémoire">
+                    <option value="5">5</option>
                     <option value="10" selected>10</option>
-                    <option value="20">20</option>
-                    <option value="40">40</option>
-                    <option value="0">Tous</option>
+                    <option value="15">15</option>
+                    <option value="25">25</option>
+                    <option value="0">Illimité</option>
                   </select>
                 </div>
               </div>
@@ -798,6 +1500,7 @@
                   </span>
                   <div class="selecteur-pilule selecteur-pilule--compact" data-pills-for="setting-archive-time"></div>
                   <select id="setting-archive-time" class="sr-only-select">
+                    <option value="1">1 h</option>
                     <option value="12">12 h</option>
                     <option value="24">24 h</option>
                     <option value="168">7 j</option>
@@ -864,6 +1567,405 @@
             </section>
           </div>
 
+          <!-- ==================== 4b. MOTS DE PASSE ==================== -->
+          <div class="prefs-pane" data-pane="passwords">
+            <header class="reglages-entete-page">
+              <h3>Mots de passe</h3>
+              <p>Coffre-fort chiffré avec la clé système et protégé par la sécurité Windows.</p>
+            </header>
+
+            <section class="reglages-section">
+              <h4 class="reglages-section__titre">Enregistrement &amp; remplissage</h4>
+              <div class="reglages-groupe">
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--violet">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Proposer d’enregistrer et remplir</strong>
+                    <small>Détecte les formulaires de connexion hors navigation privée</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-passwords-enabled" checked><span class="slider"></span></label>
+                </div>
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--bleu">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Sécurité Windows (Windows Hello / Clé Windows)</strong>
+                    <small id="win-hello-status-desc">Vérification de la sécurité Windows…</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-password-win-hello" checked><span class="slider"></span></label>
+                </div>
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--gris">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Vérifier avant le remplissage automatique</strong>
+                    <small>Demande Windows Hello avant de remplir un formulaire</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-password-win-hello-autofill"><span class="slider"></span></label>
+                </div>
+              </div>
+            </section>
+
+            <section class="reglages-section">
+              <div class="reglages-section__entete">
+                <h4 class="reglages-section__titre">Identifiants enregistrés <span class="pwd-count-badge" id="passwords-count-badge">0</span></h4>
+                <div class="pwd-header-actions">
+                  <button type="button" class="pwd-lock-pill hidden" id="pwd-vault-lock-btn" title="Verrouiller / déverrouiller avec Windows Hello">Déverrouiller</button>
+                  <button type="button" class="reglages-pilule-ajout" id="pwd-add-toggle-btn">+ Ajouter</button>
+                </div>
+              </div>
+              <div class="reglages-groupe setting-item pwd-vault-box">
+                <div class="pwd-search-row">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  <input type="text" id="pwd-search-input" class="pwd-search-input" placeholder="Rechercher un site ou un identifiant…" autocomplete="off" spellcheck="false">
+                </div>
+
+                <form class="pwd-editor-form hidden" id="pwd-editor-form" autocomplete="off">
+                  <div class="pwd-form-grid">
+                    <label class="pwd-field">
+                      <span>Site web</span>
+                      <input type="text" id="pwd-field-host" class="pwd-input" placeholder="exemple.fr" required spellcheck="false">
+                    </label>
+                    <label class="pwd-field">
+                      <span>Identifiant</span>
+                      <input type="text" id="pwd-field-user" class="pwd-input" placeholder="vous@exemple.fr" spellcheck="false">
+                    </label>
+                  </div>
+                  <label class="pwd-field">
+                    <span>Mot de passe</span>
+                    <div class="pwd-pass-row">
+                      <input type="password" id="pwd-field-pass" class="pwd-input" placeholder="Mot de passe" required spellcheck="false">
+                      <button type="button" class="pwd-icon-btn" id="pwd-field-toggle" title="Afficher / masquer">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      </button>
+                      <button type="button" class="pwd-gen-btn" id="pwd-generate-btn" title="Générer un mot de passe fort">Générer</button>
+                    </div>
+                  </label>
+                  <label class="pwd-field">
+                    <span>Note (optionnel)</span>
+                    <input type="text" id="pwd-field-note" class="pwd-input" placeholder="Code de secours, précision…" maxlength="500" spellcheck="false">
+                  </label>
+                  <div class="pwd-form-actions">
+                    <button type="button" class="modal-btn secondary" id="pwd-form-cancel">Annuler</button>
+                    <button type="submit" class="modal-btn primary" id="pwd-form-submit">Enregistrer</button>
+                  </div>
+                </form>
+
+                <div class="pwd-list" id="passwords-list"></div>
+              </div>
+            </section>
+
+            <section class="reglages-section">
+              <h4 class="reglages-section__titre">Coordonnées (Remplissage automatique)</h4>
+              <div class="reglages-groupe">
+                <div class="autofill-grid">
+                  <label class="reglages-champ">
+                    <span>Nom complet</span>
+                    <input type="text" id="autofill-name" class="reglages-saisie" placeholder="Prénom Nom" maxlength="160">
+                  </label>
+                  <label class="reglages-champ">
+                    <span>E-mail</span>
+                    <input type="email" id="autofill-email" class="reglages-saisie" placeholder="vous@exemple.fr" maxlength="160">
+                  </label>
+                  <label class="reglages-champ">
+                    <span>Téléphone</span>
+                    <input type="tel" id="autofill-phone" class="reglages-saisie" placeholder="+33 6 00 00 00 00" maxlength="160">
+                  </label>
+                  <label class="reglages-champ">
+                    <span>Adresse</span>
+                    <input type="text" id="autofill-address" class="reglages-saisie" placeholder="12 rue de la Paix" maxlength="160">
+                  </label>
+                  <label class="reglages-champ">
+                    <span>Ville</span>
+                    <input type="text" id="autofill-city" class="reglages-saisie" placeholder="Paris" maxlength="160">
+                  </label>
+                  <label class="reglages-champ">
+                    <span>Code postal</span>
+                    <input type="text" id="autofill-postal" class="reglages-saisie" placeholder="75000" maxlength="160">
+                  </label>
+                  <label class="reglages-champ autofill-span-2">
+                    <span>Pays</span>
+                    <input type="text" id="autofill-country" class="reglages-saisie" placeholder="France" maxlength="160">
+                  </label>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- ==================== 4c. IA (AERO IA) ==================== -->
+          <div class="prefs-pane" data-pane="ai">
+            <header class="reglages-entete-page">
+              <h3>IA</h3>
+              <p>Connectez votre clé API pour débloquer l’assistant latéral, les résumés, la traduction et le rangement intelligent.</p>
+            </header>
+
+            <section class="reglages-section">
+              <div class="reglages-groupe">
+                <div class="reglages-ligne ai-status-card setting-item" id="ai-status-card">
+                  <span class="reglages-icone reglages-icone--violet">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M19 16l.7 1.8L21.5 18.5l-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7L19 16z"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Statut Aero IA</strong>
+                    <small id="ai-status-desc">Ajoutez une clé API ou choisissez Ollama pour débloquer Aero IA.</small>
+                  </span>
+                  <span class="reglages-ligne__valeur ai-status-pill" id="settings-ai-mode-badge">Hors-ligne</span>
+                  <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-open-ai-from-settings">Ouvrir Aero IA</button>
+                </div>
+              </div>
+            </section>
+
+            <section class="reglages-section">
+              <h4 class="reglages-section__titre">Fournisseur &amp; Clé API</h4>
+              <div class="reglages-groupe">
+                <div class="reglages-ligne reglages-ligne--empilee setting-item">
+                  <div class="reglages-ligne__haut">
+                    <span class="reglages-icone reglages-icone--bleu">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    </span>
+                    <span class="reglages-ligne__texte">
+                      <strong>Fournisseur</strong>
+                      <small>Choisissez un service cloud (dont OpenRouter) ou un serveur local (Ollama, LM Studio)</small>
+                    </span>
+                  </div>
+                  <div class="selecteur-pilule selecteur-pilule--wrap" data-pills-for="setting-ai-provider"></div>
+                  <select id="setting-ai-provider" class="sr-only-select" aria-label="Fournisseur IA">
+                    <option value="gemini">Gemini</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="groq">Groq</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="ollama">Ollama</option>
+                    <option value="lmstudio">LM Studio</option>
+                    <option value="custom">Personnalisé</option>
+                  </select>
+                </div>
+
+                <div class="reglages-ligne reglages-ligne--empilee setting-item" id="row-ai-key">
+                  <div class="reglages-ligne__haut">
+                    <span class="reglages-icone reglages-icone--violet">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
+                    </span>
+                    <span class="reglages-ligne__texte">
+                      <strong>Clé API</strong>
+                      <small id="ai-key-hint">Chiffrée localement avec la clé système</small>
+                    </span>
+                  </div>
+                  <div class="ai-key-row">
+                    <input type="password" id="setting-ai-key" class="reglages-saisie ai-key-input" placeholder="AIza…" autocomplete="off" spellcheck="false">
+                    <button type="button" class="pwd-icon-btn" id="btn-toggle-ai-key" title="Afficher / masquer" aria-pressed="false">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                    </button>
+                    <button type="button" class="reglages-bouton reglages-bouton--primaire" id="btn-save-ai-key">Enregistrer</button>
+                    <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-test-ai">Tester</button>
+                    <button type="button" class="reglages-bouton reglages-bouton--danger hidden" id="btn-clear-ai-key">Retirer</button>
+                  </div>
+                  <div class="ai-test-feedback hidden" id="ai-test-feedback"></div>
+                </div>
+
+                <div class="reglages-ligne reglages-ligne--empilee setting-item">
+                  <div class="reglages-ligne__haut">
+                    <span class="reglages-icone reglages-icone--ambre">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/></svg>
+                    </span>
+                    <span class="reglages-ligne__texte">
+                      <strong>Modèle</strong>
+                      <small>Sélection rapide ou identifiant personnalisé</small>
+                    </span>
+                  </div>
+                  <input type="text" id="setting-ai-model" class="reglages-saisie" placeholder="gemini-2.5-flash" spellcheck="false">
+                  <div class="ai-model-chips" id="ai-model-chips"></div>
+                </div>
+
+                <div class="reglages-ligne reglages-ligne--empilee setting-item hidden" id="row-ai-endpoint">
+                  <div class="reglages-ligne__haut">
+                    <span class="reglages-icone reglages-icone--gris">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                    </span>
+                    <span class="reglages-ligne__texte">
+                      <strong>Adresse du serveur</strong>
+                      <small>Endpoint compatible OpenAI chat completions</small>
+                    </span>
+                  </div>
+                  <input type="text" id="setting-ai-endpoint" class="reglages-saisie" placeholder="http://localhost:11434/v1/chat/completions" spellcheck="false">
+                </div>
+              </div>
+            </section>
+
+            <section class="reglages-section ai-features-section" id="ai-features-section">
+              <h4 class="reglages-section__titre">Fonctionnalités IA du navigateur</h4>
+              <div class="reglages-groupe">
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--violet">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Panneau latéral Aero IA</strong>
+                    <small>Chat contextuel, résumés, points clés et traduction (<kbd>Ctrl</kbd> <kbd>Maj</kbd> <kbd>A</kbd>)</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-ai-sidebar" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--bleu">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Demander à la page</strong>
+                    <small>Répond aux questions directement depuis la barre <kbd>Ctrl</kbd> <kbd>F</kbd></small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-ai-ask-page" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--vert">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Rangement intelligent des onglets</strong>
+                    <small>Regroupe vos onglets ouverts par thème avec l’IA</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-ai-tidy-tabs" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--ambre">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.9 5.3L19 9.2l-5.1 1.9L12 16.4l-1.9-5.3L5 9.2l5.1-1.9L12 2z"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Aperçu IA au survol</strong>
+                    <small>Synthétise la page en 2 phrases avec <kbd>Maj</kbd> + survol</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-ai-preview" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--rose">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Actions IA au clic droit</strong>
+                    <small>Expliquer, résumer, traduire ou reformuler du texte sélectionné</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-ai-selection" checked><span class="slider"></span></label>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- ==================== IMPORTER ==================== -->
+          <div class="prefs-pane" data-pane="import">
+            <header class="reglages-entete-page">
+              <h3>Importer des données</h3>
+              <p>Transférez vos espaces, favoris, dossiers, sous-dossiers et historique depuis Arc, Dia, Chrome, Edge, Brave ou Firefox.</p>
+            </header>
+
+            <section class="reglages-section">
+              <div class="reglages-section__entete">
+                <h4 class="reglages-section__titre">Navigateurs détectés</h4>
+                <div class="import-head-actions">
+                  <button type="button" class="reglages-bouton" id="btn-import-refresh">Actualiser</button>
+                  <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-import-file">Importer un fichier…</button>
+                </div>
+              </div>
+              <div class="import-sources-list" id="import-sources-list"></div>
+              <p class="import-file-hint">Fichiers pris en charge : Arc (<code>StorableSidebar.json</code>), favoris Chromium/Dia (<code>Bookmarks</code>), export HTML Netscape, ou mots de passe CSV.</p>
+            </section>
+
+            <div class="import-dia-notice hidden" id="import-dia-notice">
+              <div class="import-dia-notice__body">
+                <strong>Favoris Dia chiffrés localement</strong>
+                <p>Dia chiffre ses onglets et favoris internes (<code>EncryptedBookmarks2</code> / <code>tabs.db</code>). Aero ne contourne pas ce chiffrement : ouvrez <strong>dia://bookmarks</strong>, exportez vos favoris en HTML, puis importez ce fichier ici — ou importez directement depuis <strong>Arc</strong> pour récupérer tous vos espaces, favoris, dossiers et sous-dossiers.</p>
+              </div>
+              <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-import-dia-file">Choisir le fichier exporté…</button>
+            </div>
+
+            <section class="reglages-section hidden" id="import-config-section">
+              <div class="reglages-section__entete">
+                <h4 class="reglages-section__titre">Contenu à importer</h4>
+                <span class="import-selected-label" id="import-selected-label"></span>
+              </div>
+
+              <div class="import-spaces-preview hidden" id="import-spaces-preview"></div>
+
+              <div class="reglages-groupe">
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-ligne__texte">
+                    <strong>Espaces de travail</strong>
+                    <small id="import-count-spaces">0 espace</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-spaces" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-ligne__texte">
+                    <strong>Fusionner dans l’espace actuel</strong>
+                    <small>Ne pas créer de nouveaux espaces lors de l’import</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-merge-current"><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item hidden" id="import-opt-root-spaces-row">
+                  <span class="reglages-ligne__texte">
+                    <strong>Un espace par dossier racine</strong>
+                    <small>Convertit les dossiers principaux (Dia / Chrome / HTML) en espaces Aero</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-root-spaces"><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-ligne__texte">
+                    <strong>Favoris</strong>
+                    <small id="import-count-favorites">0 favori</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-favorites" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-ligne__texte">
+                    <strong>Dossiers, sous-dossiers &amp; onglets épinglés</strong>
+                    <small id="import-count-folders">0 dossier</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-folders" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item hidden" id="import-opt-opentabs-row">
+                  <span class="reglages-ligne__texte">
+                    <strong>Onglets ouverts (Aujourd’hui)</strong>
+                    <small id="import-count-opentabs">0 onglet</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-opentabs"><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item" id="import-opt-history-row">
+                  <span class="reglages-ligne__texte">
+                    <strong>Historique de navigation</strong>
+                    <small id="import-count-history">0 page</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-history" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item hidden" id="import-opt-passwords-row">
+                  <span class="reglages-ligne__texte">
+                    <strong>Mots de passe (CSV)</strong>
+                    <small id="import-count-passwords">0 identifiant</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="import-opt-passwords" checked><span class="slider"></span></label>
+                </div>
+              </div>
+
+              <div class="import-actions-bar">
+                <button type="button" class="reglages-bouton reglages-bouton--clair import-run-btn" id="btn-import-run" disabled>Importer dans Aero</button>
+              </div>
+            </section>
+
+            <div class="import-result-banner hidden" id="import-result-banner" role="status"></div>
+          </div>
+
           <!-- ==================== 5. AVANCÉ ==================== -->
           <div class="prefs-pane" data-pane="advanced">
             <header class="reglages-entete-page">
@@ -875,8 +1977,11 @@
               <h4 class="reglages-section__titre">Mises à jour &amp; Moteur</h4>
               <div class="reglages-groupe">
                 <div class="reglages-ligne setting-item">
-                  <span class="reglages-icone reglages-icone--vert">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                  <span class="reglages-icone reglages-icone--aero" aria-hidden="true">
+                    <span class="aero-mark aero-mark--md">
+                      <img class="aero-mark__dark" src="assets/aero-logo-white.png" alt="" draggable="false">
+                      <img class="aero-mark__light" src="assets/aero-logo.png" alt="" draggable="false">
+                    </span>
                   </span>
                   <span class="reglages-ligne__texte">
                     <strong>Aero Browser &amp; Moteur Chromium</strong>
@@ -931,7 +2036,14 @@
                     <strong>Dossiers Manifest V3</strong>
                     <small>Chargez une extension locale décompressée</small>
                   </span>
-                  <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-load-extension">Charger…</button>
+                  <div class="reglages-actions-pair">
+                    <button type="button" class="reglages-bouton" id="btn-install-ext-crx">.crx / .zip</button>
+                    <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-load-extension">Dossier…</button>
+                  </div>
+                </div>
+                <div class="ext-store-row">
+                  <input type="text" id="input-ext-webstore" class="reglages-saisie" placeholder="URL ou ID Chrome Web Store…" spellcheck="false" aria-label="URL ou ID Chrome Web Store">
+                  <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-install-ext-webstore">Installer</button>
                 </div>
                 <div class="extensions-list" id="extensions-list"></div>
               </div>
@@ -971,36 +2083,6 @@
                     <option value="googlebot">Googlebot</option>
                   </select>
                 </div>
-
-                <details class="reglages-tiroir setting-item">
-                  <summary class="reglages-ligne">
-                    <span class="reglages-icone reglages-icone--violet">
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                    </span>
-                    <span class="reglages-ligne__texte">
-                      <strong>Modèle pour « Demander à la page »</strong>
-                      <small>Hors-ligne sur l’appareil par défaut · Ollama ou OpenAI en option</small>
-                    </span>
-                    <span class="reglages-ligne__valeur" id="settings-ai-mode-badge">Hors-ligne</span>
-                    <svg class="reglages-ligne__chevron" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-                  </summary>
-                  <div class="reglages-deplie">
-                    <label class="reglages-champ">
-                      <span>Adresse du serveur</span>
-                      <input type="text" id="setting-ai-endpoint" class="reglages-saisie" placeholder="http://localhost:11434/v1/chat/completions">
-                    </label>
-                    <div class="reglages-champs-duo">
-                      <label class="reglages-champ">
-                        <span>Modèle</span>
-                        <input type="text" id="setting-ai-model" class="reglages-saisie" placeholder="gpt-4o-mini ou llama3.2">
-                      </label>
-                      <label class="reglages-champ">
-                        <span>Clé secrète</span>
-                        <input type="password" id="setting-ai-key" class="reglages-saisie" placeholder="Facultative en local">
-                      </label>
-                    </div>
-                  </div>
-                </details>
               </div>
             </section>
 
@@ -1012,6 +2094,8 @@
                   <div class="raccourci-ligne"><span>Modifier l’adresse</span><span class="kbd-group"><kbd>Ctrl</kbd><kbd>L</kbd></span></div>
                   <div class="raccourci-ligne"><span>Replier la barre</span><span class="kbd-group"><kbd>Ctrl</kbd><kbd>S</kbd></span></div>
                   <div class="raccourci-ligne"><span>Chercher dans la page</span><span class="kbd-group"><kbd>Ctrl</kbd><kbd>F</kbd></span></div>
+                  <div class="raccourci-ligne"><span>Mode développeur</span><span class="kbd-group"><kbd>F12</kbd></span></div>
+                  <div class="raccourci-ligne"><span>Assistant Aero IA</span><span class="kbd-group"><kbd>Ctrl</kbd><kbd>Maj</kbd><kbd>A</kbd></span></div>
                   <div class="raccourci-ligne"><span>Onglets récents</span><span class="kbd-group"><kbd>Ctrl</kbd><kbd>Tab</kbd></span></div>
                   <div class="raccourci-ligne"><span>Rouvrir un onglet fermé</span><span class="kbd-group"><kbd>Ctrl</kbd><kbd>Maj</kbd><kbd>T</kbd></span></div>
                   <div class="raccourci-ligne"><span>Onglet privé</span><span class="kbd-group"><kbd>Ctrl</kbd><kbd>Maj</kbd><kbd>N</kbd></span></div>
@@ -1025,37 +2109,6 @@
 
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- ============================================ -->
-  <!-- CONTEXT MENU (right-click on tabs/folders/spaces) -->
-  <!-- ============================================ -->
-  <div class="context-menu" id="context-menu">
-    <div id="tab-actions">
-      <button class="ctx-item" data-action="reset-pinned">Revenir à l’adresse épinglée</button>
-      <button class="ctx-item" data-action="peek-tab">Aperçu rapide (Peek)</button>
-      <button class="ctx-item" data-action="split-with-tab">Ouvrir en vue partagée</button>
-      <button class="ctx-item" data-action="favorites">Ajouter aux favoris</button>
-      <button class="ctx-item" data-action="pinned">Épingler dans cet espace</button>
-      <button class="ctx-item" data-action="today">Déplacer vers les onglets</button>
-      <button class="ctx-item" data-action="remove-from-folder">Sortir du dossier</button>
-      <div class="ctx-divider"></div>
-      <button class="ctx-item ctx-danger" data-action="close-tab">Fermer l’onglet</button>
-    </div>
-    <div id="folder-actions" hidden>
-      <button class="ctx-item" data-action="rename-folder">Renommer le dossier</button>
-      <button class="ctx-item ctx-danger" data-action="delete-folder">Supprimer le dossier</button>
-    </div>
-    <div id="space-actions">
-      <button class="ctx-item" data-action="new-folder">Nouveau dossier épinglé</button>
-      <button class="ctx-item" data-action="new-private-tab">Nouvel onglet privé (Ctrl+Maj+N)</button>
-      <button class="ctx-item" data-action="cycle-profile">Profil : Profil par défaut</button>
-      <div class="ctx-divider"></div>
-      <button class="ctx-item" data-action="change-icon">Choisir un smiley pour l’espace…</button>
-      <button class="ctx-item" data-action="rename-space">Renommer l’espace</button>
-      <button class="ctx-item" data-action="edit-theme">Personnaliser la barre latérale</button>
-      <button class="ctx-item ctx-danger" data-action="delete-space">Supprimer l’espace</button>
     </div>
   </div>
 
@@ -1102,6 +2155,99 @@
   </div>
 
   <!-- ============================================ -->
+  <!-- AERO CONFIRM DIALOG (replaces native confirm) -->
+  <!-- ============================================ -->
+  <div class="modal-overlay" id="aero-confirm-modal">
+    <div class="aero-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="aero-confirm-title" aria-describedby="aero-confirm-message">
+      <div class="aero-confirm-head">
+        <span class="aero-confirm-icon" id="aero-confirm-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        </span>
+        <h2 class="aero-confirm-title" id="aero-confirm-title">Confirmer</h2>
+      </div>
+      <p class="aero-confirm-message" id="aero-confirm-message"></p>
+      <div class="aero-confirm-actions">
+        <button type="button" class="aero-confirm-btn aero-confirm-btn--cancel" id="aero-confirm-cancel">Annuler</button>
+        <button type="button" class="aero-confirm-btn aero-confirm-btn--ok" id="aero-confirm-ok">Confirmer</button>
+      </div>
+    </div>
+  </div>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- Region Capture Selection Overlay -->
+  <div class="capture-overlay" id="capture-overlay">
+    <div class="capture-hint">Glissez pour capturer une zone vers le presse-papiers et votre Easel · Échap pour annuler</div>
+    <div class="capture-selection-box hidden" id="capture-selection-box"></div>
+  </div>
+
+  <!-- 5-Second Preview Tooltip Card -->
+  <div class="five-sec-card hidden" id="five-sec-preview">
+    <div class="five-sec-header">
+      <span class="five-sec-badge">Aero Max · 5s</span>
+      <button class="five-sec-close" id="five-sec-close">&times;</button>
+    </div>
+    <div class="five-sec-title" id="five-sec-title"></div>
+    <div class="five-sec-body" id="five-sec-body"></div>
+  </div>
+
+  <!-- ============================================ -->
+  <!-- CONTEXT MENU (right-click on tabs/folders/spaces) -->
+  <!-- ============================================ -->
+  <div class="context-menu" id="context-menu">
+    <div id="tab-actions">
+      <button class="ctx-item" data-action="reset-pinned">Revenir à l’adresse épinglée</button>
+      <button class="ctx-item" data-action="peek-tab">Aperçu rapide (Peek)</button>
+      <button class="ctx-item" data-action="split-with-tab">Ouvrir en vue partagée</button>
+      <button class="ctx-item" data-action="move-to-new-window">Ouvrir dans une nouvelle fenêtre</button>
+      <button class="ctx-item" data-action="favorites">Ajouter aux favoris</button>
+      <button class="ctx-item" data-action="pinned">Épingler dans cet espace</button>
+      <button class="ctx-item" data-action="today">Déplacer vers les onglets</button>
+      <button class="ctx-item" data-action="remove-from-folder">Sortir du dossier</button>
+      <button class="ctx-item" data-action="aerologie-open-window">Ouvrir en fenêtre dédiée</button>
+      <button class="ctx-item" data-action="aerologie-toggle-startmenu">Ajouter au Menu Démarrer Windows</button>
+      <button class="ctx-item" data-action="toggle-keep-active">Garder actif en arrière-plan</button>
+      <div class="ctx-ext-group hidden" id="tab-ext-actions"></div>
+      <div class="ctx-divider"></div>
+      <button class="ctx-item ctx-danger" data-action="close-tab">Fermer l’onglet</button>
+    </div>
+    <div id="folder-actions" hidden>
+      <button class="ctx-item" data-action="new-subfolder">Nouveau sous-dossier</button>
+      <button class="ctx-item" data-action="rename-folder">Renommer le dossier</button>
+      <button class="ctx-item ctx-danger" data-action="delete-folder">Supprimer le dossier</button>
+    </div>
+    <div id="space-actions">
+      <button class="ctx-item" data-action="new-folder">Nouveau dossier épinglé</button>
+      <button class="ctx-item" data-action="new-private-tab">Nouvel onglet privé (Ctrl+Maj+N)</button>
+      <button class="ctx-item" data-action="cycle-profile">Profil : Profil par défaut</button>
+      <div class="ctx-divider"></div>
+      <button class="ctx-item" data-action="change-icon">Choisir un smiley pour l’espace…</button>
+      <button class="ctx-item" data-action="rename-space">Renommer l’espace</button>
+      <button class="ctx-item" data-action="edit-theme">Personnaliser la barre latérale</button>
+      <button class="ctx-item ctx-danger" data-action="delete-space">Supprimer l’espace</button>
+    </div>
+  </div>
+
+  <!-- Custom In-App Web Page Context Menu (Aero D.A.) -->
+  <div class="page-ctx-backdrop" id="page-ctx-backdrop"></div>
+  <div class="context-menu page-context-menu" id="page-context-menu" role="menu" aria-label="Menu contextuel de la page"></div>
+
+  <!-- Interactive Tab Hover Card -->
+  <div class="tab-hover-card hidden" id="tab-hover-card" role="dialog" aria-label="Aperçu et actions de l’onglet">
+    <div class="tab-hover-head">
+      <div class="tab-hover-fav" id="tab-hover-fav"></div>
+      <div class="tab-hover-meta">
+        <div class="tab-hover-title" id="tab-hover-title"></div>
+        <div class="tab-hover-url" id="tab-hover-url"></div>
+      </div>
+    </div>
+    <div class="tab-hover-badges hidden" id="tab-hover-badges"></div>
+    <div class="tab-hover-actions" id="tab-hover-actions"></div>
+  </div>
+
+  <!-- ============================================ -->
   <!-- UNIFIED MODE PICKER POPUP                    -->
   <!-- ============================================ -->
   <div class="mode-picker-overlay" id="mode-picker-overlay">
@@ -1114,22 +2260,31 @@
   <!-- Toast Notification -->
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="src/state.js"></script>
-  <script src="src/utils.js"></script>
-  <script src="src/persistence.js"></script>
-  <script src="src/popovers.js"></script>
-  <script src="src/tabs.js"></script>
-  <script src="src/find-bar.js"></script>
-  <script src="src/peek.js"></script>
-  <script src="src/media-pip.js"></script>
-  <script src="src/boosts.js"></script>
-  <script src="src/easels-notes.js"></script>
-  <script src="src/arc-max.js"></script>
-  <script src="src/context-menu.js"></script>
-  <script src="src/command-bar.js"></script>
-  <script src="src/drag-drop.js"></script>
-  <script src="src/settings-ui.js"></script>
-  <script src="src/events.js"></script>
-  <script src="src/renderer.js"></script>
+  <script defer src="src/state.js"></script>
+  <script defer src="src/utils.js"></script>
+  <script defer src="src/persistence.js"></script>
+  <script defer src="src/popovers.js"></script>
+  <script defer src="src/calc-engine.js"></script>
+  <script defer src="src/pdf-editor.js"></script>
+  <script defer src="src/pdf-reader.js"></script>
+  <script defer src="src/aerologie.js"></script>
+  <script defer src="src/tabs.js"></script>
+  <script defer src="src/find-bar.js"></script>
+  <script defer src="src/peek.js"></script>
+  <script defer src="src/media-pip.js"></script>
+  <script defer src="src/boosts.js"></script>
+  <script defer src="src/easels-notes.js"></script>
+  <script defer src="src/arc-max.js"></script>
+  <script defer src="src/ai-assistant.js"></script>
+  <script defer src="src/context-menu.js"></script>
+  <script defer src="src/command-bar.js"></script>
+  <script defer src="src/drag-drop.js"></script>
+  <script defer src="src/importer.js"></script>
+  <script defer src="src/settings-ui.js"></script>
+  <script defer src="src/passwords.js"></script>
+  <script defer src="src/devtools.js"></script>
+  <script defer src="src/daily-features.js"></script>
+  <script defer src="src/events.js"></script>
+  <script defer src="src/renderer.js"></script>
 </body>
 </html>

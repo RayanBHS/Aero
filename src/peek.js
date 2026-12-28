@@ -4,6 +4,62 @@
 
 let peekCurrentUrl = '';
 let peekCurrentPartition = '';
+let peekSourceTabId = null;
+let peekFaviconUrl = null;
+
+function peekFallbackIconSVG() {
+  return '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+}
+
+function setPeekResolvedFavicon(guestId, favicon) {
+  if (!Number.isSafeInteger(guestId) || !favicon || !isPeekWebviewSource(guestId)) return false;
+  if (peekFaviconUrl !== favicon) {
+    peekFaviconUrl = favicon;
+    updatePeekHeaderFavicon();
+    syncPeekTabBadge();
+  }
+  return true;
+}
+
+function updatePeekHeaderFavicon() {
+  const el = document.getElementById('peek-favicon');
+  if (!el) return;
+  if (peekFaviconUrl) {
+    const img = new Image();
+    img.src = peekFaviconUrl;
+    img.onerror = () => { el.innerHTML = peekFallbackIconSVG(); };
+    el.replaceChildren(img);
+  } else {
+    el.innerHTML = peekFallbackIconSVG();
+  }
+}
+
+function syncPeekTabBadge() {
+  document.querySelectorAll('#sidebar .peek-fav-badge').forEach(el => el.remove());
+  document.querySelectorAll('#sidebar .has-peek-badge').forEach(el => el.classList.remove('has-peek-badge'));
+
+  const overlay = document.getElementById('peek-overlay');
+  if (!peekSourceTabId || !overlay || !overlay.classList.contains('show')) return;
+
+  const targets = document.querySelectorAll(
+    `#sidebar .tab-item[data-id="${peekSourceTabId}"], #sidebar .split-tab-half[data-id="${peekSourceTabId}"], #sidebar .fav-item[data-id="${peekSourceTabId}"]`
+  );
+  targets.forEach(el => {
+    el.classList.add('has-peek-badge');
+    const badge = document.createElement('span');
+    badge.className = 'peek-fav-badge';
+    if (peekFaviconUrl) {
+      const img = new Image();
+      img.src = peekFaviconUrl;
+      img.onerror = () => { badge.innerHTML = peekFallbackIconSVG(); };
+      badge.appendChild(img);
+    } else {
+      badge.innerHTML = peekFallbackIconSVG();
+    }
+    const host = el.querySelector('.tab-fav') || el;
+    host.appendChild(badge);
+  });
+}
 
 function isPeekWebviewSource(sourceWebContentsId) {
   if (!sourceWebContentsId) return false;
@@ -14,6 +70,9 @@ function isPeekWebviewSource(sourceWebContentsId) {
 
 function findSourceTabByGuestId(sourceWebContentsId) {
   if (!sourceWebContentsId) return null;
+  if (typeof findTabByGuestId === 'function') {
+    return findTabByGuestId(sourceWebContentsId);
+  }
   const sourceView = [...document.querySelectorAll('webview')].find(w => {
     if (w.id === 'peek-webview') return false;
     try { return w.getWebContentsId() === sourceWebContentsId; } catch { return false; }
@@ -74,20 +133,28 @@ function updatePeekAddress(url, titleText = null) {
   if (titleEl) titleEl.textContent = titleText || url || 'Aperçu';
 }
 
-function openPeek(rawUrl, sourcePartition = null) {
+function openPeek(rawUrl, opts = null) {
   const url = parseAddress(rawUrl) || formatUrl(rawUrl);
   const overlay = document.getElementById('peek-overlay');
   const body = document.getElementById('peek-body');
   const titleEl = document.getElementById('peek-title');
   if (!overlay || !body) return;
 
+  const options = typeof opts === 'string' ? { partition: opts } : (opts || {});
   const existingWv = document.getElementById('peek-webview');
-  const nextPartition = sourcePartition !== null ? sourcePartition : (SPACES[state.activeSpace]?.profile || '');
+  const nextPartition = options.partition !== undefined && options.partition !== null
+    ? options.partition
+    : (SPACES[state.activeSpace]?.profile || '');
+  const nextSourceTabId = options.sourceTabId || peekSourceTabId || state.activeTabId[getFocusedPanel()] || null;
 
   // If already open with the same session partition, navigate smoothly inside Peek
   if (existingWv && overlay.classList.contains('show') && peekCurrentPartition === nextPartition) {
     peekCurrentUrl = url;
+    peekSourceTabId = nextSourceTabId;
+    peekFaviconUrl = null;
     updatePeekAddress(url, '');
+    updatePeekHeaderFavicon();
+    syncPeekTabBadge();
     try { existingWv.loadURL(url).catch(() => {}); } catch { existingWv.setAttribute('src', url); }
     return;
   }
@@ -95,7 +162,10 @@ function openPeek(rawUrl, sourcePartition = null) {
   closePeek();
   peekCurrentUrl = url;
   peekCurrentPartition = nextPartition;
+  peekSourceTabId = nextSourceTabId;
+  peekFaviconUrl = null;
   updatePeekAddress(url, '');
+  updatePeekHeaderFavicon();
 
   const wv = document.createElement('webview');
   wv.id = 'peek-webview';
@@ -105,6 +175,18 @@ function openPeek(rawUrl, sourcePartition = null) {
 
   wv.addEventListener('page-title-updated', e => {
     if (titleEl) titleEl.textContent = e.title;
+  });
+  wv.addEventListener('page-favicon-updated', e => {
+    if (e.favicons && e.favicons.length) {
+      const nextFav = e.favicons.find(u => typeof isSafeFaviconUrl === 'function' ? isSafeFaviconUrl(u) : /^https?:\/\//i.test(u)) || null;
+      if (nextFav && (!peekFaviconUrl || !peekFaviconUrl.startsWith('data:image/') || nextFav.startsWith('data:image/'))) {
+        if (nextFav !== peekFaviconUrl) {
+          peekFaviconUrl = nextFav;
+          updatePeekHeaderFavicon();
+          syncPeekTabBadge();
+        }
+      }
+    }
   });
   wv.addEventListener('did-navigate', e => {
     if (e.url === 'about:blank' || /^https?:\/\//i.test(e.url)) {
@@ -134,6 +216,7 @@ function openPeek(rawUrl, sourcePartition = null) {
   wv.setAttribute('src', url);
   body.appendChild(wv);
   overlay.classList.add('show');
+  syncPeekTabBadge();
   updatePeekNavState();
 }
 
@@ -144,6 +227,9 @@ function closePeek() {
   document.getElementById('peek-webview')?.remove();
   peekCurrentUrl = '';
   peekCurrentPartition = '';
+  peekSourceTabId = null;
+  peekFaviconUrl = null;
+  syncPeekTabBadge();
   updatePeekNavState();
   return true;
 }
@@ -175,7 +261,7 @@ function setupPeek() {
     const title = document.getElementById('peek-title')?.textContent || 'Nouvel onglet';
     closePeek();
     const tab = createNewTab(url, false, state.activeSpace, title);
-    selectTab(tab.id, getFocusedPanel());
+    selectTab(tab.id);
   });
   document.getElementById('peek-split-btn')?.addEventListener('click', () => {
     const wv = document.getElementById('peek-webview');
@@ -186,9 +272,9 @@ function setupPeek() {
     closePeek();
     const tab = createNewTab(url, false, state.activeSpace, title);
     if (!state.splitActive) {
-      state.paneCount = 2;
-      setSplitVisible(true);
+      dropTabIntoSplit(tab.id, 'right', 'right');
+    } else {
+      selectTab(tab.id, 'right', { replaceInSplit: true });
     }
-    selectTab(tab.id, 'right');
   });
 }

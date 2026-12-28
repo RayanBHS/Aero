@@ -1,38 +1,6 @@
 /* =============================================
-   LOCAL FONTS (Red Hat Display & DM Mono — SIL OFL)
+   LOCAL FONT (Red Hat Display — SIL OFL)
    ============================================= */
-@font-face {
-  font-family: 'DM Mono';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('../fonts/dmmono-aFTU7PB1QTsUX8KYthSQBLyM.woff2') format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: 'DM Mono';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url('../fonts/dmmono-aFTU7PB1QTsUX8KYthqQBA.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: 'DM Mono';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url('../fonts/dmmono-aFTR7PB1QTsUX8KYvumzEY2tbZX9.woff2') format('woff2');
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: 'DM Mono';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url('../fonts/dmmono-aFTR7PB1QTsUX8KYvumzEYOtbQ.woff2') format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
 @font-face {
   font-family: 'Red Hat Display';
   font-style: normal;
@@ -70,7 +38,7 @@
   --sb-overlay:    rgba(255,255,255,0.06);
 
   /* Content / Global */
-  --content-bg:      #ffffff;
+  --content-bg:      #000000;
   --space-color:     #6366f1;
   --space-color-rgb: 99,102,241;
 
@@ -88,9 +56,23 @@
   /* Typography */
   --font: 'Red Hat Display', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
+  /* Fibonacci Spacing Scale */
+  --fib-1:  1px;
+  --fib-2:  2px;
+  --fib-3:  3px;
+  --fib-5:  5px;
+  --fib-8:  8px;
+  --fib-13: 13px;
+  --fib-21: 21px;
+  --fib-34: 34px;
+  --fib-55: 55px;
+
   /* Motion */
   --ease: cubic-bezier(.25,.8,.25,1);
   --speed: .22s;
+}
+html.theme-light {
+  --content-bg: #ffffff;
 }
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -102,6 +84,10 @@ body {
   overflow: hidden;
   height: 100vh;
   user-select: none;
+}
+
+button, input, textarea, select, kbd {
+  font-family: inherit;
 }
 
 .hidden { display: none !important; }
@@ -137,4 +123,5 @@ body {
   width: 100%;
   height: 100vh;
   background-color: var(--sidebar-bg);
+  transition: background-color 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }

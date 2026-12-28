@@ -20,39 +20,87 @@ document.addEventListener('DOMContentLoaded', async () => {
   updateGroupHeaderTitle();
   initEventListeners();
   setupDragAndDrop();
+  if (typeof initDailyFeatures === 'function') initDailyFeatures();
+
+  const urlParams = new URLSearchParams(location.search);
+  const isSecondaryWin = urlParams.get('secondary') === '1';
+  const secondaryInitUrl = urlParams.get('url') || '';
 
   // Populate first time tabs if none exist, or render active space tabs
-  if (state.tabs.length === 0) {
+  if (isSecondaryWin) {
+    renderTabs();
+    const target = (secondaryInitUrl && /^https?:\/\//i.test(secondaryInitUrl)) ? secondaryInitUrl : 'about:blank';
+    const t = createNewTab(target, false, state.activeSpace, target === 'about:blank' ? 'Nouvel onglet' : secondaryInitUrl);
+    selectTab(t.id, 'left');
+  } else if (state.tabs.length === 0) {
     createDefaultTabs();
   } else {
     renderTabs();
     const spaceTabs = state.tabs.filter(t => t.space === state.activeSpace);
     if (spaceTabs.length) {
-      const active = spaceTabs.find(t => t.active) || spaceTabs[0];
+      const active = spaceTabs
+        .filter(t => t.active)
+        .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0]
+        || [...spaceTabs].sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0];
       selectTab(active.id, 'left');
+    } else {
+      clearViewport('left');
+      updateNavState();
+      if (typeof syncNewTabPage === 'function') syncNewTabPage();
+      const ntpInp = document.getElementById('ntp-input');
+      if (ntpInp) requestAnimationFrame(() => ntpInp.focus());
     }
   }
+
+  // Wait briefly for initial webview to begin painting (capped at 280ms) before revealing window
+  const initialTab = state.tabs.find(t => t.id === state.activeTabId.left) || null;
+  const initialWv = (initialTab && typeof isNewTabUrl === 'function' && !isNewTabUrl(initialTab.url))
+    ? (typeof getActiveWebview === 'function' ? getActiveWebview('left') : null)
+    : null;
+  if (initialWv) {
+    await new Promise(resolve => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(cap);
+        initialWv.removeEventListener('dom-ready', finish);
+        initialWv.removeEventListener('did-finish-load', finish);
+        initialWv.removeEventListener('did-fail-load', finish);
+        resolve();
+      };
+      const cap = setTimeout(finish, 120);
+      initialWv.addEventListener('dom-ready', finish, { once: true });
+      initialWv.addEventListener('did-finish-load', finish, { once: true });
+      initialWv.addEventListener('did-fail-load', finish, { once: true });
+    });
+  }
+  requestAnimationFrame(() => window.api.send('renderer-ready'));
 
   // Background garbage collection & suspend loops
   startBackgroundRoutines();
 
-  // Load initial statistics from main process
-  try {
-    const mainStats = await window.api.invoke('get-initial-stats');
-    if (mainStats && mainStats.blockedCount > state.stats.blockedCount) {
-      state.stats.blockedCount = mainStats.blockedCount;
-      state.stats.timeSavedSeconds = Math.round(state.stats.blockedCount * 0.05);
-    }
-  } catch(e) {}
-
-  // Load initial downloads history
-  try {
-    const dls = await window.api.invoke('load-downloads');
-    if (dls) {
-      state.downloads = dls;
-
-    }
-  } catch (e) {
-    console.error('Failed to load downloads:', e);
-  }
+  // Load non-critical data in parallel without blocking startup reveal or initial tab paint
+  setTimeout(() => {
+    const tasks = [];
+    if (typeof loadDeferredUserData === 'function') tasks.push(loadDeferredUserData());
+    tasks.push(
+      window.api.invoke('get-initial-stats')
+        .then(mainStats => {
+          if (mainStats && mainStats.blockedCount > state.stats.blockedCount) {
+            state.stats.blockedCount = mainStats.blockedCount;
+            state.stats.timeSavedSeconds = Math.round(state.stats.blockedCount * 0.05);
+          }
+        })
+        .catch(() => {})
+    );
+    tasks.push(
+      window.api.invoke('load-downloads')
+        .then(dls => {
+          if (dls) state.downloads = dls;
+        })
+        .catch(e => console.error('Failed to load downloads:', e))
+    );
+    Promise.allSettled(tasks);
+  }, 40);
 });

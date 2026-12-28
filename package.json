@@ -1,6 +1,6 @@
 {
   "name": "aero-browser",
-  "version": "1.0.0",
+  "version": "2.1.0",
   "description": "Navigateur Chromium ultra-rapide — Aero Browser",
   "author": "RayanBHS",
   "homepage": "https://github.com/RayanBHS/Aero",
@@ -24,6 +24,10 @@
       "output": "dist/release"
     },
     "files": [
+      "aerologie-shortcuts.js",
+      "ai-service.js",
+      "browser-importer.js",
+      "extension-installer.js",
       "index.html",
       "main.js",
       "page-events.js",
@@ -31,7 +35,19 @@
       "preload.js",
       "security.js",
       "tab-activity.js",
-      "src/**/*"
+      "win-hello.js",
+      "src/**/*",
+      "assets/**/*"
+    ],
+    "protocols": [
+      {
+        "name": "Aero HTTP",
+        "schemes": ["http", "https"]
+      }
+    ],
+    "fileAssociations": [
+      { "ext": "pdf", "name": "Document PDF", "role": "Viewer" },
+      { "ext": ["html", "htm"], "name": "Page web HTML", "role": "Viewer" }
     ],
     "publish": [
       {
@@ -42,9 +58,14 @@
       }
     ],
     "win": {
+      "icon": "assets/aero-icon.ico",
       "target": [
         {
           "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
           "arch": ["x64"]
         }
       ]

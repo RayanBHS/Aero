@@ -18,11 +18,44 @@ function classifyTabCategory(tab) {
   return '6_Web';
 }
 
-function tidyOpenTabs() {
+async function tidyOpenTabs() {
   const space = state.activeSpace;
   const todayTabs = state.tabs.filter(t => !t.favorite && !t.pinned && t.space === space);
   if (todayTabs.length < 2) {
     return showToast('Ouvrez au moins 2 onglets pour les ranger.');
+  }
+
+  // Try AI grouping when unlocked & enabled
+  if (typeof isAiUnlocked === 'function' && isAiUnlocked() && state.settings.aiTidyTabsEnabled !== false) {
+    try {
+      const payloadTabs = todayTabs.slice(0, 60).map(t => {
+        let host = '';
+        try { host = new URL(t.url).hostname.replace(/^www\./i, ''); } catch {}
+        return { id: String(t.id), title: String(t.title || '').slice(0, 300), host: host.slice(0, 253) };
+      });
+      const aiRes = await window.api.invoke('ai-tidy-tabs', { tabs: payloadTabs });
+      if (aiRes?.ok && Array.isArray(aiRes.order) && aiRes.order.length >= 2) {
+        const byId = new Map(todayTabs.map(t => [String(t.id), t]));
+        const reordered = [];
+        for (const tid of aiRes.order) {
+          const match = byId.get(tid);
+          if (match) { reordered.push(match); byId.delete(tid); }
+        }
+        for (const rest of byId.values()) reordered.push(rest);
+        let cursor = 0;
+        state.tabs = state.tabs.map(tab => {
+          if (!tab.favorite && !tab.pinned && tab.space === space) return reordered[cursor++];
+          return tab;
+        });
+        renderTabs();
+        saveTabs();
+        const catLabel = Array.isArray(aiRes.categories) && aiRes.categories.length
+          ? aiRes.categories.join(', ')
+          : 'IA';
+        showToast(`Tidy Tabs IA : ${todayTabs.length} onglets rangés (${catLabel})`);
+        return;
+      }
+    } catch {}
   }
 
   const buckets = new Map();
@@ -61,11 +94,13 @@ async function answerQuestionOnText(question, pageText) {
     return 'Cette page contient trop peu de texte lisible pour répondre.';
   }
 
-  // Try configured AI endpoint first (if user added OpenAI / Ollama / Gemini endpoint in Settings)
-  try {
-    const remote = await window.api.invoke('ask-ai', { prompt: question, context: pageText });
-    if (remote && remote.answer) return remote.answer;
-  } catch {}
+  // Try configured AI endpoint first (when unlocked & enabled)
+  if (state.settings.aiAskPageEnabled !== false) {
+    try {
+      const remote = await window.api.invoke('ask-ai', { prompt: question, context: pageText, mode: 'ask' });
+      if (remote && remote.answer) return remote.answer;
+    } catch {}
+  }
 
   // Instant local extractive fallback (100% offline, zero API key required)
   const sentences = pageText
@@ -133,6 +168,21 @@ async function showFiveSecPreview(url, x = 240, y = 120) {
   }
   titleEl.textContent = res.title || url;
   bodyEl.textContent = res.summary || '';
+  if (res.summary && typeof isAiUnlocked === 'function' && isAiUnlocked() && state.settings.aiPreviewEnabled !== false) {
+    try {
+      const aiRes = await window.api.invoke('ask-ai', {
+        mode: 'preview',
+        prompt: 'Résume cette page en 1 ou 2 phrases courtes.',
+        context: res.summary,
+        pageTitle: res.title || '',
+        pageUrl: url,
+        maxTokens: 140
+      });
+      if (aiRes?.answer && !card.classList.contains('hidden')) {
+        bodyEl.textContent = aiRes.answer;
+      }
+    } catch {}
+  }
 }
 
 function hideFiveSecPreview() {

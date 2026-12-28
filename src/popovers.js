@@ -2,16 +2,21 @@
 // AERO BROWSER — Popover Panels Renderers
 // =============================================
 
-function togglePopover(id) {
+function togglePopover(id, anchor = null) {
   const panel = document.getElementById(id);
   if (!panel) return;
   const isOpen = panel.classList.contains('show');
   closeAllPopovers();
-  if (!isOpen) panel.classList.add('show');
+  if (!isOpen) {
+    panel.classList.toggle('anchor-left', anchor === 'left');
+    panel.classList.add('show');
+  }
 }
 
 function closeAllPopovers() {
-  document.querySelectorAll('.popover-panel').forEach(p => p.classList.remove('show'));
+  document.querySelectorAll('.popover-panel').forEach(p => {
+    p.classList.remove('show', 'anchor-left');
+  });
 }
 
 function renderHistoryPanel() {
@@ -30,7 +35,16 @@ function renderHistoryPanel() {
 
     const icon = document.createElement('div');
     icon.className = 'history-item-icon';
-    icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+    const isFile = typeof h.url === 'string' && h.url.startsWith('file://');
+    const fileSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+    const globeSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+    if (isFile) {
+      icon.innerHTML = fileSvg;
+    } else if (typeof renderSiteFaviconInto === 'function') {
+      renderSiteFaviconInto(icon, h.url, { favicon: h.favicon || null, fallbackHtml: globeSvg });
+    } else {
+      icon.innerHTML = globeSvg;
+    }
     el.appendChild(icon);
 
     const text = document.createElement('div');
@@ -66,6 +80,7 @@ function updateShieldPanel() {
   window.api.invoke('get-initial-stats').then(data => {
     if (sd && data && data.blocklistSize) sd.innerText = data.blocklistSize.toLocaleString();
   }).catch(() => {});
+  if (typeof refreshShieldSiteInfo === 'function') refreshShieldSiteInfo();
 }
 
 function updateShieldStatusUI(active) {
@@ -188,5 +203,57 @@ function renderDownloadsPanel() {
     el.appendChild(info);
     el.appendChild(actions);
     list.appendChild(el);
+  });
+}
+
+// =============================================
+// IN-APP AERO PERMISSION PROMPT
+// =============================================
+let activePermissionReqId = null;
+const PERM_ICONS = {
+  media: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>',
+  geolocation: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
+  notifications: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  'clipboard-read': '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>'
+};
+
+function showPermissionPrompt({ reqId, host = '', permission = 'media', label = '' }) {
+  const prompt = document.getElementById('permission-prompt');
+  if (!prompt || !reqId) return;
+  activePermissionReqId = reqId;
+  const iconEl = document.getElementById('perm-prompt-icon');
+  const hostEl = document.getElementById('perm-prompt-host');
+  const labelEl = document.getElementById('perm-prompt-label');
+  if (iconEl) iconEl.innerHTML = PERM_ICONS[permission] || PERM_ICONS.media;
+  if (hostEl) hostEl.textContent = host || 'Ce site';
+  if (labelEl) labelEl.textContent = label || permission;
+  const pwdPrompt = document.getElementById('password-prompt');
+  prompt.classList.toggle('is-stacked', Boolean(pwdPrompt && !pwdPrompt.classList.contains('hidden')));
+  prompt.classList.remove('hidden');
+}
+
+function respondPermissionPrompt(decision = 'deny') {
+  const prompt = document.getElementById('permission-prompt');
+  const reqId = activePermissionReqId;
+  activePermissionReqId = null;
+  prompt?.classList.add('hidden');
+  prompt?.classList.remove('is-stacked');
+  if (reqId && window.api?.send) {
+    window.api.send('permission-response', { reqId, decision });
+  }
+}
+
+function setupPermissionPrompt() {
+  document.getElementById('perm-prompt-close')?.addEventListener('click', () => respondPermissionPrompt('deny'));
+  document.getElementById('perm-prompt-deny')?.addEventListener('click', () => respondPermissionPrompt('deny'));
+  document.getElementById('perm-prompt-session')?.addEventListener('click', () => respondPermissionPrompt('session'));
+  document.getElementById('perm-prompt-always')?.addEventListener('click', () => respondPermissionPrompt('always'));
+  window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && activePermissionReqId) {
+      respondPermissionPrompt('deny');
+    }
+  });
+  window.api?.receive?.('permission-request', payload => {
+    if (payload?.reqId) showPermissionPrompt(payload);
   });
 }

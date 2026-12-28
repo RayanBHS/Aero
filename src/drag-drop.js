@@ -36,6 +36,12 @@ function moveTab(id, targetId, category, after = false, folderId = null) {
 
   rest.splice(index < 0 ? rest.length : index + Number(after), 0, tab);
   state.tabs = rest;
+  if (typeof detachTabFromSplitGroups === 'function') {
+    const grp = typeof findSplitGroupForTab === 'function' ? findSplitGroupForTab(id) : null;
+    if (grp && (category === 'favorites' || tab.folderId || !grp.tabIds.some(gid => gid === targetId))) {
+      detachTabFromSplitGroups(id);
+    }
+  }
   renderTabs();
   saveTabs();
 }
@@ -46,10 +52,10 @@ function populateGhostIcon(container, tab) {
   } else if (tab?.favicon) {
     const img = document.createElement('img');
     img.src = tab.favicon;
-    img.onerror = () => { container.innerHTML = defaultFavSVG(); };
+    img.onerror = () => { container.innerHTML = defaultFavSVG(tab); };
     container.appendChild(img);
   } else {
-    container.innerHTML = defaultFavSVG();
+    container.innerHTML = defaultFavSVG(tab);
   }
 }
 
@@ -92,6 +98,20 @@ function setupDragAndDrop() {
   function clearMarker() {
     marker?.classList.remove('insert-before', 'insert-after', 'drop-target', 'drop-line-end');
     marker = null;
+    const dropPrev = document.getElementById('split-drop-preview');
+    if (dropPrev) dropPrev.classList.add('hidden');
+  }
+
+  function showSplitDropPreview(left, top, width, height, label) {
+    const dropPrev = document.getElementById('split-drop-preview');
+    const dropLabel = document.getElementById('split-drop-label');
+    if (!dropPrev) return;
+    dropPrev.style.left = `${Math.round(left)}px`;
+    dropPrev.style.top = `${Math.round(top)}px`;
+    dropPrev.style.width = `${Math.max(40, Math.round(width))}px`;
+    dropPrev.style.height = `${Math.max(40, Math.round(height))}px`;
+    if (dropLabel) dropLabel.textContent = label;
+    dropPrev.classList.remove('hidden');
   }
 
   function naturalRect(el) {
@@ -289,38 +309,99 @@ function setupDragAndDrop() {
       return () => moveTab(drag.id, lastInRow.dataset.id, 'favorites', true);
     }
 
-    // 2. Webpage Split-View drop zone
+    // 2. Webpage Directional Split-View drop zone (left, right, top, bottom, and 2->3->4 panes)
     if (frame.contains(hit)) {
       const shifts = new Map();
       addSourceCloseShifts(shifts);
       applyShifts(shifts, null, 0);
-      const rect = frame.getBoundingClientRect();
-      if (!state.splitActive && (x < rect.right - rect.width * .32 || drag.id === state.activeTabId.left)) {
-        setCompactMode(false);
-        positionGhost();
-        return;
-      }
       setCompactMode(true);
       positionGhost();
-      let panel = 'right';
-      if (state.splitActive) {
-        const panelEl = hit.closest('.split-panel');
-        if (panelEl && panelEl.id) {
-          const candidate = panelEl.id.replace('-panel', '');
-          if (PANES.includes(candidate)) panel = candidate;
-        } else {
-          panel = x < rect.left + rect.width / 2 ? 'left' : 'right';
+
+      const rect = frame.getBoundingClientRect();
+      const pad = 8;
+      const DIR_LABELS = {
+        left: 'Partager à gauche',
+        right: 'Partager à droite',
+        top: 'Partager en haut',
+        bottom: 'Partager en bas',
+        replace: 'Afficher dans ce volet'
+      };
+
+      if (!state.splitActive) {
+        const nx = (x - rect.left) / Math.max(1, rect.width);
+        const ny = (y - rect.top) / Math.max(1, rect.height);
+        const dx = nx - 0.5;
+        const dy = ny - 0.5;
+        const dir = Math.abs(dx) >= Math.abs(dy)
+          ? (dx < 0 ? 'left' : 'right')
+          : (dy < 0 ? 'top' : 'bottom');
+        if (dir === 'left') showSplitDropPreview(pad, pad, rect.width / 2 - pad * 1.5, rect.height - pad * 2, DIR_LABELS.left);
+        else if (dir === 'right') showSplitDropPreview(rect.width / 2 + pad * 0.5, pad, rect.width / 2 - pad * 1.5, rect.height - pad * 2, DIR_LABELS.right);
+        else if (dir === 'top') showSplitDropPreview(pad, pad, rect.width - pad * 2, rect.height / 2 - pad * 1.5, DIR_LABELS.top);
+        else showSplitDropPreview(pad, rect.height / 2 + pad * 0.5, rect.width - pad * 2, rect.height / 2 - pad * 1.5, DIR_LABELS.bottom);
+        return () => dropTabIntoSplit(drag.id, 'left', dir);
+      }
+
+      const panes = activePanes();
+      const canAddPane = panes.length < 4 && !panes.some(p => state.activeTabId[p] === drag.id);
+      const outerMargin = 36;
+      if (canAddPane && panes.length === 2) {
+        if (y - rect.top < outerMargin) {
+          showSplitDropPreview(pad, pad, rect.width - pad * 2, rect.height * 0.4 - pad, 'Ajouter en haut (3 volets)');
+          return () => dropTabIntoSplit(drag.id, 'outer', 'top');
+        }
+        if (rect.bottom - y < outerMargin) {
+          showSplitDropPreview(pad, rect.height * 0.6, rect.width - pad * 2, rect.height * 0.4 - pad, 'Ajouter en bas (3 volets)');
+          return () => dropTabIntoSplit(drag.id, 'outer', 'bottom');
+        }
+        if (x - rect.left < outerMargin) {
+          showSplitDropPreview(pad, pad, rect.width * 0.34 - pad, rect.height - pad * 2, 'Ajouter à gauche (3 volets)');
+          return () => dropTabIntoSplit(drag.id, 'outer', 'left');
+        }
+        if (rect.right - x < outerMargin) {
+          showSplitDropPreview(rect.width * 0.66, pad, rect.width * 0.34 - pad, rect.height - pad * 2, 'Ajouter à droite (3 volets)');
+          return () => dropTabIntoSplit(drag.id, 'outer', 'right');
         }
       }
-      marker = state.splitActive ? document.getElementById(panel + '-panel') : frame;
-      marker?.classList.add('drop-target');
-      return () => {
-        if (!state.splitActive) {
-          state.paneCount = 2;
-          setSplitVisible(true);
+
+      const panelEl = hit.closest('.split-panel');
+      let targetPane = 'right';
+      if (panelEl && panelEl.id) {
+        const candidate = panelEl.id.replace('-panel', '');
+        if (PANES.includes(candidate)) targetPane = candidate;
+      } else {
+        targetPane = x < rect.left + rect.width / 2 ? 'left' : 'right';
+      }
+      const pEl = document.getElementById(`${targetPane}-panel`);
+      const pr = pEl ? pEl.getBoundingClientRect() : rect;
+      const pl = pr.left - rect.left;
+      const pt = pr.top - rect.top;
+
+      let dir = 'replace';
+      if (canAddPane) {
+        const ex = (x - pr.left) / Math.max(1, pr.width);
+        const ey = (y - pr.top) / Math.max(1, pr.height);
+        const edge = 0.28;
+        const dLeft = ex;
+        const dRight = 1 - ex;
+        const dTop = ey;
+        const dBottom = 1 - ey;
+        const minD = Math.min(dLeft, dRight, dTop, dBottom);
+        if (minD < edge) {
+          if (minD === dLeft) dir = 'left';
+          else if (minD === dRight) dir = 'right';
+          else if (minD === dTop) dir = 'top';
+          else dir = 'bottom';
         }
-        selectTab(drag.id, panel);
-      };
+      }
+
+      if (dir === 'left') showSplitDropPreview(pl + pad, pt + pad, pr.width / 2 - pad * 1.5, pr.height - pad * 2, 'Scinder à gauche');
+      else if (dir === 'right') showSplitDropPreview(pl + pr.width / 2 + pad * 0.5, pt + pad, pr.width / 2 - pad * 1.5, pr.height - pad * 2, 'Scinder à droite');
+      else if (dir === 'top') showSplitDropPreview(pl + pad, pt + pad, pr.width - pad * 2, pr.height / 2 - pad * 1.5, 'Scinder en haut');
+      else if (dir === 'bottom') showSplitDropPreview(pl + pad, pt + pr.height / 2 + pad * 0.5, pr.width - pad * 2, pr.height / 2 - pad * 1.5, 'Scinder en bas');
+      else showSplitDropPreview(pl + pad, pt + pad, pr.width - pad * 2, pr.height - pad * 2, DIR_LABELS.replace);
+
+      return () => dropTabIntoSplit(drag.id, targetPane, dir);
     }
 
     // 3. Pinned Folder Header
@@ -470,4 +551,297 @@ function setupDragAndDrop() {
 
   window.addEventListener('pointercancel', () => finish());
   window.addEventListener('keydown', e => { if (e.key === 'Escape') finish(); });
+
+  setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker);
+}
+
+function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
+  const strip = document.getElementById('top-tabs-strip');
+  if (!strip) return;
+  let drag = null;
+  let raf = null;
+  const shiftedTopEls = new Set();
+
+  function naturalRectX(el) {
+    const r = el.getBoundingClientRect();
+    const tx = getComputedStyle(el).transform;
+    let dx = 0;
+    if (tx && tx !== 'none') {
+      if (tx.startsWith('matrix3d(')) {
+        dx = parseFloat(tx.slice(9, -1).split(',')[12]) || 0;
+      } else if (tx.startsWith('matrix(')) {
+        dx = parseFloat(tx.slice(7, -1).split(',')[4]) || 0;
+      }
+    }
+    const left = r.left - dx;
+    return { left, right: r.right - dx, width: r.width, midX: left + r.width / 2 };
+  }
+
+  function firstTopTabId(el) {
+    if (el.dataset.id) return el.dataset.id;
+    return el.querySelector('.top-split-half[data-id]')?.dataset.id || null;
+  }
+
+  function lastTopTabId(el) {
+    if (el.dataset.id) return el.dataset.id;
+    const halves = el.querySelectorAll('.top-split-half[data-id]');
+    return halves.length ? halves[halves.length - 1].dataset.id : null;
+  }
+
+  function applyTopShifts(nextShifts) {
+    for (const el of [...shiftedTopEls]) {
+      if (!nextShifts.has(el)) {
+        el.style.transform = '';
+        delete el.dataset.shiftX;
+        shiftedTopEls.delete(el);
+      }
+    }
+    for (const [el, dx] of nextShifts) {
+      if (!dx) {
+        if (shiftedTopEls.has(el)) {
+          el.style.transform = '';
+          delete el.dataset.shiftX;
+          shiftedTopEls.delete(el);
+        }
+      } else {
+        const nextVal = String(Math.round(dx));
+        if (el.dataset.shiftX !== nextVal) {
+          el.dataset.shiftX = nextVal;
+          el.style.transform = `translate3d(${nextVal}px, 0, 0)`;
+        }
+        shiftedTopEls.add(el);
+      }
+    }
+  }
+
+  function resetTopShiftsImmediate() {
+    for (const el of shiftedTopEls) {
+      el.style.transition = 'none';
+      el.style.transform = '';
+      delete el.dataset.shiftX;
+      requestAnimationFrame(() => { el.style.transition = ''; });
+    }
+    shiftedTopEls.clear();
+  }
+
+  function addSourceCloseShiftsX(map) {
+    if (!drag?.isFullItem) return;
+    const children = [...strip.children].filter(el => el.offsetParent !== null && (el.classList.contains('top-tab-item') || el.classList.contains('top-tab-fav-sep')));
+    const srcIdx = children.indexOf(drag.sourceEl);
+    if (srcIdx < 0) return;
+    for (let i = srcIdx + 1; i < children.length; i++) {
+      map.set(children[i], -drag.step);
+    }
+  }
+
+  function previewTop() {
+    clearMarker();
+    const { x, y } = drag;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit) return null;
+
+    // 1. Directional split drop onto webpage area
+    if (frame && frame.contains(hit)) {
+      const shifts = new Map();
+      addSourceCloseShiftsX(shifts);
+      applyTopShifts(shifts);
+      drag.ghost.classList.add('is-compact');
+      drag.ghost.style.transform = `translate3d(${Math.round(x - 20)}px, ${Math.round(y - 20)}px, 0) scale(1.05)`;
+      const rect = frame.getBoundingClientRect();
+      const pad = 8;
+      if (!state.splitActive) {
+        const dx = (x - rect.left) / Math.max(1, rect.width) - 0.5;
+        const dy = (y - rect.top) / Math.max(1, rect.height) - 0.5;
+        const dir = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'top' : 'bottom');
+        if (dir === 'left') showSplitDropPreview(pad, pad, rect.width / 2 - pad * 1.5, rect.height - pad * 2, 'Partager à gauche');
+        else if (dir === 'right') showSplitDropPreview(rect.width / 2 + pad * 0.5, pad, rect.width / 2 - pad * 1.5, rect.height - pad * 2, 'Partager à droite');
+        else if (dir === 'top') showSplitDropPreview(pad, pad, rect.width - pad * 2, rect.height / 2 - pad * 1.5, 'Partager en haut');
+        else showSplitDropPreview(pad, rect.height / 2 + pad * 0.5, rect.width - pad * 2, rect.height / 2 - pad * 1.5, 'Partager en bas');
+        return () => dropTabIntoSplit(drag.id, 'left', dir);
+      }
+      const panelEl = hit.closest('.split-panel');
+      let targetPane = 'right';
+      if (panelEl?.id) {
+        const candidate = panelEl.id.replace('-panel', '');
+        if (PANES.includes(candidate)) targetPane = candidate;
+      }
+      const pEl = document.getElementById(`${targetPane}-panel`);
+      const pr = pEl ? pEl.getBoundingClientRect() : rect;
+      const pl = pr.left - rect.left;
+      const pt = pr.top - rect.top;
+      const panes = activePanes();
+      const canAddPane = panes.length < 4 && !panes.some(p => state.activeTabId[p] === drag.id);
+      let dir = 'replace';
+      if (canAddPane) {
+        const ex = (x - pr.left) / Math.max(1, pr.width);
+        const ey = (y - pr.top) / Math.max(1, pr.height);
+        const minD = Math.min(ex, 1 - ex, ey, 1 - ey);
+        if (minD < 0.28) {
+          dir = minD === ex ? 'left' : minD === 1 - ex ? 'right' : minD === ey ? 'top' : 'bottom';
+        }
+      }
+      if (dir === 'left') showSplitDropPreview(pl + pad, pt + pad, pr.width / 2 - pad * 1.5, pr.height - pad * 2, 'Scinder à gauche');
+      else if (dir === 'right') showSplitDropPreview(pl + pr.width / 2 + pad * 0.5, pt + pad, pr.width / 2 - pad * 1.5, pr.height - pad * 2, 'Scinder à droite');
+      else if (dir === 'top') showSplitDropPreview(pl + pad, pt + pad, pr.width - pad * 2, pr.height / 2 - pad * 1.5, 'Scinder en haut');
+      else if (dir === 'bottom') showSplitDropPreview(pl + pad, pt + pr.height / 2 + pad * 0.5, pr.width - pad * 2, pr.height / 2 - pad * 1.5, 'Scinder en bas');
+      else showSplitDropPreview(pl + pad, pt + pad, pr.width - pad * 2, pr.height - pad * 2, 'Afficher dans ce volet');
+      return () => dropTabIntoSplit(drag.id, targetPane, dir);
+    }
+
+    // 2. Fluid horizontal reordering inside #top-tabs-strip
+    const sepEl = strip.querySelector('.top-tab-fav-sep');
+    const sepMidX = sepEl ? naturalRectX(sepEl).midX : null;
+    const inFavZone = Boolean(sepMidX !== null && x < sepMidX);
+    drag.ghost.classList.toggle('is-compact', drag.isFav && (inFavZone || sepMidX === null));
+    const ghostX = drag.isFav && (inFavZone || sepMidX === null)
+      ? Math.round(x - 20)
+      : Math.round(x - drag.grabOffsetX);
+    const ghostY = drag.isFav && (inFavZone || sepMidX === null)
+      ? Math.round(y - 20)
+      : Math.round(drag.sourceTop);
+    drag.ghost.style.transform = `translate3d(${ghostX}px, ${ghostY}px, 0) scale(1.015)`;
+
+    const allChildren = [...strip.children].filter(el => el.offsetParent !== null && (el.classList.contains('top-tab-item') || el.classList.contains('top-tab-fav-sep')));
+    const items = allChildren.filter(el => el.classList.contains('top-tab-item'));
+    if (!items.length) return null;
+
+    const srcIdx = drag.isFullItem ? allChildren.indexOf(drag.sourceEl) : -1;
+    const otherItems = drag.isFullItem ? items.filter(el => el !== drag.sourceEl) : items;
+    const centerX = drag.isFav ? x : (x - drag.grabOffsetX + drag.sourceWidth / 2);
+
+    let k = 0;
+    for (const el of otherItems) {
+      if (naturalRectX(el).midX < centerX) k++;
+    }
+
+    const shifts = new Map();
+    if (srcIdx >= 0) {
+      const insertBeforeEl = k < otherItems.length ? otherItems[k] : null;
+      const targetChildIdx = insertBeforeEl ? allChildren.indexOf(insertBeforeEl) : allChildren.length;
+      if (targetChildIdx < srcIdx) {
+        for (let i = targetChildIdx; i < srcIdx; i++) shifts.set(allChildren[i], drag.step);
+      } else if (targetChildIdx > srcIdx + 1) {
+        for (let i = srcIdx + 1; i < targetChildIdx; i++) shifts.set(allChildren[i], -drag.step);
+      }
+    }
+    applyTopShifts(shifts);
+
+    if (!otherItems.length) return null;
+    if (srcIdx >= 0 && k === items.indexOf(drag.sourceEl)) return () => {};
+
+    if (k < otherItems.length) {
+      const targetEl = otherItems[k];
+      const targetId = firstTopTabId(targetEl);
+      const targetTab = state.tabs.find(t => t.id === targetId);
+      if (!targetTab) return null;
+      const category = targetTab.favorite ? 'favorites' : targetTab.pinned ? 'pinned' : 'today';
+      return () => moveTab(drag.id, targetId, category, false);
+    }
+    const lastEl = otherItems[otherItems.length - 1];
+    const lastId = lastTopTabId(lastEl);
+    const lastTab = state.tabs.find(t => t.id === lastId);
+    if (!lastTab) return null;
+    const category = lastTab.favorite ? 'favorites' : lastTab.pinned ? 'pinned' : 'today';
+    return () => moveTab(drag.id, lastId, category, true);
+  }
+
+  function autoScrollTop() {
+    if (!drag) return;
+    if (strip.scrollWidth > strip.clientWidth) {
+      const rect = strip.getBoundingClientRect();
+      const step = drag.x < rect.left + 26 ? -8 : drag.x > rect.right - 26 ? 8 : 0;
+      if (step) {
+        strip.scrollLeft += step;
+        previewTop();
+      }
+    }
+    raf = requestAnimationFrame(autoScrollTop);
+  }
+
+  function finishTop(commit = false) {
+    if (!drag) return;
+    cancelAnimationFrame(raf);
+    const { ghost, source, id, pointer, isFav } = drag;
+    if (ghost) {
+      const ghostRect = !isFav ? ghost.getBoundingClientRect() : null;
+      const action = commit ? previewTop() : null;
+      resetTopShiftsImmediate();
+      clearMarker();
+      ghost.remove();
+      source.classList.remove('dragging-tab');
+      document.body.classList.remove('moving-tab');
+      action?.();
+
+      if (commit && ghostRect) {
+        const landed = strip.querySelector(`.top-tab-item[data-id="${id}"], .top-split-half[data-id="${id}"]`);
+        const finalEl = landed?.closest('.top-tab-item') || landed;
+        if (finalEl && typeof finalEl.animate === 'function') {
+          const finalRect = finalEl.getBoundingClientRect();
+          const dx = ghostRect.left - finalRect.left;
+          const dy = ghostRect.top - finalRect.top;
+          if (Math.hypot(dx, dy) > 0.5) {
+            finalEl.animate([
+              { transform: `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0) scale(1.015)`, zIndex: 25 },
+              { transform: 'translate3d(0, 0, 0) scale(1)', zIndex: 25 }
+            ], { duration: 160, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+          }
+        }
+      }
+    }
+    drag = null;
+    try {
+      if (strip.hasPointerCapture(pointer)) strip.releasePointerCapture(pointer);
+    } catch {}
+  }
+
+  strip.addEventListener('pointerdown', e => {
+    const source = e.target.closest('.top-split-half, .top-tab-item:not(.top-tab-split)');
+    if (!source || e.button !== 0 || e.target.closest('button') || drag) return;
+    const srcRect = source.getBoundingClientRect();
+    const isFav = source.classList.contains('is-fav');
+    const isFullItem = !source.classList.contains('top-split-half');
+    drag = {
+      source,
+      sourceEl: source.closest('.top-tab-item') || source,
+      id: source.dataset.id,
+      isFav,
+      isFullItem,
+      pointer: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      grabOffsetX: isFav ? 20 : Math.max(10, Math.min(srcRect.width - 10, e.clientX - srcRect.left)),
+      sourceTop: srcRect.top,
+      sourceWidth: Math.round(srcRect.width),
+      step: Math.round(srcRect.width + 2)
+    };
+  });
+
+  window.addEventListener('pointermove', e => {
+    if (!drag || drag.pointer !== e.pointerId) return;
+    if (!(e.buttons & 1)) return finishTop(false);
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      try { strip.setPointerCapture(e.pointerId); } catch {}
+      drag.ghost = buildTabGhost(drag.id, drag.sourceWidth, drag.isFav);
+      drag.ghost.classList.add('is-top-tab');
+      if (!drag.isFav) drag.ghost.style.width = `${drag.sourceWidth}px`;
+      document.body.append(drag.ghost);
+      document.body.classList.add('moving-tab');
+      drag.source.classList.add('dragging-tab');
+      raf = requestAnimationFrame(autoScrollTop);
+    }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    previewTop();
+  });
+
+  window.addEventListener('pointerup', e => {
+    if (drag?.pointer !== e.pointerId) return;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    finishTop(true);
+  });
+
+  window.addEventListener('pointercancel', () => finishTop(false));
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') finishTop(false); });
 }

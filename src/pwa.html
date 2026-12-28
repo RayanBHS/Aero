@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: http: data:; frame-src https: http: about:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aero App</title>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/aerologie.css">
+  <link rel="stylesheet" href="css/pwa.css">
+</head>
+<body class="pwa-body-root">
+  <header class="pwa-titlebar" id="pwa-titlebar">
+    <div class="pwa-brand">
+      <span class="pwa-icon" id="pwa-icon" aria-hidden="true"></span>
+      <span class="pwa-title" id="pwa-title">Aero</span>
+    </div>
+    <div class="pwa-actions">
+      <button type="button" class="pwa-open-aero-btn" id="pwa-btn-open-aero" title="Ouvrir dans le navigateur Aero">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        <span>Ouvrir dans Aero</span>
+      </button>
+      <button type="button" class="pwa-wc-btn" id="pwa-btn-min" title="Réduire" aria-label="Réduire">
+        <svg width="11" height="11" viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      </button>
+      <button type="button" class="pwa-wc-btn" id="pwa-btn-max" title="Agrandir" aria-label="Agrandir">
+        <svg width="11" height="11" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+      </button>
+      <button type="button" class="pwa-wc-btn pwa-wc-close" id="pwa-btn-close" title="Fermer" aria-label="Fermer">
+        <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="pwa-body" id="pwa-body"></main>
+  <div class="pwa-toast-container" id="toast-container"></div>
+
+  <script defer src="state.js"></script>
+  <script defer src="utils.js"></script>
+  <script defer src="calc-engine.js"></script>
+  <script defer src="easels-notes.js"></script>
+  <script defer src="pdf-editor.js"></script>
+  <script defer src="pdf-reader.js"></script>
+  <script defer src="aerologie.js"></script>
+  <script defer src="pwa-shell.js"></script>
+</body>
+</html>

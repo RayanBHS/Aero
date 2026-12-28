@@ -28,12 +28,12 @@ jobs:
       - name: Run security tests
         run: node --test tests/security.test.js
 
-      - name: Build and publish Windows NSIS installer
+      - name: Build and publish Windows NSIS & portable installers
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx electron-builder --win nsis --publish never
+          npx electron-builder --win nsis portable --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $tag = "${{ github.ref_name }}"
           if (-not $tag.StartsWith('v')) {

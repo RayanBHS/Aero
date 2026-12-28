@@ -92,11 +92,11 @@ function syncSettingsVisualControls() {
   document.getElementById('setting-archive-time')?.toggleAttribute('disabled', !archiveOn);
   document.getElementById('row-archive-time')?.classList.toggle('est-estompee', !archiveOn);
 
-  // 5. AI mode indicator & GitHub updater repo badge
-  const aiStatus = document.getElementById('settings-ai-mode-badge');
-  if (aiStatus) aiStatus.textContent = state.settings.aiEndpoint ? 'Serveur lié' : 'Hors-ligne';
+  // 5. AI status & GitHub updater repo badge
+  if (typeof syncAiSettingsUI === 'function') syncAiSettingsUI();
   const repoBadge = document.getElementById('settings-repo-badge');
   if (repoBadge) repoBadge.textContent = state.settings.updateRepo || 'RayanBHS/Aero';
+  if (typeof updatePasswordsCountUI === 'function') updatePasswordsCountUI();
 }
 
 function applyUpdateInfoToUI(info) {
@@ -106,7 +106,7 @@ function applyUpdateInfoToUI(info) {
     const chromeMajor = String(info.chromeVersion || '').split('.')[0];
     verEl.textContent = `Aero v${info.appVersion} · Electron ${info.electronVersion}${chromeMajor ? ` · Chromium ${chromeMajor}` : ''}`;
   }
-  const railFoot = document.querySelector('.reglages-rail__pied');
+  const railFoot = document.getElementById('settings-rail-version') || document.querySelector('.reglages-rail__pied');
   if (railFoot && info.appVersion && info.electronVersion) {
     railFoot.textContent = `Aero v${info.appVersion} · Electron ${info.electronVersion}`;
   }
@@ -235,8 +235,14 @@ function renderSettingsSpacesList() {
       delBtn.className = 'space-inline-delete';
       delBtn.title = 'Supprimer cet espace';
       delBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-      delBtn.addEventListener('click', () => {
-        if (!confirm(`Supprimer l’espace « ${space.name} » et fermer ses onglets ?`)) return;
+      delBtn.addEventListener('click', async () => {
+        const ok = await showAeroConfirm({
+          title: `Supprimer l’espace « ${space.name} » ?`,
+          message: 'Ses onglets seront fermés. Vos favoris seront conservés.',
+          confirmLabel: 'Supprimer',
+          danger: true
+        });
+        if (!ok) return;
         state.tabs.filter(t => !t.favorite && t.space === idx).forEach(t => {
           document.querySelector(`webview[data-id="${t.id}"]`)?.remove();
         });
@@ -283,6 +289,15 @@ function switchSettingsPane(paneId) {
   });
   const scrollWrap = document.getElementById('prefs-content-scroll');
   if (scrollWrap) scrollWrap.scrollTop = 0;
+  if (paneId === 'passwords') {
+    if (typeof loadPasswords === 'function' && typeof renderPasswordsList === 'function') {
+      loadPasswords().then(() => renderPasswordsList());
+    }
+  } else {
+    if (typeof resetPasswordsSessionState === 'function') resetPasswordsSessionState();
+    if (paneId === 'ai' && typeof refreshAiStatus === 'function') refreshAiStatus();
+    if (paneId === 'import' && typeof initBrowserImporterUI === 'function') initBrowserImporterUI();
+  }
 }
 
 function filterSettingsQuery(rawQuery) {
@@ -366,12 +381,16 @@ function setupSettingsUI() {
   ['setting-tab-suspend', 'setting-archive-toggle', 'shield-toggle-input'].forEach(id => {
     document.getElementById(id)?.addEventListener('change', syncSettingsVisualControls);
   });
-  document.getElementById('setting-ai-endpoint')?.addEventListener('change', syncSettingsVisualControls);
 
   // Add Space button
   document.getElementById('settings-add-space-btn')?.addEventListener('click', () => {
     document.getElementById('add-space-btn')?.click();
     renderSettingsSpacesList();
+  });
+
+  // Quick shortcut from General -> Import pane
+  document.getElementById('btn-open-import-pane')?.addEventListener('click', () => {
+    switchSettingsPane('import');
   });
 
   syncSettingsVisualControls();

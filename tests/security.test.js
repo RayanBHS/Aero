@@ -20,14 +20,19 @@ test('IPC réservé au document principal et aux identifiants de téléchargemen
 
 test('Les réglages, adresses et noms restaurés sont filtrés', () => {
   assert.deepEqual(clean('settings',{sidebarWidth:260,searchEngine:'incorrect',unexpected:1}),{sidebarWidth:260});
+  assert.deepEqual(clean('settings',{sidebarAlignment:'top'}),{sidebarAlignment:'top'});
   assert.deepEqual(clean('settings',{archiveTimeHours:0}),{archiveTimeHours:0});
   assert.deepEqual(clean('settings',{archiveTimeHours:8760}),{});
+  assert.deepEqual(clean('settings',{suspendTimeMinutes:15,liveTabLimit:25,archiveTimeHours:1}),{suspendTimeMinutes:15,liveTabLimit:25,archiveTimeHours:1});
+  assert.deepEqual(clean('settings',{suspendTimeMinutes:999,liveTabLimit:13}),{});
   assert.deepEqual(clean('settings',{autoUpdateEnabled:false,updateRepo:'belho/aero-browser'}),{autoUpdateEnabled:false,updateRepo:'belho/aero-browser'});
   assert.deepEqual(clean('settings',{updateRepo:'https://evil.org/a/b'}),{});
   const tab = {space:0,id:'tab_1',title:'Test',url:'https://example.org/',favicon:'file:///icon.png'};
   assert.equal(clean('tabs',[tab])[0].favicon,null);
   assert.equal(clean('tabs',[{...tab,url:'about:blank'}])[0].url,'about:blank');
-  assert.equal(clean('tabs',[{...tab,url:'file:///local.html'}]),null);
+  assert.equal(clean('tabs',[{...tab,url:'file:///C:/docs/local.html'}])[0].url,'file:///C:/docs/local.html');
+  assert.equal(clean('tabs',[{...tab,url:'file://evil.example/share/local.html'}]),null);
+  assert.equal(clean('tabs',[{...tab,url:shellURL}]),null);
   assert.equal(clean('spaces',[{name:'Dev',color:'#f59e0b',icon:'⚡'}])[0].icon,'⚡');
   const fullSpace = clean('spaces',[{name:'Dev',color:'#f59e0b',bgColor:'#1f2f3f',icon:'🧑‍💻'}])[0];
   assert.equal(fullSpace.bgColor,'#1f2f3f');
@@ -37,6 +42,12 @@ test('Les réglages, adresses et noms restaurés sont filtrés', () => {
   assert.equal(clean('spaces',[{name:'Dev',color:'#f59e0b',profile:'persist:aero-interface'}]),null);
   assert.equal(clean('spaces',[{name:'Dev',color:'#f59e0b',icon:'\n'}]),null);
   assert.equal(clean('tabs',[tab,{...tab,id:'priv_1',private:true}]).length,1);
+  const pngFav = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const svgFav = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiI+PC9zdmc+';
+  assert.equal(clean('tabs',[{...tab,favicon:pngFav}])[0].favicon,pngFav);
+  assert.equal(clean('tabs',[{...tab,favicon:svgFav}])[0].favicon,svgFav);
+  assert.equal(clean('tabs',[{...tab,favicon:'data:text/html,<script>alert(1)</script>'}])[0].favicon,null);
+  assert.equal(clean('tabs',[{...tab,favicon:'javascript:alert(1)'}])[0].favicon,null);
   assert.equal(clean('folders',[{id:'fld_1',name:'Docs',space:0,collapsed:true}])[0].name,'Docs');
   assert.equal(clean('boosts',[{host:'Example.ORG',css:'body{color:red}',invert:true,zaps:['.ad']}])[0].host,'example.org');
   assert.equal(clean('notes',[{id:'nte_1',kind:'note',title:'Idées',content:'Test'}])[0].title,'Idées');
@@ -58,11 +69,19 @@ test('Les vues intégrées restent isolées et les fenêtres natives sont refus�
   assert.equal(prefs.nodeIntegration,false);
   assert.equal(prefs.sandbox,true);
   assert.equal(prefs.webSecurity,true);
-  for (const params of [{src:'file:///test'},{src:'https://example.org/',partition:'other'},{src:'https://example.org/',partition:'persist:aero-interface'},{src:'https://example.org/',preload:'custom'}]) {
+  for (const params of [{src:'file://evil.example/share/test.html'},{src:shellURL},{src:'https://example.org/',partition:'other'},{src:'https://example.org/',partition:'persist:aero-interface'},{src:'https://example.org/',preload:'custom'}]) {
     denied=false;
     host.emit('will-attach-webview',event,{},params);
     assert.ok(denied);
   }
+  denied = false;
+  const localPrefs = {preload:'old'};
+  host.emit('will-attach-webview',event,localPrefs,{src:'file:///C:/docs/local.html'});
+  assert.equal(denied,false);
+  assert.equal(localPrefs.preload,undefined);
+  assert.equal(localPrefs.nodeIntegration,false);
+  assert.equal(localPrefs.sandbox,true);
+  assert.equal(localPrefs.webSecurity,true);
   for (const partition of ['persist:aero-profile-work','aero-private-session']) {
     denied=false;
     host.emit('will-attach-webview',event,{},{src:'https://example.org/',partition});
@@ -78,20 +97,54 @@ test('Permissions par origine HTTPS, refus par défaut et révocation', async ()
     setDisplayMediaRequestHandler(fn){this.display=fn;}
   };
   const page = {isDestroyed:()=>false,getURL:()=> 'https://example.org/page'};
+  const httpPage = {isDestroyed:()=>false,getURL:()=> 'http://example.org/page'};
+  const persisted = new Set();
+  const store = { has: k => persisted.has(k), add: k => persisted.add(k), clear: () => persisted.clear() };
   let prompts=0;
-  const reset = require('../permissions')(session,p=>p===page,async()=>{prompts++;return true;});
+  let nextDecision = true;
+  const reset = require('../permissions')(session,p=>p===page||p===httpPage,async()=>{prompts++;return nextDecision;},store);
   const details = {isMainFrame:true,requestingUrl:page.getURL()};
-  const request = (permission,opts=details)=>new Promise(resolve=>session.request(page,permission,resolve,opts));
+  const request = (permission,opts=details,target=page)=>new Promise(resolve=>session.request(target,permission,resolve,opts));
+
+  // Everyday UX permissions auto-allow on HTTPS without prompting (and fullscreen works in HTTPS iframes)
+  assert.equal(await request('fullscreen'),true);
+  assert.equal(await request('fullscreen',{isMainFrame:false,requestingUrl:'https://www.youtube.com/embed/abc'}),true);
+  assert.equal(await request('clipboard-sanitized-write'),true);
+  assert.equal(await request('pointerLock'),true);
+  assert.equal(prompts,0);
+
+  // Denied on non-HTTPS or unknown permissions
+  assert.equal(await request('fullscreen',{isMainFrame:true,requestingUrl:'http://example.org/page'},httpPage),false);
   assert.equal(await request('openExternal'),false);
+
+  // Sensitive permissions strictly prompt, reject cross-origin/subframe, and support 'always' persistence
   assert.equal(await request('media',{...details,isMainFrame:false}),false);
   assert.equal(await request('media',{...details,requestingUrl:'https://example.net'}),false);
   assert.equal(await request('media'),true);
   assert.equal(session.check(page,'media',page.getURL(),details),true);
   assert.equal(await request('media'),true);
   assert.equal(prompts,1);
+
+  nextDecision = 'always';
+  assert.equal(await request('notifications'),true);
+  assert.equal(persisted.has('https://example.org notifications'),true);
   reset();
   assert.equal(session.check(page,'media',page.getURL(),details),false);
+  assert.equal(persisted.size,0);
   assert.equal(session.device(),false);
+
+  // IPC validation for permission-response
+  const host = {mainFrame:{url:shellURL},isDestroyed:()=>false};
+  const ipc = new EventEmitter();
+  const responses = [];
+  guard(ipc,()=>host).on('permission-response',(_,data)=>responses.push(data));
+  const ev = {sender:host,senderFrame:host.mainFrame};
+  ipc.emit('permission-response',ev,{reqId:'perm_abc1',decision:'always'});
+  ipc.emit('permission-response',ev,{reqId:'perm_abc2',decision:'session'});
+  ipc.emit('permission-response',ev,{reqId:'perm_abc3',decision:'deny'});
+  ipc.emit('permission-response',ev,{reqId:'perm_abc4',decision:'invalid'});
+  ipc.emit('permission-response',ev,{reqId:'bad/id',decision:'always'});
+  assert.equal(responses.length,3);
 });
 
 test('Les téléchargements, médias et captures empêchent la mise en veille', async () => {
@@ -118,4 +171,1373 @@ test('Les téléchargements, médias et captures empêchent la mise en veille', 
   page.isBeingCaptured = ()=>false;
   activity.mediaAccess(page);
   assert.equal(await activity.canSleep(page),false);
+});
+
+test('Le gestionnaire de mots de passe valide strictement ses IPC', () => {
+  const host = {mainFrame:{url:shellURL},isDestroyed:()=>false};
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const saved = [];
+  const deleted = [];
+  const filled = [];
+  const g = guard(ipc,()=>host);
+  g.handle('save-password',(_,data)=>{ saved.push(data); return { ok: true }; });
+  g.handle('delete-password',(_,data)=>{ deleted.push(data); return { ok: true }; });
+  g.handle('fill-guest-password',(_,data)=>{ filled.push(data); return { ok: true }; });
+  const event = {sender:host,senderFrame:host.mainFrame};
+
+  ipc.emit('save-password',event,{host:'example.org',username:'alice',password:'S3cr3t!'});
+  ipc.emit('save-password',event,{host:'bad host/path',username:'alice',password:'S3cr3t!'});
+  ipc.emit('save-password',event,{host:'example.org',username:'alice',password:''});
+  ipc.emit('delete-password',event,'pwd_123');
+  ipc.emit('delete-password',event,'../evil');
+  ipc.emit('fill-guest-password',event,{guestId:42,id:'pwd_123'});
+  ipc.emit('fill-guest-password',event,{guestId:'42',id:'pwd_123'});
+
+  assert.equal(saved.length, 1);
+  assert.deepEqual(deleted, ['pwd_123']);
+  assert.deepEqual(filled, [{guestId:42,id:'pwd_123'}]);
+});
+
+test('Le mode développeur F12 valide strictement ses IPC', () => {
+  const host = {mainFrame:{url:shellURL},isDestroyed:()=>false};
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const attached = [];
+  const detached = [];
+  const resized = [];
+  const g = guard(ipc,()=>host);
+  g.handle('attach-devtools',(_,data)=>{ attached.push(data); return { ok: true }; });
+  g.handle('detach-devtools',(_,data)=>{ detached.push(data); return { ok: true }; });
+  g.on('update-devtools-bounds',(_,data)=>{ resized.push(data); });
+  const event = {sender:host,senderFrame:host.mainFrame};
+
+  ipc.emit('attach-devtools',event,{pageId:10,dark:true,bounds:{x:400,y:80,width:430,height:600},inspectX:120,inspectY:45});
+  ipc.emit('attach-devtools',event,{pageId:'10',dark:true,bounds:{x:400,y:80,width:430,height:600}});
+  ipc.emit('attach-devtools',event,{pageId:10,dark:'yes',bounds:{x:400,y:80,width:430,height:600}});
+  ipc.emit('attach-devtools',event,{pageId:10,dark:true,bounds:{x:-10,y:80,width:430,height:600}});
+  ipc.emit('update-devtools-bounds',event,{x:400,y:80,width:430,height:600,visible:false});
+  ipc.emit('update-devtools-bounds',event,{x:400,y:80,width:'bad',height:600});
+  ipc.emit('detach-devtools',event,10);
+  ipc.emit('detach-devtools',event,undefined);
+  ipc.emit('detach-devtools',event,'10');
+
+  assert.equal(attached.length, 1);
+  assert.equal(resized.length, 1);
+  assert.deepEqual(detached, [10, undefined]);
+});
+
+test('Les contrôles multimédia et PiP valident strictement leurs IPC', () => {
+  const host = {mainFrame:{url:shellURL},isDestroyed:()=>false};
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const states = [];
+  const controls = [];
+  const pipToggles = [];
+  const pipMetas = [];
+  const g = guard(ipc,()=>host);
+  g.handle('get-media-state',(_,id)=>{ states.push(id); return null; });
+  g.handle('media-control',(_,data)=>{ controls.push(data); return { ok: true }; });
+  g.handle('toggle-pip',(_,data)=>{ pipToggles.push(data); return true; });
+  g.on('sync-pip-meta',(_,data)=>{ pipMetas.push(data); });
+  const event = {sender:host,senderFrame:host.mainFrame};
+
+  ipc.emit('get-media-state',event,15);
+  ipc.emit('get-media-state',event,'15');
+  ipc.emit('media-control',event,{id:15,action:'toggle-play'});
+  ipc.emit('media-control',event,{id:15,action:'seek',value:0.42});
+  ipc.emit('media-control',event,{id:15,action:'seek',value:1.5});
+  ipc.emit('media-control',event,{id:15,action:'delete-all'});
+  ipc.emit('media-control',event,{id:'15',action:'prev'});
+  ipc.emit('toggle-pip',event,{id:15,enable:true,title:'Demo',playing:true,muted:false});
+  ipc.emit('toggle-pip',event,{id:15,enable:false});
+  ipc.emit('toggle-pip',event,{id:15,enable:'yes'});
+  ipc.emit('toggle-pip',event,{id:15,enable:true,title:'x'.repeat(250)});
+  ipc.emit('sync-pip-meta',event,{title:'Demo',playing:false,muted:true});
+  ipc.emit('sync-pip-meta',event,{title:'x'.repeat(250),playing:true,muted:false});
+  ipc.emit('sync-pip-meta',event,{title:'Bad',playing:'true',muted:false});
+
+  assert.deepEqual(states, [15]);
+  assert.deepEqual(controls, [{id:15,action:'toggle-play'},{id:15,action:'seek',value:0.42}]);
+  assert.deepEqual(pipToggles, [{id:15,enable:true,title:'Demo',playing:true,muted:false},{id:15,enable:false}]);
+  assert.deepEqual(pipMetas, [{title:'Demo',playing:false,muted:true}]);
+});
+
+test('Les fichiers locaux sont isolés des sites distants et du shell Aero', () => {
+  const host = new EventEmitter();
+  host.isDestroyed = () => false;
+  host.mainFrame = { url: shellURL };
+  host.sent = [];
+  host.send = (ch, ...args) => host.sent.push({ ch, args });
+  host.setWindowOpenHandler = fn => { host.open = fn; };
+  require('../page-events')(host);
+
+  const page = new EventEmitter();
+  page.id = 42;
+  page.isDestroyed = () => false;
+  page.getURL = () => 'https://example.org/';
+  page.setWindowOpenHandler = fn => { page.open = fn; };
+  host.emit('did-attach-webview', {}, page);
+
+  // Remote HTTPS page CANNOT navigate, redirect, or window.open to file://
+  const navEv = (url) => {
+    const ev = { url, isMainFrame: true, prevented: false, preventDefault() { this.prevented = true; } };
+    page.emit('will-navigate', ev);
+    return ev.prevented;
+  };
+  const redirEv = (url) => {
+    const ev = { url, isMainFrame: true, prevented: false, preventDefault() { this.prevented = true; } };
+    page.emit('will-redirect', ev);
+    return ev.prevented;
+  };
+  assert.equal(navEv('file:///C:/docs/a.html'), true);
+  assert.equal(redirEv('file:///C:/docs/a.html'), true);
+  assert.equal(page.open({ url: 'file:///C:/docs/a.html', features: '' }).action, 'deny');
+  assert.equal(host.sent.length, 0);
+
+  // Explicit IPC-authorized navigation from HTTPS -> local file works once
+  page._aeroAllowedFileUrl = 'file:///C:/docs/a.html';
+  assert.equal(navEv('file:///C:/docs/a.html'), false);
+  assert.equal(navEv('file:///C:/docs/a.html'), true);
+
+  // Local file page CAN navigate and open sibling local files, but NOT UNC or shellURL
+  page.getURL = () => 'file:///C:/docs/a.html';
+  assert.equal(navEv('file:///C:/docs/b.html'), false);
+  assert.equal(navEv('file://evil.example/share/b.html'), true);
+  assert.equal(navEv(shellURL), true);
+  assert.equal(page.open({ url: 'file:///C:/docs/b.html', features: '' }).action, 'deny');
+  assert.equal(host.sent.length, 1);
+  assert.equal(host.sent[0].args[0], 'file:///C:/docs/b.html');
+
+  // IPC guard strictly validates navigate-guest-local
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const navs = [];
+  guard(ipc, () => host).handle('navigate-guest-local', (_, data) => navs.push(data));
+  const event = { sender: host, senderFrame: host.mainFrame };
+  ipc.emit('navigate-guest-local', event, { id: 1, url: 'file:///C:/docs/a.html' });
+  ipc.emit('navigate-guest-local', event, { id: 1, url: 'file://evil.example/share/a.html' });
+  ipc.emit('navigate-guest-local', event, { id: 1, url: shellURL });
+  ipc.emit('navigate-guest-local', event, { id: '1', url: 'file:///C:/docs/a.html' });
+  assert.deepEqual(navs, [{ id: 1, url: 'file:///C:/docs/a.html' }]);
+});
+
+test('Windows Hello valide les réglages, garde les IPC et vérifie la disponibilité locale', async () => {
+  const winHello = require('../win-hello');
+  assert.equal(winHello.sanitizeReason('  Déverrouiller\n\x00Aero  '), 'Déverrouiller Aero');
+  assert.ok(winHello.sanitizeReason('').length > 0);
+  const avail = await winHello.checkWindowsHelloAvailability();
+  assert.equal(typeof avail.available, 'boolean');
+  assert.equal(typeof avail.status, 'string');
+  if (process.platform === 'win32') {
+    assert.equal(avail.available, true);
+    assert.equal(avail.status, 'Available');
+  }
+
+  assert.deepEqual(clean('settings', { passwordWinHelloEnabled: true, passwordWinHelloAutofill: true }), {
+    passwordWinHelloEnabled: true,
+    passwordWinHelloAutofill: true
+  });
+  assert.deepEqual(clean('settings', { passwordWinHelloEnabled: 'yes', passwordWinHelloAutofill: 1 }), {});
+
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  const calls = [];
+  g.handle('get-win-hello-status', () => { calls.push('status'); });
+  g.handle('lock-password-vault', () => { calls.push('lock'); });
+  g.handle('unlock-password-vault', (_, reason) => { calls.push(['unlock', reason]); });
+  g.handle('reveal-password', (_, data) => { calls.push(['reveal', data]); });
+  const event = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('get-win-hello-status', event, undefined);
+  ipc.emit('get-win-hello-status', event, { bad: true });
+  ipc.emit('lock-password-vault', event, undefined);
+  ipc.emit('lock-password-vault', event, 'extra');
+  ipc.emit('unlock-password-vault', event, 'Ouvrir le coffre');
+  ipc.emit('unlock-password-vault', event, 'x'.repeat(200));
+  ipc.emit('reveal-password', event, { id: 'pwd_abc123', reason: 'Voir' });
+  ipc.emit('reveal-password', event, { id: 'bad id!', reason: 'Voir' });
+  ipc.emit('reveal-password', event, { id: 'pwd_abc123', reason: 'x'.repeat(200) });
+
+  assert.deepEqual(calls, [
+    'status',
+    'lock',
+    ['unlock', 'Ouvrir le coffre'],
+    ['reveal', { id: 'pwd_abc123', reason: 'Voir' }]
+  ]);
+});
+
+test('Les identifiants déjà enregistrés ne déclenchent ni brouillon ni prompt de mise à jour', async () => {
+  const host = new EventEmitter();
+  host.isDestroyed = () => false;
+  host.mainFrame = { url: shellURL };
+  host.sent = [];
+  host.send = (ch, payload) => host.sent.push({ ch, payload });
+  host.setWindowOpenHandler = () => {};
+
+  const saved = new Set(['example.org\0alice@example.org\0SavedSecret!1']);
+  const isPasswordAlreadySaved = ({ host: h, username, password }) =>
+    saved.has(`${h}\0${username}\0${password}`);
+  require('../page-events')(host, new Set(), { isPasswordAlreadySaved });
+
+  let probeResult = null;
+  const page = new EventEmitter();
+  page.id = 77;
+  page.isDestroyed = () => false;
+  page.getURL = () => 'https://example.org/login';
+  page.setWindowOpenHandler = () => {};
+  page.mainFrame = { framesInSubtree: [] };
+  page.executeJavaScriptInIsolatedWorld = async () => probeResult;
+  host.emit('did-attach-webview', {}, page);
+
+  // 1) Autofilled / unchanged saved password -> hasDraft: false and NO password-form-submitted
+  probeResult = {
+    hasVisiblePw: true,
+    hasLoginEmail: true,
+    hasFilledPw: true,
+    username: 'alice@example.org',
+    password: 'SavedSecret!1',
+    submitted: false,
+    submitAttemptedAt: 0,
+    focusSeq: 0,
+    focusedField: ''
+  };
+  page.emit('dom-ready');
+  await new Promise(r => setTimeout(r, 140));
+  assert.equal(host.sent.some(m => m.ch === 'password-draft-state' && m.payload.hasDraft === true), false);
+  assert.equal(host.sent.some(m => m.ch === 'password-form-submitted'), false);
+
+  // 2) Modified password -> tracked as draft and emitted on submit
+  probeResult = { ...probeResult, password: 'NewSecret!2', submitted: false };
+  page.emit('dom-ready');
+  await new Promise(r => setTimeout(r, 140));
+  assert.equal(host.sent.some(m => m.ch === 'password-draft-state' && m.payload.hasDraft === true && m.payload.password === 'NewSecret!2'), true);
+
+  probeResult = { ...probeResult, hasVisiblePw: false, hasFilledPw: false, password: '', submitted: true, submitAttemptedAt: Date.now() };
+  page.emit('dom-ready');
+  await new Promise(r => setTimeout(r, 140));
+  const submitted = host.sent.filter(m => m.ch === 'password-form-submitted');
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].payload.password, 'NewSecret!2');
+  page.emit('destroyed');
+});
+
+test('resolve-site-favicon valide son IPC et conserve le favicon après réécriture SPA', async () => {
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const resolved = [];
+  const g = guard(ipc, () => host);
+  g.handle('resolve-site-favicon', (_, url) => { resolved.push(url); return null; });
+  const event = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('resolve-site-favicon', event, 'https://mail.google.com/mail/u/0/');
+  ipc.emit('resolve-site-favicon', event, 'file:///C:/secret.html');
+  ipc.emit('resolve-site-favicon', event, 'javascript:alert(1)');
+  assert.deepEqual(resolved, ['https://mail.google.com/mail/u/0/']);
+
+  // SPA URL rewrite on same origin must NOT drop resolved guest-favicon
+  const winHost = new EventEmitter();
+  winHost.isDestroyed = () => false;
+  winHost.mainFrame = { url: shellURL };
+  winHost.sent = [];
+  winHost.send = (ch, payload) => winHost.sent.push({ ch, payload });
+  winHost.setWindowOpenHandler = () => {};
+  require('../page-events')(winHost);
+
+  const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  let curUrl = 'https://mail.google.com/mail/';
+  const page = new EventEmitter();
+  page.id = 88;
+  page.isDestroyed = () => false;
+  page.getURL = () => curUrl;
+  page.setWindowOpenHandler = () => {};
+  page.executeJavaScriptInIsolatedWorld = async () => [];
+  page.session = {
+    isPersistent: () => false,
+    fetch: async () => {
+      // Simulate Gmail rewriting URL hash mid-fetch on the same origin
+      curUrl = 'https://mail.google.com/mail/u/0/#inbox';
+      return {
+        ok: true,
+        headers: { get: () => 'image/png' },
+        arrayBuffer: async () => tinyPng
+      };
+    }
+  };
+  winHost.emit('did-attach-webview', {}, page);
+  page.emit('page-favicon-updated', {}, ['https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico']);
+  await new Promise(r => setTimeout(r, 140));
+  const favMsgs = winHost.sent.filter(m => m.ch === 'guest-favicon');
+  assert.equal(favMsgs.length, 1);
+  assert.ok(favMsgs[0].payload.favicon.startsWith('data:image/png;base64,'));
+  page.emit('destroyed');
+});
+
+test('security.clean(history) conserve un favicon valide et supprime une URL dangereuse', () => {
+  const dataPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const cleaned = clean('history', [
+    { title: 'YouTube', url: 'https://www.youtube.com/', timestamp: 1700000000000, favicon: dataPng },
+    { title: 'Site', url: 'https://example.org/', timestamp: 1700000000001, favicon: 'https://example.org/favicon.ico' },
+    { title: 'Evil', url: 'https://evil.example/', timestamp: 1700000000002, favicon: 'javascript:alert(1)' }
+  ], true);
+  assert.equal(cleaned.length, 3);
+  assert.equal(cleaned[0].favicon, dataPng);
+  assert.equal(cleaned[1].favicon, 'https://example.org/favicon.ico');
+  assert.equal('favicon' in cleaned[2], false);
+});
+
+test('ai-service résout les fournisseurs, masque les clés, gère OpenAI/Anthropic et les erreurs HTTP', async () => {
+  const aiService = require('../ai-service');
+  assert.equal(aiService.maskApiKey(''), '');
+  assert.equal(aiService.maskApiKey('abcd1234'), '••••34');
+  assert.equal(aiService.maskApiKey('sk-1234567890abcd'), 'sk-1••••abcd');
+
+  const gemUnconf = aiService.resolveConfig({ provider: 'gemini', apiKey: '' });
+  assert.equal(gemUnconf.configured, false);
+  const gemConf = aiService.resolveConfig({ provider: 'gemini', apiKey: 'AIzaTestKey12345' });
+  assert.equal(gemConf.configured, true);
+  assert.equal(gemConf.model, 'gemini-2.5-flash');
+
+  const ollamaConf = aiService.resolveConfig({ provider: 'ollama', apiKey: '' });
+  assert.equal(ollamaConf.configured, true);
+  assert.equal(ollamaConf.endpoint, 'http://localhost:11434/v1/chat/completions');
+
+  const orUnconf = aiService.resolveConfig({ provider: 'openrouter', apiKey: '' });
+  assert.equal(orUnconf.configured, false);
+  const orConf = aiService.resolveConfig({ provider: 'openrouter', apiKey: 'sk-or-v1-test123456' });
+  assert.equal(orConf.configured, true);
+  assert.equal(orConf.endpoint, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(orConf.model, 'openrouter/auto');
+  const orReq = aiService.buildRequest(orConf, { system: 'Sys', messages: [{ role: 'user', content: 'Hi' }] });
+  assert.equal(orReq.headers['HTTP-Referer'], 'https://github.com/RayanBHS/Aero');
+  assert.equal(orReq.headers['X-Title'], 'Aero Browser');
+
+  const lmsConf = aiService.resolveConfig({ provider: 'lmstudio', apiKey: '' });
+  assert.equal(lmsConf.configured, true);
+  assert.equal(lmsConf.endpoint, 'http://localhost:1234/v1/chat/completions');
+  assert.equal(lmsConf.model, 'local-model');
+  const lmsOverride = aiService.resolveConfig({ provider: 'lmstudio', endpoint: 'http://127.0.0.1:4321/v1/chat/completions' });
+  assert.equal(lmsOverride.endpoint, 'http://127.0.0.1:4321/v1/chat/completions');
+
+  const makeTransport = (statusCode, responseObj) => ({
+    request(url, opts, cb) {
+      const req = new EventEmitter();
+      req.written = '';
+      req.write = chunk => { req.written += chunk; };
+      req.destroy = () => {};
+      req.end = () => {
+        const res = new EventEmitter();
+        res.statusCode = statusCode;
+        res.setEncoding = () => {};
+        cb(res);
+        res.emit('data', JSON.stringify(responseObj));
+        res.emit('end');
+      };
+      req.opts = opts;
+      return req;
+    }
+  });
+
+  // OpenAI-compatible response
+  const okOpenAi = await aiService.chat(
+    { provider: 'openai', apiKey: 'sk-test-123456', model: 'gpt-4o-mini' },
+    { mode: 'summarize', prompt: 'Résume', context: 'Contenu de test suffisamment long.' },
+    { transport: makeTransport(200, { choices: [{ message: { content: 'Résumé **court**.' } }] }) }
+  );
+  assert.equal(okOpenAi.ok, true);
+  assert.equal(okOpenAi.answer, 'Résumé **court**.');
+
+  // Anthropic format
+  const okClaude = await aiService.testConnection(
+    { provider: 'anthropic', apiKey: 'sk-ant-test-99999', model: 'claude-3-5-haiku-latest' },
+    { transport: makeTransport(200, { content: [{ type: 'text', text: 'OK' }] }) }
+  );
+  assert.equal(okClaude.ok, true);
+  assert.equal(okClaude.answer, 'OK');
+
+  // Error mapping 401 & 429
+  const err401 = await aiService.chat(
+    { provider: 'openai', apiKey: 'sk-bad-123456' },
+    { prompt: 'Bonjour', context: '' },
+    { transport: makeTransport(401, { error: { message: 'Incorrect API key' } }) }
+  );
+  assert.equal(err401.ok, false);
+  assert.match(err401.error, /401/);
+
+  const err429 = await aiService.chat(
+    { provider: 'gemini', apiKey: 'AIzaBadQuota' },
+    { prompt: 'Bonjour', context: '' },
+    { transport: makeTransport(429, { error: { message: 'Rate limit exceeded' } }) }
+  );
+  assert.equal(err429.ok, false);
+  assert.match(err429.error, /429/);
+});
+
+test('Les IPC Aero IA et clean(settings) valident strictement leurs charges utiles', () => {
+  const cleanedSettings = clean('settings', {
+    aiProvider: 'anthropic',
+    aiSidebarEnabled: true,
+    aiAskPageEnabled: false,
+    aiTidyTabsEnabled: true,
+    aiPreviewEnabled: true,
+    aiSelectionActionsEnabled: false,
+    badField: 'drop'
+  });
+  assert.equal(cleanedSettings.aiProvider, 'anthropic');
+  assert.equal(cleanedSettings.aiAskPageEnabled, false);
+  assert.equal(cleanedSettings.aiSelectionActionsEnabled, false);
+  assert.equal('badField' in cleanedSettings, false);
+  assert.equal(clean('settings', { aiProvider: 'openrouter' }).aiProvider, 'openrouter');
+  assert.equal(clean('settings', { aiProvider: 'lmstudio' }).aiProvider, 'lmstudio');
+
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const savedKeys = [];
+  const asked = [];
+  const tidied = [];
+  const statuses = [];
+  const g = guard(ipc, () => host);
+  g.handle('save-ai-key', (_, data) => { savedKeys.push(data); return { ok: true }; });
+  g.handle('get-ai-status', () => { statuses.push(true); return { configured: false }; });
+  g.handle('ask-ai', (_, data) => { asked.push(data); return { offline: true }; });
+  g.handle('ai-tidy-tabs', (_, data) => { tidied.push(data); return { offline: true }; });
+  const event = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('save-ai-key', event, { apiKey: 'AIzaValidKey' });
+  ipc.emit('save-ai-key', event, { apiKey: 'bad\nkey' });
+  ipc.emit('get-ai-status', event, undefined);
+  ipc.emit('get-ai-status', event, { unexpected: true });
+  ipc.emit('ask-ai', event, { mode: 'chat', prompt: 'Salut', context: 'Texte', messages: [{ role: 'user', content: 'Salut' }] });
+  ipc.emit('ask-ai', event, { mode: 'evil-mode', prompt: 'Salut', context: '' });
+  ipc.emit('ai-tidy-tabs', event, { tabs: [{ id: 'tab_1', title: 'GitHub', host: 'github.com' }, { id: 'tab_2', title: 'YouTube', host: 'youtube.com' }] });
+  ipc.emit('ai-tidy-tabs', event, { tabs: [{ id: 'tab_1', title: 'Seul', host: 'example.com' }] });
+
+  assert.equal(savedKeys.length, 1);
+  assert.equal(statuses.length, 1);
+  assert.equal(asked.length, 1);
+  assert.equal(tidied.length, 1);
+});
+
+test('AeroCalcEngine évalue exactement les formules fx-92 / TI-83 sans eval et security accepte aero:', () => {
+  const calc = require('../src/calc-engine');
+
+  // Precedence & implicit multiplication
+  assert.equal(calc.evaluateExpression('2+3*4').exact, '14');
+  assert.equal(calc.evaluateExpression('-3^2').exact, '-9');
+  assert.equal(calc.evaluateExpression('(-3)^2').exact, '9');
+  assert.equal(calc.evaluateExpression('2^3^2').exact, '512');
+  assert.equal(calc.evaluateExpression('2(3+4)').exact, '14');
+  assert.equal(calc.evaluateExpression('2π', { angleMode: 'RAD' }).exact, '2π');
+
+  // Trigonometry + exact symbolic S⇔D
+  assert.equal(calc.evaluateExpression('sin(30)', { angleMode: 'DEG' }).exact, '1/2');
+  assert.equal(calc.evaluateExpression('sin(30)', { angleMode: 'DEG' }).decimal, '0.5');
+  assert.equal(calc.evaluateExpression('sin(45)', { angleMode: 'DEG' }).exact, '√2/2');
+  assert.equal(calc.evaluateExpression('cos(30)', { angleMode: 'DEG' }).exact, '√3/2');
+  assert.equal(calc.evaluateExpression('arccos(0.5)', { angleMode: 'RAD' }).exact, 'π/3');
+  assert.equal(calc.evaluateExpression('1/3+1/6').exact, '1/2');
+  assert.equal(calc.evaluateExpression('sin(100)', { angleMode: 'GRAD' }).exact, '1');
+
+  // Combinatorics, factorial & f(x)
+  assert.equal(calc.evaluateExpression('5!').exact, '120');
+  assert.equal(calc.evaluateExpression('nCr(5,2)').exact, '10');
+  assert.equal(calc.evaluateExpression('nPr(5,2)').exact, '20');
+  assert.equal(calc.evaluateExpression('2x^2-3x+1', { x: 3 }).exact, '10');
+
+  // Errors
+  assert.equal(calc.evaluateExpression('1/0').error, 'Erreur Math');
+  assert.equal(calc.evaluateExpression('sqrt(-4)').error, 'Erreur Math');
+  assert.equal(calc.evaluateExpression('2+*3').error, 'Erreur Syntaxe');
+
+  // security.clean allows aero:<app> tabs and rejects malformed aero: URLs
+  const cleanedTabs = clean('tabs', [
+    { id: 'tab_calc', title: 'Calculatrice', url: 'aero:calculatrice', space: 0 },
+    { id: 'tab_bad', title: 'Bad', url: 'aero:../evil', space: 0 }
+  ], true);
+  assert.equal(cleanedTabs.length, 1);
+  assert.equal(cleanedTabs[0].url, 'aero:calculatrice');
+});
+
+test('page-context-command valide strictement les actions, coordonnées et URLs', () => {
+  const { guard, shellURL } = require('../security');
+  const handlers = {};
+  const fakeHost = {
+    isDestroyed: () => false,
+    mainFrame: { url: shellURL }
+  };
+  fakeHost.sender = fakeHost;
+  const fakeIpc = {
+    on: () => {},
+    handle: (name, fn) => { handlers[name] = fn; }
+  };
+  let calls = [];
+  guard(fakeIpc, () => fakeHost).handle('page-context-command', (_e, data) => {
+    calls.push(data.action);
+    return { ok: true };
+  });
+  const ev = { sender: fakeHost, senderFrame: fakeHost.mainFrame };
+  const h = handlers['page-context-command'];
+
+  assert.deepEqual(h(ev, { action: 'copy-image', guestId: 42, x: 120, y: 80 }), { ok: true });
+  assert.deepEqual(h(ev, { action: 'download-image', guestId: 42, url: 'https://example.com/a.png' }), { ok: true });
+  assert.deepEqual(h(ev, { action: 'download-image', guestId: 42, url: 'data:image/png;base64,iVBORw0KGgo=' }), { ok: true });
+  assert.deepEqual(h(ev, { action: 'copy-text', text: 'https://example.com' }), { ok: true });
+  assert.deepEqual(h(ev, { action: 'reload', guestId: 42 }), { ok: true });
+
+  // Rejected payloads
+  assert.equal(h(ev, { action: 'unknown', guestId: 42 }), undefined);
+  assert.equal(h(ev, { action: 'copy-image', guestId: 42, x: -5, y: 10 }), undefined);
+  assert.equal(h(ev, { action: 'copy-image', guestId: '42', x: 10, y: 10 }), undefined);
+  assert.equal(h(ev, { action: 'download-image', guestId: 42, url: 'javascript:alert(1)' }), undefined);
+  assert.equal(h(ev, { action: 'copy-text', text: 12345 }), undefined);
+  assert.equal(calls.length, 5);
+});
+
+test('save-ai-key accepte les clés longues (jusqu’à 2048 car.) et refuse les caractères de contrôle', () => {
+  const { guard, shellURL } = require('../security');
+  const handlers = {};
+  const fakeHost = {
+    isDestroyed: () => false,
+    mainFrame: { url: shellURL }
+  };
+  const fakeIpc = {
+    on: () => {},
+    handle: (name, fn) => { handlers[name] = fn; }
+  };
+  guard(fakeIpc, () => fakeHost).handle('save-ai-key', (_e, data) => ({ ok: true, len: data.apiKey.length }));
+  const ev = { sender: fakeHost, senderFrame: fakeHost.mainFrame };
+  const h = handlers['save-ai-key'];
+
+  const longKey = 'sk-or-v1-' + 'a'.repeat(700);
+  assert.deepEqual(h(ev, { apiKey: longKey }), { ok: true, len: 709 });
+  assert.deepEqual(h(ev, { apiKey: '' }), { ok: true, len: 0 });
+  assert.equal(h(ev, { apiKey: 'sk-bad\nkey' }), undefined);
+  assert.equal(h(ev, { apiKey: 'x'.repeat(2049) }), undefined);
+});
+
+test('aerologie-shortcuts valide le CLI, génère un ICO binaire et protège ses IPC', () => {
+  const os = require('node:os');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const {
+    parseCliAerologieApp,
+    buildIcoFromPngBuffers,
+    setShortcut,
+    getAllShortcutStatuses
+  } = require('../aerologie-shortcuts');
+  const { guard, shellURL } = require('../security');
+
+  assert.equal(parseCliAerologieApp(['exe', '--aero-app=calculatrice'])?.id, 'calculatrice');
+  assert.equal(parseCliAerologieApp(['exe', '--aero-app', 'musique'])?.id, 'musique');
+  assert.equal(parseCliAerologieApp(['exe', '--aero-app=notes'])?.id, 'notes');
+  assert.equal(parseCliAerologieApp(['exe', '--aero-app=pdf'])?.id, 'pdf');
+  assert.equal(parseCliAerologieApp(['exe', '--aero-app=evil']), null);
+  assert.equal(parseCliAerologieApp(['exe', '--aero-app=../cmd']), null);
+
+  const fakePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const ico = buildIcoFromPngBuffers([
+    { width: 256, height: 256, pngBuffer: fakePng },
+    { width: 32, height: 32, pngBuffer: fakePng }
+  ]);
+  assert.equal(ico.readUInt16LE(0), 0);
+  assert.equal(ico.readUInt16LE(2), 1);
+  assert.equal(ico.readUInt16LE(4), 2);
+  assert.equal(ico.readUInt8(6), 0); // 256 encoded as 0
+  assert.equal(ico.readUInt8(22), 32);
+  assert.equal(ico.readUInt32LE(14), fakePng.length);
+  assert.equal(ico.readUInt32LE(18), 6 + 32);
+
+  // Mock shortcut write/read in temp dir (never touches real Start Menu/Desktop)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-sc-test-'));
+  const appDataDir = path.join(tmpDir, 'appdata');
+  const desktopDir = path.join(tmpDir, 'desktop');
+  const iconsDir = path.join(tmpDir, 'icons');
+  const written = [];
+  const resAdd = setShortcut({
+    appId: 'calculatrice',
+    location: 'start-menu',
+    enabled: true,
+    appDataDir,
+    desktopDir,
+    iconsDir,
+    fallbackIcoPath: path.join(__dirname, '..', 'assets', 'aero-icon.ico'),
+    execPath: 'C:\\Aero\\Aero.exe',
+    isPackaged: true,
+    repoDir: 'C:\\Aero',
+    writeShortcutLink: (lnkPath, op, opts) => {
+      fs.mkdirSync(path.dirname(lnkPath), { recursive: true });
+      fs.writeFileSync(lnkPath, JSON.stringify({ op, opts }));
+      written.push({ lnkPath, opts });
+      return true;
+    }
+  });
+  assert.equal(resAdd.ok, true);
+  assert.equal(resAdd.startMenu, true);
+  assert.equal(resAdd.desktop, false);
+  assert.equal(written[0].opts.args, '--aero-app=calculatrice');
+  assert.equal(written[0].opts.appUserModelId, 'com.aero.browser.app.calculatrice');
+  const all = getAllShortcutStatuses({ appDataDir, desktopDir });
+  assert.equal(all.calculatrice.startMenu, true);
+  assert.equal(all.notes.startMenu, false);
+
+  const resRem = setShortcut({
+    appId: 'calculatrice',
+    location: 'start-menu',
+    enabled: false,
+    appDataDir,
+    desktopDir,
+    iconsDir
+  });
+  assert.equal(resRem.ok, true);
+  assert.equal(resRem.startMenu, false);
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+
+  // Guard IPC validation
+  const handlers = {};
+  const fakeHost = { isDestroyed: () => false, mainFrame: { url: shellURL } };
+  const fakeIpc = { on: () => {}, handle: (name, fn) => { handlers[name] = fn; } };
+  const g = guard(fakeIpc, () => fakeHost);
+  g.handle('get-aerologie-shortcuts', () => ({ ok: true }));
+  g.handle('set-aerologie-shortcut', (_e, d) => ({ ok: true, d }));
+  g.handle('launch-aerologie-window', (_e, d) => ({ ok: true, d }));
+  g.handle('pdf-open-dialog', () => ({ ok: true }));
+  g.handle('pdf-read-file', (_e, d) => ({ ok: true, d }));
+  g.handle('pdf-print-file', (_e, d) => ({ ok: true, d }));
+  const ev = { sender: fakeHost, senderFrame: fakeHost.mainFrame };
+
+  assert.deepEqual(handlers['get-aerologie-shortcuts'](ev, undefined), { ok: true });
+  assert.equal(handlers['get-aerologie-shortcuts'](ev, 'extra'), undefined);
+  assert.equal(handlers['set-aerologie-shortcut'](ev, { appId: 'calculatrice', location: 'start-menu', enabled: true }).ok, true);
+  assert.equal(handlers['set-aerologie-shortcut'](ev, { appId: 'pdf', location: 'desktop', enabled: true }).ok, true);
+  assert.equal(handlers['set-aerologie-shortcut'](ev, { appId: 'evil', location: 'start-menu', enabled: true }), undefined);
+  assert.equal(handlers['set-aerologie-shortcut'](ev, { appId: 'notes', location: 'system32', enabled: true }), undefined);
+  assert.equal(handlers['set-aerologie-shortcut'](ev, { appId: 'notes', location: 'desktop', enabled: 'yes' }), undefined);
+  assert.equal(handlers['set-aerologie-shortcut'](ev, { appId: 'notes', location: 'desktop', enabled: true, iconPng: 'javascript:alert(1)' }), undefined);
+  assert.equal(handlers['launch-aerologie-window'](ev, { appId: 'musique' }).ok, true);
+  assert.equal(handlers['launch-aerologie-window'](ev, { appId: 'pdf' }).ok, true);
+  assert.equal(handlers['launch-aerologie-window'](ev, { appId: 'bad' }), undefined);
+
+  assert.deepEqual(handlers['pdf-open-dialog'](ev, undefined), { ok: true });
+  assert.equal(handlers['pdf-open-dialog'](ev, 'bad'), undefined);
+  assert.equal(handlers['pdf-read-file'](ev, { filePath: 'C:\\docs\\guide.pdf' }).ok, true);
+  assert.equal(handlers['pdf-read-file'](ev, { filePath: 'C:\\docs\\script.exe' }), undefined);
+  assert.equal(handlers['pdf-read-file'](ev, { filePath: 'C:\\docs\\bad\n.pdf' }), undefined);
+  assert.equal(handlers['pdf-print-file'](ev, { filePath: 'C:\\docs\\guide.pdf' }).ok, true);
+  assert.equal(handlers['pdf-print-file'](ev, { bytes: new Uint8Array([37, 80, 68, 70]) }).ok, true);
+  assert.equal(handlers['pdf-print-file'](ev, { bytes: new Uint8Array([]) }), undefined);
+  assert.equal(handlers['pdf-print-file'](ev, { filePath: 'C:\\docs\\notpdf.txt' }), undefined);
+
+  g.handle('pdf-save-file', (_e, d) => ({ ok: true, d }));
+  g.handle('pdf-get-printers', () => []);
+  g.handle('pdf-pick-merge-files', () => ({ ok: true }));
+  g.handle('pdf-pick-image-file', () => ({ ok: true }));
+  assert.deepEqual(handlers['pdf-get-printers'](ev, undefined), []);
+  assert.equal(handlers['pdf-get-printers'](ev, 'extra'), undefined);
+  assert.equal(handlers['pdf-print-file'](ev, { pages: ['data:image/png;base64,iVBORw0KGgo='], copies: 2, color: false, landscape: true, deviceName: 'Office' }).ok, true);
+  assert.equal(handlers['pdf-print-file'](ev, { pages: ['javascript:alert(1)'] }), undefined);
+  assert.equal(handlers['pdf-print-file'](ev, { pages: ['data:image/png;base64,iVBORw0KGgo='], copies: 0 }), undefined);
+  assert.equal(handlers['pdf-save-file'](ev, { bytes: new Uint8Array([37, 80, 68, 70]), filePath: 'C:\\docs\\out.pdf', saveAs: false }).ok, true);
+  assert.equal(handlers['pdf-save-file'](ev, { bytes: new Uint8Array([37, 80, 68, 70]), defaultName: 'rapport.pdf', saveAs: true }).ok, true);
+  assert.equal(handlers['pdf-save-file'](ev, { bytes: new Uint8Array([]) }), undefined);
+  assert.equal(handlers['pdf-save-file'](ev, { bytes: new Uint8Array([1, 2]), filePath: 'C:\\docs\\evil.exe' }), undefined);
+  assert.equal(handlers['pdf-save-file'](ev, { bytes: new Uint8Array([1, 2]), defaultName: 'bad\n.pdf' }), undefined);
+  assert.deepEqual(handlers['pdf-pick-merge-files'](ev, undefined), { ok: true });
+  assert.equal(handlers['pdf-pick-merge-files'](ev, 'extra'), undefined);
+  assert.deepEqual(handlers['pdf-pick-image-file'](ev, undefined), { ok: true });
+  assert.equal(handlers['pdf-pick-image-file'](ev, 'extra'), undefined);
+});
+
+test('AeroPdfEditor (pdf-lib) crée, fusionne, réorganise, extrait et compile un PDF', async () => {
+  const ed = require('../src/pdf-editor');
+  const { PDFDocument } = await ed.ensurePdfLib();
+
+  assert.deepEqual(ed.parsePageRange('1-3, 5, 3, 99, 0', 6), [1, 2, 3, 5]);
+  assert.equal(ed.sanitizeWinAnsi('Café résumé €😀'), 'Café résumé € ');
+
+  const blank1 = await ed.createBlankPdfBytes();
+  const withPage2 = await ed.insertBlankPdfPage(blank1, 1);
+  const duped = await ed.duplicatePdfPage(withPage2, 1);
+  const rotated = await ed.rotatePdfPage(duped, 2, 90);
+  const reordered = await ed.reorderPdfPages(rotated, [3, 1, 2]);
+  const extra = await ed.createBlankPdfBytes();
+  const merged = await ed.mergePdfDocuments(reordered, [extra]);
+  const mergedDoc = await PDFDocument.load(merged);
+  assert.equal(mergedDoc.getPageCount(), 4);
+
+  const deleted = await ed.deletePdfPage(merged, 4);
+  assert.equal((await PDFDocument.load(deleted)).getPageCount(), 3);
+
+  const compiled = await ed.compileEditedPdf(deleted, {
+    annotationsByPage: {
+      1: [
+        { type: 'text', x: 60, y: 700, w: 280, h: 40, text: 'Note éditée Aero PDF', color: '#111111', fontSize: 16, bold: true },
+        { type: 'highlight', x: 60, y: 650, w: 180, h: 22, color: '#facc15' },
+        { type: 'rect', x: 60, y: 580, w: 140, h: 50, color: '#2563eb', strokeWidth: 2 },
+        { type: 'arrow', x1: 220, y1: 600, x2: 320, y2: 640, color: '#ef4444', strokeWidth: 2.5 },
+        { type: 'redact', x: 60, y: 530, w: 120, h: 20 }
+      ]
+    },
+    watermark: { text: 'CONFIDENTIEL', opacity: 0.16, size: 54 },
+    pageNumbers: { enabled: true, position: 'bottom-center', format: 'n-of-total' },
+    metadata: { title: 'Guide Édité', author: 'Aero Test', subject: 'Aérologie' }
+  });
+
+  const finalMeta = await ed.readPdfMetadata(compiled);
+  assert.equal(finalMeta.title, 'Guide Édité');
+  assert.equal(finalMeta.author, 'Aero Test');
+  assert.equal(finalMeta.subject, 'Aérologie');
+
+  const extracted = await ed.extractPdfPages(compiled, [1, 3]);
+  assert.equal((await PDFDocument.load(extracted)).getPageCount(), 2);
+});
+
+test('security valide parentId sur les dossiers et les IPC import-*', () => {
+  const security = require('../security');
+  const cleaned = security.clean('folders', [
+    { id: 'fld_root', name: 'Travail', space: 0, collapsed: false },
+    { id: 'fld_sub1', name: 'Projets', space: 0, collapsed: true, parentId: 'fld_root' },
+    { id: 'fld_self', name: 'Cycle', space: 0, collapsed: false, parentId: 'fld_self' },
+    { id: 'fld_bad', name: 'Bad', space: 0, collapsed: false, parentId: 'bad id!!' }
+  ]);
+  assert.equal(cleaned.length, 4);
+  assert.equal(cleaned[0].parentId, undefined);
+  assert.equal(cleaned[1].parentId, 'fld_root');
+  assert.equal(cleaned[2].parentId, undefined);
+  assert.equal(cleaned[3].parentId, undefined);
+
+  const handlers = {};
+  const fakeHost = { mainFrame: { url: shellURL }, id: 1, isDestroyed: () => false };
+  const fakeIPC = { on: (c, f) => { handlers[c] = f; }, handle: (c, f) => { handlers[c] = f; } };
+  const g = security.guard(fakeIPC, () => fakeHost);
+  const ev = { sender: fakeHost, senderFrame: fakeHost.mainFrame };
+  g.handle('import-detect-browsers', () => ({ ok: true }));
+  g.handle('import-preview-source', (_e, d) => ({ ok: true, d }));
+  g.handle('import-pick-file', (_e, d) => ({ ok: true, d }));
+  g.handle('import-execute', (_e, d) => ({ ok: true, d }));
+
+  assert.equal(handlers['import-detect-browsers'](ev, undefined).ok, true);
+  assert.equal(handlers['import-detect-browsers'](ev, { bad: 1 }), undefined);
+  assert.equal(handlers['import-preview-source'](ev, { sourceId: 'arc_abc123', rootFoldersAsSpaces: true }).ok, true);
+  assert.equal(handlers['import-preview-source'](ev, { sourceId: '../evil' }), undefined);
+  assert.equal(handlers['import-pick-file'](ev, undefined).ok, true);
+  assert.equal(handlers['import-pick-file'](ev, { rootFoldersAsSpaces: true }).ok, true);
+  assert.equal(handlers['import-pick-file'](ev, { rootFoldersAsSpaces: 'yes' }), undefined);
+  assert.equal(handlers['import-execute'](ev, { sourceId: 'arc_1', options: { spaces: true, favorites: true, folders: true, openTabs: false, history: true, passwords: false } }).ok, true);
+  assert.equal(handlers['import-execute'](ev, { fileToken: 'impfile_1', options: { passwords: true } }).ok, true);
+  assert.equal(handlers['import-execute'](ev, { options: { spaces: true } }), undefined);
+  assert.equal(handlers['import-execute'](ev, { sourceId: 'arc_1', options: { spaces: 'yes' } }), undefined);
+});
+
+test('browser-importer parse Arc, Chromium/Dia, HTML, CSV et SQLite (History + places.sqlite)', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { DatabaseSync } = require('node:sqlite');
+  const security = require('../security');
+  const imp = require('../browser-importer');
+
+  // 1. Arc StorableSidebar.json (2 spaces, colors, emojis, topApps favorites, 3-level nested folders, splitView, unpinned tab, javascript: rejected)
+  const arcSample = {
+    sidebar: {
+      containers: [
+        { global: {} },
+        {
+          topAppsContainerIDs: [{ default: true }, 'top_default'],
+          spaces: [
+            'sp1', {
+              id: 'sp1',
+              title: 'Perso Arc',
+              profile: { default: true },
+              customInfo: {
+                iconType: { emoji_v2: '🌿' },
+                windowTheme: {
+                  primaryColorPalette: {
+                    midTone: { red: 0.2, green: 0.7, blue: 0.5 },
+                    shadedDark: { red: 0.05, green: 0.14, blue: 0.1 }
+                  }
+                }
+              },
+              containerIDs: ['pinned', 'p_sp1', 'unpinned', 'u_sp1']
+            },
+            'sp2', {
+              id: 'sp2',
+              title: 'Travail',
+              profile: { default: true },
+              newContainerIDs: [{ pinned: {} }, 'p_sp2', { unpinned: { _0: {} } }, 'u_sp2']
+            }
+          ],
+          items: [
+            'top_default', { id: 'top_default', data: { itemContainer: { containerType: { topApps: {} } } }, childrenIds: ['fav1'] },
+            'fav1', { id: 'fav1', parentID: 'top_default', title: 'GitHub', data: { tab: { savedURL: 'https://github.com', savedTitle: 'GitHub' } } },
+            'p_sp1', { id: 'p_sp1', data: { itemContainer: { containerType: { spaceItems: { _0: 'sp1' } } } }, childrenIds: ['f1', 'bad_js'] },
+            'bad_js', { id: 'bad_js', parentID: 'p_sp1', title: 'Bad', data: { tab: { savedURL: 'javascript:alert(1)' } } },
+            'f1', { id: 'f1', parentID: 'p_sp1', title: 'Cours', data: { list: {} }, childrenIds: ['f2'] },
+            'f2', { id: 'f2', parentID: 'f1', title: 'Maths', data: { list: {} }, childrenIds: ['f3', 'split1'] },
+            'f3', { id: 'f3', parentID: 'f2', title: 'Crypto', data: { list: {} }, childrenIds: ['t1'] },
+            't1', { id: 't1', parentID: 'f3', title: 'Notes Crypto', data: { tab: { savedURL: 'https://example.org/crypto' } } },
+            'split1', { id: 'split1', parentID: 'f2', data: { splitView: {} }, childrenIds: ['t2'] },
+            't2', { id: 't2', parentID: 'split1', title: 'Split Docs', data: { tab: { savedURL: 'https://example.org/docs' } } },
+            'u_sp1', { id: 'u_sp1', data: { itemContainer: { containerType: { spaceItems: { _0: 'sp1' } } } }, childrenIds: ['o1'] },
+            'o1', { id: 'o1', parentID: 'u_sp1', title: 'Ouvert', data: { tab: { savedURL: 'https://example.org/today' } } },
+            'p_sp2', { id: 'p_sp2', data: { itemContainer: { containerType: { spaceItems: { _0: 'sp2' } } } }, childrenIds: ['t3'] },
+            't3', { id: 't3', parentID: 'p_sp2', title: 'Linear', data: { tab: { savedURL: 'https://linear.app' } } }
+          ]
+        }
+      ]
+    }
+  };
+  const arcRes = imp.parseArcSidebar(arcSample, { security });
+  assert.equal(arcRes.spaces.length, 2);
+  assert.equal(arcRes.spaces[0].name, 'Perso Arc');
+  assert.equal(arcRes.spaces[0].icon, '🌿');
+  assert.equal(arcRes.spaces[0].color, '#33b380');
+  assert.equal(arcRes.stats.favorites, 1);
+  assert.equal(arcRes.stats.folders, 3);
+  assert.equal(arcRes.stats.subfolders, 2);
+  assert.equal(arcRes.stats.pinnedTabs, 3);
+  assert.equal(arcRes.stats.openTabs, 1);
+  assert.ok(arcRes.pinnedTabs.every(t => !t.url.startsWith('javascript:')));
+
+  // 2. Chromium / Dia Bookmarks JSON (+ rootFoldersAsSpaces)
+  const chrSample = {
+    roots: {
+      bookmark_bar: {
+        name: 'Barre',
+        children: [
+          { type: 'url', name: 'MDN', url: 'https://developer.mozilla.org' },
+          {
+            type: 'folder',
+            name: 'Dev',
+            children: [
+              { type: 'folder', name: 'Backend', children: [{ type: 'url', name: 'Node', url: 'https://nodejs.org' }] }
+            ]
+          }
+        ]
+      },
+      other: { name: 'Autres', children: [] },
+      synced: { name: 'Sync', children: [] }
+    }
+  };
+  const chrFlat = imp.parseChromiumBookmarks(chrSample, { security, spaceName: 'Dia' });
+  assert.equal(chrFlat.stats.spaces, 1);
+  assert.equal(chrFlat.stats.favorites, 1);
+  assert.equal(chrFlat.stats.folders, 2);
+  assert.equal(chrFlat.stats.subfolders, 1);
+
+  const chrSpaces = imp.parseChromiumBookmarks(chrSample, { security, rootFoldersAsSpaces: true });
+  assert.equal(chrSpaces.stats.spaces, 2);
+  assert.equal(chrSpaces.spaces[1].name, 'Dev');
+  assert.equal(chrSpaces.folders[0].name, 'Backend');
+
+  // 3. Netscape HTML bookmarks (+ entities + nested subfolders)
+  const htmlSample = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+  <DL><p>
+    <DT><H3>Design &amp; UI</H3>
+    <DL><p>
+      <DT><H3>Couleurs</H3>
+      <DL><p>
+        <DT><A HREF="https://coolors.co/?a=1&amp;b=2">Coolors &amp; Co</A>
+      </DL><p>
+      <DT><A HREF="javascript:evil()">Skip</A>
+    </DL><p>
+  </DL><p>`;
+  const htmlRes = imp.parseNetscapeBookmarksHtml(htmlSample, { security, rootFoldersAsSpaces: true });
+  assert.equal(htmlRes.stats.spaces, 1);
+  assert.equal(htmlRes.spaces[0].name, 'Design & UI');
+  assert.equal(htmlRes.stats.folders, 1);
+  assert.equal(htmlRes.pinnedTabs[0].title, 'Coolors & Co');
+  assert.equal(htmlRes.pinnedTabs[0].url, 'https://coolors.co/?a=1&b=2');
+
+  // 4. Passwords CSV
+  const csvSample = 'name,url,username,password\n"Mon, Site",https://example.org/login,alice@example.org,"s3cr,et""1"\nBad,javascript:alert(1),x,y\n';
+  const csvRes = imp.parsePasswordsCsv(csvSample, { security });
+  assert.equal(csvRes.passwords.length, 1);
+  assert.equal(csvRes.passwords[0].host, 'example.org');
+  assert.equal(csvRes.passwords[0].password, 's3cr,et"1');
+
+  // 5. SQLite Chromium History & Firefox places.sqlite
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-imp-test-'));
+  try {
+    const histPath = path.join(tmp, 'History');
+    const hdb = new DatabaseSync(histPath);
+    hdb.exec('CREATE TABLE urls (url TEXT, title TEXT, last_visit_time INTEGER)');
+    const webkitNow = (Date.now() + 11644473600000) * 1000;
+    hdb.prepare('INSERT INTO urls VALUES (?, ?, ?)').run('https://example.com/a', 'Site A', webkitNow);
+    hdb.prepare('INSERT INTO urls VALUES (?, ?, ?)').run('chrome://settings', 'Settings', webkitNow);
+    hdb.close();
+    const hRows = imp.readChromiumHistorySqlite(histPath, { security });
+    assert.equal(hRows.length, 1);
+    assert.equal(hRows[0].url, 'https://example.com/a');
+
+    const placesPath = path.join(tmp, 'places.sqlite');
+    const fdb = new DatabaseSync(placesPath);
+    fdb.exec('CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT, last_visit_date INTEGER)');
+    fdb.exec('CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INTEGER, fk INTEGER, parent INTEGER, position INTEGER, title TEXT, guid TEXT)');
+    fdb.prepare('INSERT INTO moz_places VALUES (1, ?, ?, ?)').run('https://mozilla.org', 'Mozilla', Date.now() * 1000);
+    fdb.prepare('INSERT INTO moz_bookmarks VALUES (1, 2, NULL, 0, 0, ?, ?)').run('toolbar', 'toolbar_____');
+    fdb.prepare('INSERT INTO moz_bookmarks VALUES (2, 2, NULL, 1, 0, ?, ?)').run('Parent', 'f_parent');
+    fdb.prepare('INSERT INTO moz_bookmarks VALUES (3, 2, NULL, 2, 0, ?, ?)').run('Enfant', 'f_child');
+    fdb.prepare('INSERT INTO moz_bookmarks VALUES (4, 1, 1, 3, 0, ?, ?)').run('Mozilla Doc', 'bm_1');
+    fdb.close();
+    const fRes = imp.readFirefoxPlacesSqlite(placesPath, { security });
+    assert.equal(fRes.stats.history, 1);
+    assert.equal(fRes.stats.folders, 2);
+    assert.equal(fRes.stats.subfolders, 1);
+    assert.equal(fRes.stats.pinnedTabs, 1);
+
+    // 6. Norl SQLite history + session.json
+    const norlDir = path.join(tmp, 'Norl');
+    fs.mkdirSync(norlDir, { recursive: true });
+    const ndb = new DatabaseSync(path.join(norlDir, 'history.sqlite'));
+    ndb.exec('CREATE TABLE history (space_id TEXT, url TEXT, title TEXT, visit_count INTEGER, last_visit INTEGER)');
+    ndb.prepare('INSERT INTO history VALUES (?, ?, ?, ?, ?)').run('sp1', 'https://example.net/norl', 'Norl Page', 3, Date.now());
+    ndb.close();
+    fs.writeFileSync(path.join(norlDir, 'session.json'), JSON.stringify({ tabs: [{ url: 'https://example.net/tab', title: 'Norl Tab' }] }));
+    const nRes = imp.readNorlBundle(norlDir, { security, includeHistory: true });
+    assert.equal(nRes.stats.history, 1);
+    assert.equal(nRes.stats.openTabs, 1);
+    assert.equal(nRes.history[0].url, 'https://example.net/norl');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('security persiste keepActive sur les onglets et valide set-tab-keep-active', () => {
+  const security = require('../security');
+  const cleaned = security.clean('tabs', [
+    { id: 'tab_ka1', title: 'Stay Alive', url: 'https://example.org/app', space: 0, keepActive: true }
+  ]);
+  assert.equal(cleaned.length, 1);
+  assert.equal(cleaned[0].keepActive, true);
+
+  const cleanedFalse = security.clean('tabs', [
+    { id: 'tab_ka2', title: 'Bad Flag', url: 'https://example.org/app', space: 0, keepActive: 'yes' }
+  ]);
+  assert.equal(cleanedFalse[0].keepActive, undefined);
+
+  const handlers = {};
+  const fakeHost = { mainFrame: { url: shellURL }, id: 1, isDestroyed: () => false };
+  const fakeIPC = { on: (c, f) => { handlers[c] = f; }, handle: (c, f) => { handlers[c] = f; } };
+  const g = security.guard(fakeIPC, () => fakeHost);
+  const ev = { sender: fakeHost, senderFrame: fakeHost.mainFrame };
+  g.handle('set-tab-keep-active', (_e, d) => ({ ok: true, d }));
+
+  assert.deepEqual(handlers['set-tab-keep-active'](ev, { id: 42, enabled: true }), { ok: true, d: { id: 42, enabled: true } });
+  assert.deepEqual(handlers['set-tab-keep-active'](ev, { id: 42, enabled: false }), { ok: true, d: { id: 42, enabled: false } });
+  assert.equal(handlers['set-tab-keep-active'](ev, { id: '42', enabled: true }), undefined);
+  assert.equal(handlers['set-tab-keep-active'](ev, { id: 42, enabled: 1 }), undefined);
+});
+
+test('page-events résout les favicons d’extensions (chrome-extension://, blob:, SVG multiligne, remplacement dynamique) et bloque le traversal', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { faviconURL } = require('../security');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-ext-fav-'));
+  try {
+    const extDir = path.join(tmp, 'ext');
+    const iconsDir = path.join(extDir, 'icons');
+    fs.mkdirSync(iconsDir, { recursive: true });
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const altPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    fs.writeFileSync(path.join(iconsDir, 'custom.png'), tinyPng);
+    const outsideSecret = path.join(tmp, 'secret.png');
+    fs.writeFileSync(outsideSecret, altPng);
+
+    const extId = 'abcdefghijklmnop';
+    const makeHost = () => {
+      const h = new EventEmitter();
+      h.isDestroyed = () => false;
+      h.mainFrame = { url: shellURL };
+      h.sent = [];
+      h.send = (ch, payload) => h.sent.push({ ch, payload });
+      h.setWindowOpenHandler = () => {};
+      require('../page-events')(h);
+      return h;
+    };
+
+    const makePage = (id, curUrl, { fetchedMap = {}, execFn = async () => [] } = {}) => {
+      const p = new EventEmitter();
+      p.id = id;
+      p.isDestroyed = () => false;
+      p.getURL = () => curUrl;
+      p.setWindowOpenHandler = () => {};
+      p.executeJavaScriptInIsolatedWorld = execFn;
+      p.session = {
+        isPersistent: () => false,
+        extensions: { getAllExtensions: () => [{ id: extId, path: extDir }] },
+        fetch: async url => {
+          const hit = fetchedMap[url];
+          if (!hit) return { ok: false, headers: { get: () => '' }, arrayBuffer: async () => Buffer.alloc(0) };
+          return {
+            ok: true,
+            headers: { get: () => hit.ct },
+            arrayBuffer: async () => hit.buf
+          };
+        }
+      };
+      return p;
+    };
+
+    // 1. chrome-extension:// icon resolves from disk into data:image/png;base64,...
+    const host1 = makeHost();
+    const page1 = makePage(101, 'https://site.example/dashboard');
+    host1.emit('did-attach-webview', {}, page1);
+    page1.emit('page-favicon-updated', {}, [`chrome-extension://${extId}/icons/custom.png`]);
+    await new Promise(r => setTimeout(r, 120));
+    const fav1 = host1.sent.filter(m => m.ch === 'guest-favicon');
+    assert.equal(fav1.length, 1);
+    assert.equal(fav1[0].payload.favicon, 'data:image/png;base64,' + tinyPng.toString('base64'));
+    page1.emit('destroyed');
+
+    // 2. Path traversal (both plain and percent-encoded) must be rejected
+    const host2 = makeHost();
+    const page2 = makePage(102, 'https://site.example/secret');
+    host2.emit('did-attach-webview', {}, page2);
+    page2.emit('page-favicon-updated', {}, [
+      `chrome-extension://${extId}/../../secret.png`,
+      `chrome-extension://${extId}/%2e%2e/secret.png`
+    ]);
+    await new Promise(r => setTimeout(r, 120));
+    const fav2 = host2.sent.filter(m => m.ch === 'guest-favicon');
+    assert.equal(fav2.length, 0);
+    page2.emit('destroyed');
+
+    // 3. Dynamic replacement: new .png replaces old .svg instead of being beaten by stale pendingFavicons
+    const svgBuf = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#000"/></svg>', 'utf8');
+    const host3 = makeHost();
+    const page3 = makePage(103, 'https://dyn.example/', {
+      fetchedMap: {
+        'https://dyn.example/old.svg': { ct: 'image/svg+xml', buf: svgBuf },
+        'https://dyn.example/new.png': { ct: 'image/png', buf: altPng }
+      }
+    });
+    host3.emit('did-attach-webview', {}, page3);
+    page3.emit('page-favicon-updated', {}, ['https://dyn.example/old.svg']);
+    await new Promise(r => setTimeout(r, 120));
+    page3.emit('page-favicon-updated', {}, ['https://dyn.example/old.svg', 'https://dyn.example/new.png']);
+    await new Promise(r => setTimeout(r, 120));
+    const fav3 = host3.sent.filter(m => m.ch === 'guest-favicon');
+    assert.equal(fav3.length, 2);
+    assert.ok(fav3[0].payload.favicon.startsWith('data:image/svg+xml;base64,'));
+    assert.equal(fav3[1].payload.favicon, 'data:image/png;base64,' + altPng.toString('base64'));
+    page3.emit('destroyed');
+
+    // 4. Multiline UTF-8 data:image/svg+xml and blob:https://... normalize cleanly and pass faviconURL()
+    const multilineSvg = 'data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg">\n<circle cx="8" cy="8" r="7" fill="#f00"/>\n</svg>';
+    const host4 = makeHost();
+    const page4 = makePage(104, 'https://blob.example/');
+    host4.emit('did-attach-webview', {}, page4);
+    page4.emit('page-favicon-updated', {}, [multilineSvg]);
+    await new Promise(r => setTimeout(r, 120));
+    const fav4 = host4.sent.filter(m => m.ch === 'guest-favicon');
+    assert.equal(fav4.length, 1);
+    assert.ok(fav4[0].payload.favicon.startsWith('data:image/svg+xml;base64,'));
+    assert.ok(!/[\r\n]/.test(fav4[0].payload.favicon));
+    assert.equal(faviconURL(fav4[0].payload.favicon), true);
+    page4.emit('destroyed');
+
+    const host5 = makeHost();
+    const page5 = makePage(105, 'https://blob.example/', {
+      execFn: async (_worldId, scripts) => {
+        if (scripts?.[0]?.code?.includes('FileReader')) {
+          return 'data:image/png;base64,' + tinyPng.toString('base64');
+        }
+        return [];
+      }
+    });
+    host5.emit('did-attach-webview', {}, page5);
+    page5.emit('page-favicon-updated', {}, ['blob:https://blob.example/1234-5678']);
+    await new Promise(r => setTimeout(r, 120));
+    const fav5 = host5.sent.filter(m => m.ch === 'guest-favicon');
+    assert.equal(fav5.length, 1);
+    assert.equal(fav5[0].payload.favicon, 'data:image/png;base64,' + tinyPng.toString('base64'));
+    assert.equal(faviconURL(fav5[0].payload.favicon), true);
+    page5.emit('destroyed');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('security valide preconnect-url (HTTPS + partition autorisée uniquement)', () => {
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  const received = [];
+  guard(ipc, () => host).on('preconnect-url', (_e, payload) => received.push(payload));
+  const ev = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('preconnect-url', ev, { url: 'https://www.google.com/', partition: '' });
+  ipc.emit('preconnect-url', ev, { url: 'https://github.com/', partition: 'persist:aero-profile-work' });
+  ipc.emit('preconnect-url', ev, { url: 'file:///C:/secret.html', partition: '' });
+  ipc.emit('preconnect-url', ev, { url: 'javascript:alert(1)', partition: '' });
+  ipc.emit('preconnect-url', ev, { url: 'https://example.org/', partition: 'persist:evil-partition!' });
+  ipc.emit('preconnect-url', ev, null);
+
+  assert.deepEqual(received, [
+    { url: 'https://www.google.com/', partition: '' },
+    { url: 'https://github.com/', partition: 'persist:aero-profile-work' }
+  ]);
+});
+
+test('extension-installer parse les IDs Web Store, retire les en-têtes CRX2/CRX3 et protège contre zip-slip', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { execFileSync } = require('node:child_process');
+  const ei = require('../extension-installer');
+
+  const validId = 'abcdefghijklmnopabcdefghijklmnop';
+  assert.equal(ei.parseChromeWebStoreId(validId), validId);
+  assert.equal(ei.parseChromeWebStoreId(`https://chromewebstore.google.com/detail/test-ext/${validId}`), validId);
+  assert.equal(ei.parseChromeWebStoreId(`https://chrome.google.com/webstore/detail/test/${validId}?hl=fr`), validId);
+  assert.equal(ei.parseChromeWebStoreId('https://evil.example/detail/' + validId), null);
+  assert.equal(ei.parseChromeWebStoreId('not-an-id'), null);
+
+  // Synthetic ZIP payload (min 22 bytes with PK\x03\x04 magic)
+  const fakeZip = Buffer.alloc(32, 0);
+  fakeZip[0] = 0x50; fakeZip[1] = 0x4b; fakeZip[2] = 0x03; fakeZip[3] = 0x04;
+  assert.equal(ei.stripCrxHeader(fakeZip).equals(fakeZip), true);
+
+  // Synthetic CRX2
+  const crx2Head = Buffer.alloc(16 + 4 + 2, 0);
+  crx2Head.write('Cr24', 0, 'ascii');
+  crx2Head.writeUInt32LE(2, 4);
+  crx2Head.writeUInt32LE(4, 8);
+  crx2Head.writeUInt32LE(2, 12);
+  const crx2 = Buffer.concat([crx2Head, fakeZip]);
+  assert.equal(ei.stripCrxHeader(crx2).equals(fakeZip), true);
+
+  // Synthetic CRX3
+  const crx3Head = Buffer.alloc(12 + 8, 0);
+  crx3Head.write('Cr24', 0, 'ascii');
+  crx3Head.writeUInt32LE(3, 4);
+  crx3Head.writeUInt32LE(8, 8);
+  const crx3 = Buffer.concat([crx3Head, fakeZip]);
+  assert.equal(ei.stripCrxHeader(crx3).equals(fakeZip), true);
+
+  // Invalid magic throws
+  assert.throws(() => ei.stripCrxHeader(Buffer.alloc(32, 0x41)));
+
+  // Real valid zip extraction + zip-slip rejection
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-ext-inst-'));
+  try {
+    const srcDir = path.join(tmp, 'src');
+    fs.mkdirSync(srcDir, { recursive: true });
+    fs.writeFileSync(path.join(srcDir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Demo', version: '1.0' }));
+    const goodZipPath = path.join(tmp, 'good.zip');
+    execFileSync('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `Compress-Archive -Path '${srcDir}\\*' -DestinationPath '${goodZipPath}' -Force`
+    ]);
+    const destOk = path.join(tmp, 'dest-ok');
+    const manifestDir = await ei.extractZipSafe(fs.readFileSync(goodZipPath), destOk);
+    assert.ok(fs.existsSync(path.join(manifestDir, 'manifest.json')));
+
+    // Zip with path traversal entry must be rejected
+    const badZipPath = path.join(tmp, 'bad.zip');
+    const psBad = [
+      'Add-Type -AssemblyName System.IO.Compression',
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+      `$fs = [System.IO.File]::Open('${badZipPath.replace(/'/g, "''")}', [System.IO.FileMode]::Create)`,
+      '$za = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)',
+      '$e = $za.CreateEntry("../../evil.txt")',
+      '$sw = New-Object System.IO.StreamWriter($e.Open())',
+      '$sw.Write("pwn"); $sw.Close(); $za.Dispose(); $fs.Close()'
+    ].join('; ');
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psBad]);
+    await assert.rejects(() => ei.extractZipSafe(fs.readFileSync(badZipPath), path.join(tmp, 'dest-bad')));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('permissions expose listForOrigin et revokeForOrigin et security valide les nouveaux IPC daily-driver', async () => {
+  const installPermissions = require('../permissions');
+  const set = new Set(['https://meet.example media', 'https://other.example notifications']);
+  const store = {
+    has: k => set.has(k),
+    add: k => set.add(k),
+    delete: k => set.delete(k),
+    values: () => set.values(),
+    clear: () => set.clear()
+  };
+  const fakeSession = {
+    setPermissionCheckHandler: () => {},
+    setPermissionRequestHandler: () => {},
+    setDevicePermissionHandler: () => {},
+    setDisplayMediaRequestHandler: () => {}
+  };
+  const ctrl = installPermissions(fakeSession, () => true, async () => 'deny', store);
+  assert.deepEqual(ctrl.listForOrigin('https://meet.example'), [
+    { permission: 'media', label: 'Caméra et microphone', scope: 'always' }
+  ]);
+  assert.equal(ctrl.revokeForOrigin('https://meet.example', 'media'), true);
+  assert.deepEqual(ctrl.listForOrigin('https://meet.example'), []);
+  assert.equal(set.has('https://other.example notifications'), true);
+
+  // autofillProfile clean + new IPC guards
+  assert.deepEqual(
+    clean('settings', { autofillProfile: { fullName: 'Alice Martin', email: 'alice@example.org', badKey: 'nope' } }),
+    {}
+  );
+  assert.deepEqual(
+    clean('settings', { autofillProfile: { fullName: 'Alice Martin', email: 'alice@example.org' } }),
+    { autofillProfile: { fullName: 'Alice Martin', email: 'alice@example.org' } }
+  );
+
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const extra = { mainFrame: { url: shellURL + '?secondary=1' }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  const seen = [];
+  const g = guard(ipc, () => host, sender => sender === extra);
+  for (const ch of [
+    'print-guest-page', 'open-extension-popup', 'install-extension-webstore',
+    'get-site-info', 'revoke-site-permission', 'clear-site-cookies',
+    'fill-guest-autofill', 'open-new-window', 'page-context-command'
+  ]) {
+    g.on(ch, (_e, p) => seen.push([ch, p]));
+  }
+  const ev = { sender: host, senderFrame: host.mainFrame };
+  const ev2 = { sender: extra, senderFrame: extra.mainFrame };
+  ipc.emit('print-guest-page', ev, 12);
+  ipc.emit('print-guest-page', ev, '12');
+  ipc.emit('open-extension-popup', ev, { extId: 'abc123', x: 100, y: 40 });
+  ipc.emit('open-extension-popup', ev, { extId: 'abc123', x: 100, y: 40, mode: 'options' });
+  ipc.emit('open-extension-popup', ev, { extId: 'abc123', x: 100, y: 40, mode: 'invalid' });
+  ipc.emit('open-extension-popup', ev, { extId: '../bad', x: 100, y: 40 });
+  ipc.emit('install-extension-webstore', ev, 'abcdefghijklmnopabcdefghijklmnop');
+  ipc.emit('get-site-info', ev, { url: 'https://example.org/', partition: '' });
+  ipc.emit('get-site-info', ev, { url: 'file:///C:/secret', partition: '' });
+  ipc.emit('revoke-site-permission', ev, { origin: 'https://example.org', permission: 'media' });
+  ipc.emit('revoke-site-permission', ev, { origin: 'https://example.org', permission: 'root' });
+  ipc.emit('clear-site-cookies', ev, { url: 'https://example.org/', partition: '' });
+  ipc.emit('fill-guest-autofill', ev, { guestId: 12, profile: { email: 'a@b.c' } });
+  ipc.emit('fill-guest-autofill', ev, { guestId: 12, profile: { bad: 'x' } });
+  ipc.emit('open-new-window', ev2, { url: 'https://example.org/' });
+  ipc.emit('page-context-command', ev, { action: 'replace-misspelling', guestId: 12, text: 'bonjour' });
+  ipc.emit('page-context-command', ev, { action: 'add-to-dictionary', guestId: 12, text: 'Aerologie' });
+
+  assert.deepEqual(seen.map(x => x[0]), [
+    'print-guest-page',
+    'open-extension-popup',
+    'open-extension-popup',
+    'install-extension-webstore',
+    'get-site-info',
+    'revoke-site-permission',
+    'clear-site-cookies',
+    'fill-guest-autofill',
+    'open-new-window',
+    'page-context-command',
+    'page-context-command'
+  ]);
+});
+
+test('AeroCalcEngine solves equations, polynomials, and linear systems', () => {
+  const calc = require('../src/calc-engine');
+
+  // Linear equation
+  const lin = calc.solveEquation('2x + 5 = 11');
+  assert.equal(lin.ok, true);
+  assert.equal(lin.method, 'exact');
+  assert.equal(lin.degree, 1);
+  assert.equal(lin.solutions.length, 1);
+  assert.equal(lin.solutions[0].exact, '3');
+
+  // Identity & impossible
+  const idEq = calc.solveEquation('x + 2 = x + 2');
+  assert.equal(idEq.ok, true);
+  assert.equal(idEq.kind, 'identity');
+  const impEq = calc.solveEquation('x + 1 = x + 5');
+  assert.equal(impEq.ok, true);
+  assert.equal(impEq.kind, 'none');
+
+  // Quadratic: 2 real roots
+  const qReal = calc.solveEquation('x^2 - 5x + 6 = 0');
+  assert.equal(qReal.ok, true);
+  assert.equal(qReal.method, 'exact');
+  assert.equal(qReal.meta.discriminant.exact, '1');
+  assert.deepEqual(qReal.solutions.map(s => s.exact), ['2', '3']);
+  assert.equal(qReal.meta.vertex.xExact, '5/2');
+
+  // Quadratic: double root
+  const qDbl = calc.solveEquation('x^2 - 4x + 4 = 0');
+  assert.equal(qDbl.ok, true);
+  assert.equal(qDbl.meta.discriminant.exact, '0');
+  assert.equal(qDbl.solutions.length, 1);
+  assert.equal(qDbl.solutions[0].exact, '2');
+
+  // Quadratic: complex conjugate roots
+  const qCpx = calc.solveEquation('x^2 + 1 = 0');
+  assert.equal(qCpx.ok, true);
+  assert.equal(qCpx.kind, 'complex');
+  assert.deepEqual(qCpx.solutions.map(s => s.exact), ['i', '-i']);
+
+  // Cubic: 3 distinct real roots (x-1)(x-2)(x-3) = x^3 - 6x^2 + 11x - 6
+  const cub3 = calc.solvePolynomial([1, -6, 11, -6]);
+  assert.equal(cub3.ok, true);
+  assert.equal(cub3.degree, 3);
+  assert.deepEqual(cub3.solutions.map(s => s.exact), ['1', '2', '3']);
+
+  // Cubic: 1 real + 2 complex (x^3 - 1 = 0)
+  const cub1 = calc.solveEquation('x^3 = 1');
+  assert.equal(cub1.ok, true);
+  assert.equal(cub1.method, 'exact');
+  assert.equal(cub1.solutions.length, 3);
+  assert.equal(cub1.solutions[0].exact, '1');
+  assert.equal(cub1.solutions[1].isComplex, true);
+
+  // Transcendental numerical equations
+  const trig = calc.solveEquation('sin(x) = 0.5', { angleMode: 'DEG', min: 0, max: 180 });
+  assert.equal(trig.ok, true);
+  assert.equal(trig.method, 'numeric');
+  assert.deepEqual(trig.solutions.map(s => s.exact), ['30', '150']);
+
+  const expEq = calc.solveEquation('exp(x) = 1', { min: -5, max: 5 });
+  assert.equal(expEq.ok, true);
+  assert.equal(expEq.solutions[0].exact, '0');
+
+  const lnEq = calc.solveEquation('ln(x) = 2', { min: 0.01, max: 20 });
+  assert.equal(lnEq.ok, true);
+  assert.ok(Math.abs(lnEq.solutions[0].value - Math.exp(2)) < 1e-5);
+
+  // Pole rejection: 1/x = 0 has NO roots
+  const pole = calc.solveEquation('1/x = 0', { min: -10, max: 10 });
+  assert.equal(pole.ok, true);
+  assert.equal(pole.kind, 'none');
+  assert.equal(pole.solutions.length, 0);
+
+  // Invalid double '='
+  const bad = calc.solveEquation('x = 1 = 2');
+  assert.equal(bad.ok, false);
+
+  // Linear system 2x2 unique: x + y = 5, x - y = 1 -> (3, 2)
+  const s2 = calc.solveLinearSystem([[1, 1, 5], [1, -1, 1]]);
+  assert.equal(s2.ok, true);
+  assert.equal(s2.kind, 'unique');
+  assert.equal(s2.detExact, '-2');
+  assert.deepEqual(s2.solutions.map(s => s.exact), ['3', '2']);
+
+  // Linear system 3x3 unique
+  const s3 = calc.solveLinearSystem([
+    [2, 1, -1, 8],
+    [-3, -1, 2, -11],
+    [-2, 1, 2, -3]
+  ]);
+  assert.equal(s3.ok, true);
+  assert.equal(s3.kind, 'unique');
+  assert.deepEqual(s3.solutions.map(s => s.exact), ['2', '3', '-1']);
+
+  // Linear system infinite & incompatible
+  const sInf = calc.solveLinearSystem([[1, 2, 3], [2, 4, 6]]);
+  assert.equal(sInf.ok, true);
+  assert.equal(sInf.kind, 'infinite');
+
+  const sNone = calc.solveLinearSystem([[1, 2, 3], [2, 4, 7]]);
+  assert.equal(sNone.ok, true);
+  assert.equal(sNone.kind, 'none');
 });

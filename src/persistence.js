@@ -4,7 +4,12 @@
 
 async function loadUserData() {
   try {
-    const s = await window.api.invoke('load-settings');
+    const [s, sp, fld, tb] = await Promise.all([
+      window.api.invoke('load-settings').catch(() => null),
+      window.api.invoke('load-spaces').catch(() => null),
+      window.api.invoke('load-folders').catch(() => []),
+      window.api.invoke('load-tabs').catch(() => [])
+    ]);
     if (s) {
       state.settings = { ...state.settings, ...s };
       if (typeof state.settings.adBlockerEnabled === 'undefined') {
@@ -13,12 +18,20 @@ async function loadUserData() {
       if (!state.settings.siteZoom || typeof state.settings.siteZoom !== 'object') {
         state.settings.siteZoom = {};
       }
-      if (![0, 12, 24, 168].includes(state.settings.archiveTimeHours)) {
+      if (![0, 1, 12, 24, 168].includes(state.settings.archiveTimeHours)) {
         state.settings.archiveTimeHours = 0;
+      }
+      if (![5, 15, 30, 60, 120].includes(state.settings.suspendTimeMinutes)) {
+        state.settings.suspendTimeMinutes = 15;
+      }
+      if (![0, 5, 10, 15, 25].includes(state.settings.liveTabLimit)) {
+        const legacyMap = { 6: 5, 20: 15, 40: 25 };
+        state.settings.liveTabLimit = legacyMap[state.settings.liveTabLimit] ?? 10;
       }
       document.getElementById('setting-sidebar-color').value = state.settings.sidebarColor;
       document.getElementById('setting-tab-suspend').checked = state.settings.tabSuspendEnabled;
-      document.getElementById('setting-suspend-time').value = state.settings.suspendTimeMinutes;
+      document.getElementById('setting-suspend-time').value = String(state.settings.suspendTimeMinutes);
+      document.getElementById('setting-live-limit').value = String(state.settings.liveTabLimit);
       document.getElementById('setting-archive-toggle').checked = state.settings.archiveEnabled;
       document.getElementById('setting-archive-time').value = String(state.settings.archiveTimeHours);
 
@@ -28,7 +41,12 @@ async function loadUserData() {
 
       const align = state.settings.sidebarAlignment || 'left';
       document.getElementById('setting-sidebar-alignment').value = align;
-      document.getElementById('app-shell').classList.toggle('sidebar-right', align === 'right');
+      if (typeof applySidebarAlignment === 'function') applySidebarAlignment(align);
+      else {
+        const shell = document.getElementById('app-shell');
+        shell?.classList.toggle('sidebar-right', align === 'right');
+        shell?.classList.toggle('tabs-top', align === 'top');
+      }
 
       const blur = state.settings.blurIntensity || '16px';
       document.getElementById('setting-blur-intensity').value = blur;
@@ -46,23 +64,23 @@ async function loadUserData() {
       setCheck('setting-auto-pip', state.settings.autoPipEnabled !== false);
       setCheck('setting-tidy-downloads', state.settings.tidyDownloadsEnabled !== false);
       setCheck('setting-5s-preview', state.settings.fiveSecPreviewEnabled !== false);
+      setCheck('setting-passwords-enabled', state.settings.passwordsEnabled !== false);
+      setCheck('setting-password-win-hello', state.settings.passwordWinHelloEnabled !== false);
+      setCheck('setting-password-win-hello-autofill', state.settings.passwordWinHelloAutofill === true);
+      setVal('setting-ai-provider', state.settings.aiProvider || (state.settings.aiEndpoint ? 'custom' : 'gemini'));
       setVal('setting-ai-endpoint', state.settings.aiEndpoint);
-      setVal('setting-ai-model', state.settings.aiModel || 'gpt-4o-mini');
-      setVal('setting-ai-key', state.settings.aiApiKey);
+      setVal('setting-ai-model', state.settings.aiModel || 'gemini-2.5-flash');
+      setVal('setting-ai-key', '');
+      setCheck('setting-ai-sidebar', state.settings.aiSidebarEnabled !== false);
+      setCheck('setting-ai-ask-page', state.settings.aiAskPageEnabled !== false);
+      setCheck('setting-ai-tidy-tabs', state.settings.aiTidyTabsEnabled !== false);
+      setCheck('setting-ai-preview', state.settings.aiPreviewEnabled !== false);
+      setCheck('setting-ai-selection', state.settings.aiSelectionActionsEnabled !== false);
+      if (typeof refreshAiStatus === 'function') refreshAiStatus();
       setCheck('setting-auto-update', state.settings.autoUpdateEnabled !== false);
       setVal('setting-update-repo', state.settings.updateRepo || 'RayanBHS/Aero');
     }
 
-    const [h, sp, fld, bst, nts, tb] = await Promise.all([
-      window.api.invoke('load-history').catch(() => []),
-      window.api.invoke('load-spaces').catch(() => null),
-      window.api.invoke('load-folders').catch(() => []),
-      window.api.invoke('load-boosts').catch(() => []),
-      window.api.invoke('load-notes').catch(() => []),
-      window.api.invoke('load-tabs').catch(() => [])
-    ]);
-
-    if (h) state.history = h;
     if (sp && sp.length) {
       const defaultSpaceBgs = ['#44415a', '#21342e', '#1f2f3f', '#462f35', '#252734'];
       SPACES.length = 0;
@@ -74,8 +92,6 @@ async function loadUserData() {
       });
     }
     if (Array.isArray(fld)) state.folders = fld;
-    if (Array.isArray(bst)) state.boosts = bst;
-    if (Array.isArray(nts)) state.notes = nts;
 
     if (tb && tb.length) {
       state.tabs = tb;
@@ -96,7 +112,32 @@ async function loadUserData() {
 
     const ls = localStorage.getItem('aero_stats');
     if (ls) state.stats = JSON.parse(ls);
+    if (typeof loadSearchHistory === 'function') loadSearchHistory();
   } catch (e) { console.error('Load error:', e); }
+}
+
+async function loadDeferredUserData() {
+  try {
+    const [h, bst, nts, pwds] = await Promise.all([
+      window.api.invoke('load-history').catch(() => []),
+      window.api.invoke('load-boosts').catch(() => []),
+      window.api.invoke('load-notes').catch(() => []),
+      window.api.invoke('load-passwords').catch(() => [])
+    ]);
+    if (Array.isArray(h)) state.history = h;
+    if (Array.isArray(bst)) {
+      state.boosts = bst;
+      if (bst.length && typeof applyBoostToWebview === 'function') {
+        const wv = typeof getActiveWebview === 'function' ? getActiveWebview() : null;
+        if (wv) {
+          try { applyBoostToWebview(wv); } catch {}
+        }
+      }
+    }
+    if (Array.isArray(nts)) state.notes = nts;
+    if (Array.isArray(pwds)) state.passwords = pwds;
+    if (typeof updatePasswordsCountUI === 'function') updatePasswordsCountUI();
+  } catch (e) { console.error('Deferred load error:', e); }
 }
 
 // Bound both the burst rate and the delay. Always send the latest snapshot.

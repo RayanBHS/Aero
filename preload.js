@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // Expose protected APIs to the renderer process
 contextBridge.exposeInMainWorld('api', {
@@ -20,7 +20,15 @@ contextBridge.exposeInMainWorld('api', {
       'open-download',
       'show-download-in-folder',
       'open-little-arc',
-      'set-space-color'
+      'set-space-color',
+      'request-guest-top-color',
+      'update-devtools-bounds',
+      'permission-response',
+      'sync-pip-meta',
+      'set-split-active',
+      'preconnect-url',
+      'open-new-window',
+      'renderer-ready'
     ];
     if (validChannels.includes(channel)) {
       ipcRenderer.send(channel, data);
@@ -35,7 +43,21 @@ contextBridge.exposeInMainWorld('api', {
       'initial-stats',
       'download-update',
       'mouse-nav-command',
-      'update-status'
+      'update-status',
+      'guest-top-color',
+      'guest-favicon',
+      'password-form-detected',
+      'password-form-submitted',
+      'password-draft-state',
+      'permission-request',
+      'pip-event',
+      'page-context-menu',
+      'open-aerologie-app',
+      'open-pdf-data',
+      'notes-synced',
+      'chrome-context-menu',
+      'guest-fullscreen',
+      'extensions-updated'
     ];
     if (validChannels.includes(channel)) {
       ipcRenderer.on(channel, (event, ...args) => func(...args));
@@ -58,21 +80,79 @@ contextBridge.exposeInMainWorld('api', {
       'capture-rect',
       'preview-url',
       'ask-ai',
+      'save-ai-key',
+      'get-ai-status',
+      'test-ai-connection',
+      'ai-tidy-tabs',
       'query-page-text',
       'toggle-pip',
+      'get-media-state',
+      'media-control',
       'apply-boost-js',
       'start-zap',
       'set-guest-zoom',
+      'set-tab-keep-active',
       'load-extension',
       'list-extensions',
       'remove-extension',
       'get-update-info',
       'check-for-updates',
-      'install-update'
+      'install-update',
+      'load-passwords',
+      'save-password',
+      'delete-password',
+      'fill-guest-password',
+      'get-win-hello-status',
+      'unlock-password-vault',
+      'reveal-password',
+      'lock-password-vault',
+      'attach-devtools',
+      'detach-devtools',
+      'open-detached-devtools',
+      'open-local-file-dialog',
+      'navigate-guest-local',
+      'resolve-site-favicon',
+      'page-context-command',
+      'get-aerologie-shortcuts',
+      'set-aerologie-shortcut',
+      'launch-aerologie-window',
+      'pdf-open-dialog',
+      'pdf-read-file',
+      'pdf-get-printers',
+      'pdf-print-file',
+      'pdf-save-file',
+      'pdf-pick-merge-files',
+      'pdf-pick-image-file',
+      'import-detect-browsers',
+      'import-preview-source',
+      'import-pick-file',
+      'import-execute',
+      'print-guest-page',
+      'open-extension-popup',
+      'install-extension-crx',
+      'install-extension-webstore',
+      'get-default-browser-status',
+      'set-default-browser',
+      'get-site-info',
+      'revoke-site-permission',
+      'clear-site-cookies',
+      'query-reader-article',
+      'fill-guest-autofill',
+      'export-aero-backup',
+      'import-aero-backup'
     ];
     if (validChannels.includes(channel)) {
       return ipcRenderer.invoke(channel, data);
     }
     return Promise.reject(new Error(`Unauthorized IPC channel: ${channel}`));
+  },
+  getPathForFile: file => {
+    try {
+      return webUtils && typeof webUtils.getPathForFile === 'function'
+        ? (webUtils.getPathForFile(file) || '')
+        : '';
+    } catch {
+      return '';
+    }
   }
 });

@@ -21,11 +21,282 @@ app.whenReady().then(async () => {
   const tabs = ['A','B','C'].map((id,i)=>({id,title:id,space:0,favorite:i===0,pinned:i===1,url:'about:blank'}));
   ipcMain.handle('load-tabs',()=>tabs);
   for(const name of ['load-history','load-spaces','load-folders','load-boosts','load-notes','load-downloads','list-extensions']) ipcMain.handle(name,()=>[]);
-  ipcMain.handle('ask-ai',()=>({offline:true}));
+  let mockAiState = { apiKey: '', provider: 'gemini', model: 'gemini-2.5-flash', endpoint: '' };
+  const isLocalMockProvider = p => p === 'ollama' || p === 'lmstudio';
+  const getMockAiStatus = () => ({
+    configured: Boolean(mockAiState.apiKey || isLocalMockProvider(mockAiState.provider)),
+    hasKey: Boolean(mockAiState.apiKey),
+    keyHint: mockAiState.apiKey ? (mockAiState.apiKey.slice(0, 4) + '••••' + mockAiState.apiKey.slice(-4)) : '',
+    provider: mockAiState.provider,
+    model: mockAiState.model,
+    endpoint: mockAiState.endpoint,
+    encrypted: true
+  });
+  ipcMain.handle('get-ai-status', () => getMockAiStatus());
+  ipcMain.handle('save-ai-key', (_, { apiKey }) => {
+    mockAiState.apiKey = String(apiKey || '').trim();
+    return { ok: true, ...getMockAiStatus() };
+  });
+  ipcMain.handle('test-ai-connection', (_, overrides) => {
+    const key = (overrides?.apiKey || mockAiState.apiKey || '').trim();
+    if (!key && !isLocalMockProvider(overrides?.provider)) return { ok: false, offline: true, error: 'Aucune clé API.' };
+    return { ok: true, answer: 'OK', model: overrides?.model || mockAiState.model, latencyMs: 42 };
+  });
+  ipcMain.handle('ai-tidy-tabs', (_, { tabs }) => ({
+    ok: true,
+    order: tabs.map(t => t.id).reverse(),
+    categories: ['Dev', 'Médias']
+  }));
+  ipcMain.handle('ask-ai', (_, payload) => {
+    if (!mockAiState.apiKey && !isLocalMockProvider(mockAiState.provider)) return { offline: true };
+    if (payload?.mode === 'boost-css') return { ok: true, answer: '```css\nbody { background: #101218; }\n```' };
+    return {
+      ok: true,
+      answer: '## Résumé\n- Point **clé** avec `code`\n<img src=x onerror=alert(1)>'
+    };
+  });
   ipcMain.handle('get-update-info',()=>({appVersion:'1.0.0',electronVersion:'45.8.2',chromeVersion:'156.0.8078.159',isPackaged:false,status:'up-to-date',availableVersion:null,latestElectron:'45.8.2',progress:0,message:''}));
   ipcMain.handle('check-for-updates',()=>({appVersion:'1.0.0',electronVersion:'45.8.2',chromeVersion:'156.0.8078.159',isPackaged:false,status:'available',availableVersion:null,latestElectron:'45.9.0',progress:0,message:''}));
   ipcMain.handle('load-settings',()=>({sidebarWidth:400}));
   ipcMain.handle('get-initial-stats',()=>({blockedCount:0}));
+  ipcMain.handle('capture-rect', async (_, rect) => {
+    try {
+      const img = await wc.capturePage({ x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) });
+      if (img && !img.isEmpty()) return img.toDataURL();
+    } catch {}
+    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  });
+  let mockVault = [];
+  let mockWinHello = { available: false, status: 'NotConfiguredForUser', unlocked: false, nextResult: 'Verified' };
+  const serializeMockVault = () => mockVault.map(item =>
+    (mockWinHello.available && !mockWinHello.unlocked) ? { ...item, password: '', locked: true } : { ...item, locked: false }
+  );
+  ipcMain.handle('get-win-hello-status', () => ({
+    available: mockWinHello.available,
+    status: mockWinHello.status,
+    enabled: true,
+    autofillProtected: false,
+    unlocked: mockWinHello.unlocked,
+    unlockedUntil: mockWinHello.unlocked ? Date.now() + 120000 : 0
+  }));
+  ipcMain.handle('unlock-password-vault', () => {
+    if (!mockWinHello.available) return { ok: true, status: mockWinHello.status, unavailable: true, unlockedUntil: 0, list: serializeMockVault() };
+    if (mockWinHello.nextResult !== 'Verified') return { ok: false, status: mockWinHello.nextResult };
+    mockWinHello.unlocked = true;
+    return { ok: true, status: 'Verified', unlockedUntil: Date.now() + 120000, list: serializeMockVault() };
+  });
+  ipcMain.handle('reveal-password', (_, data) => {
+    const entry = mockVault.find(x => x.id === data?.id);
+    if (!entry) return { ok: false, status: 'NotFound' };
+    if (!mockWinHello.available) return { ok: true, status: mockWinHello.status, password: entry.password, unlockedUntil: 0 };
+    if (!mockWinHello.unlocked) {
+      if (mockWinHello.nextResult !== 'Verified') return { ok: false, status: mockWinHello.nextResult };
+      mockWinHello.unlocked = true;
+    }
+    return { ok: true, status: 'Verified', password: entry.password, unlockedUntil: Date.now() + 120000 };
+  });
+  ipcMain.handle('lock-password-vault', () => { mockWinHello.unlocked = false; return { ok: true }; });
+  ipcMain.handle('__test-set-win-hello', (_, cfg) => { Object.assign(mockWinHello, cfg); return mockWinHello; });
+  ipcMain.handle('load-passwords', () => serializeMockVault());
+  ipcMain.handle('save-password', (_, input) => {
+    const now = Date.now();
+    let entry = input.id ? mockVault.find(x => x.id === input.id) : mockVault.find(x => x.host === input.host && x.username === input.username);
+    if (entry) Object.assign(entry, input, { updatedAt: now });
+    else { entry = { ...input, id: 'pwd_' + Math.random().toString(36).slice(2, 8), updatedAt: now }; mockVault.unshift(entry); }
+    const ser = serializeMockVault();
+    return { entry: ser.find(x => x.id === entry.id), list: ser };
+  });
+  ipcMain.handle('delete-password', (_, id) => { mockVault = mockVault.filter(x => x.id !== id); return { ok: true, list: serializeMockVault() }; });
+  ipcMain.handle('fill-guest-password',()=>({ ok: true }));
+  let lastDevToolsAttach = null;
+  ipcMain.handle('attach-devtools',(_,data)=>{ lastDevToolsAttach = data; return { ok: true }; });
+  ipcMain.handle('detach-devtools',()=>({ ok: true }));
+  ipcMain.handle('open-detached-devtools',()=>({ ok: true }));
+  ipcMain.handle('get-media-state',()=>({ hasMedia: true, hasVideo: true, playing: true, paused: false, muted: false, currentTime: 42, duration: 120, title: 'Midnight City', artist: 'M83', artwork: '', isPip: false }));
+  ipcMain.handle('media-control',(_,data)=>({ ok: true, playing: data.action === 'toggle-play' ? false : true }));
+  let lastPipMeta = null;
+  ipcMain.handle('toggle-pip',()=>true);
+  const mockFavPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  ipcMain.handle('resolve-site-favicon',(_, targetUrl)=>(typeof targetUrl === 'string' && targetUrl.startsWith('https://fav-resolve.test/')) ? mockFavPng : null);
+  const mockAeroShortcuts = {
+    calculatrice: { startMenu: false, desktop: false },
+    musique: { startMenu: false, desktop: false },
+    notes: { startMenu: false, desktop: false }
+  };
+  let lastLaunchedAeroApp = null;
+  ipcMain.handle('get-aerologie-shortcuts', () => ({ ...mockAeroShortcuts }));
+  ipcMain.handle('set-aerologie-shortcut', (_, { appId, location, enabled }) => {
+    if (!mockAeroShortcuts[appId]) return { ok: false };
+    if (location === 'start-menu' || location === 'both') mockAeroShortcuts[appId].startMenu = Boolean(enabled);
+    if (location === 'desktop' || location === 'both') mockAeroShortcuts[appId].desktop = Boolean(enabled);
+    return { ok: true, appId, ...mockAeroShortcuts[appId] };
+  });
+  let lastKeepActiveCall = null;
+  ipcMain.handle('get-default-browser-status', () => ({ isDefault: false }));
+  ipcMain.handle('set-default-browser', () => ({ ok: true, isDefault: false }));
+  ipcMain.handle('set-tab-keep-active', (_, data) => {
+    lastKeepActiveCall = data;
+    return { ok: true, enabled: Boolean(data?.enabled) };
+  });
+  ipcMain.handle('launch-aerologie-window', (_, { appId }) => {
+    lastLaunchedAeroApp = appId;
+    return { ok: true };
+  });
+  ipcMain.handle('import-detect-browsers', async () => {
+    const imp = require('../browser-importer');
+    const list = imp.detectInstalledBrowsers();
+    const exeMap = imp.extractWindowsExeIcons(list.map(s => s._internalPaths?.exePath).filter(Boolean));
+    const icons = list.map(src => {
+      try {
+        const ip = src._internalPaths || {};
+        if (ip.iconPath && fs.existsSync(ip.iconPath)) {
+          let img = require('electron').nativeImage.createFromPath(ip.iconPath);
+          if (!img.isEmpty()) {
+            const sz = img.getSize();
+            if (sz.width > 64 || sz.height > 64) img = img.resize({ width: 64, height: 64, quality: 'best' });
+            return img.toDataURL();
+          }
+        }
+        if (ip.exePath) return exeMap.get(ip.exePath.toLowerCase()) || '';
+      } catch {}
+      return '';
+    });
+    const realSources = list.map((src, i) => ({
+      id: src.id,
+      browserId: src.browserId,
+      browserName: src.browserName,
+      profileName: src.profileName,
+      kind: src.kind,
+      diaEncryptedNotice: Boolean(src.diaEncryptedNotice),
+      iconDataUrl: icons[i] || '',
+      capabilities: { ...src.capabilities }
+    }));
+    // Prepend deterministic mock Arc/Dia IDs only when testing without preview, or append real detected browsers for preview
+    if (process.env.AERO_IMPORTER_PREVIEW && realSources.length) {
+      return { ok: true, sources: realSources };
+    }
+    return {
+      ok: true,
+      sources: [
+        {
+          id: 'arc_mock',
+          browserId: 'arc',
+          browserName: 'Arc',
+          profileName: '2 espaces',
+          kind: 'arc',
+          diaEncryptedNotice: false,
+          iconDataUrl: mockFavPng,
+          capabilities: { spaces: true, favorites: true, folders: true, openTabs: true, history: true, passwords: false }
+        },
+        {
+          id: 'dia_mock',
+          browserId: 'dia',
+          browserName: 'Dia',
+          profileName: 'Profil principal',
+          kind: 'dia',
+          diaEncryptedNotice: true,
+          iconDataUrl: mockFavPng,
+          capabilities: { spaces: false, favorites: false, folders: false, openTabs: false, history: true, passwords: false }
+        }
+      ]
+    };
+  });
+  ipcMain.handle('import-preview-source', (_, { sourceId }) => {
+    if (sourceId === 'dia_mock') {
+      return {
+        ok: true,
+        sourceId: 'dia_mock',
+        browserId: 'dia',
+        browserName: 'Dia',
+        profileName: 'Profil principal',
+        kind: 'dia',
+        diaEncryptedNotice: true,
+        stats: { spaces: 0, favorites: 0, folders: 0, subfolders: 0, pinnedTabs: 0, openTabs: 0, history: 42, passwords: 0 },
+        spaceList: []
+      };
+    }
+    return {
+      ok: true,
+      sourceId: 'arc_mock',
+      browserId: 'arc',
+      browserName: 'Arc',
+      profileName: '2 espaces',
+      kind: 'arc',
+      diaEncryptedNotice: false,
+      stats: { spaces: 2, favorites: 1, folders: 2, subfolders: 1, pinnedTabs: 2, openTabs: 1, history: 1, passwords: 0 },
+      spaceList: [
+        { name: 'Arc Perso', icon: '🌿', color: '#10b981', bgColor: '#1b2d26', folders: 2, subfolders: 1, tabs: 2, favorites: 1, openTabs: 1 },
+        { name: 'Arc Work', icon: '💼', color: '#6366f1', bgColor: '#23223b', folders: 0, subfolders: 0, tabs: 0, favorites: 0, openTabs: 0 }
+      ]
+    };
+  });
+  ipcMain.handle('import-execute', () => ({
+    ok: true,
+    payload: {
+      spaces: [
+        { name: 'Arc Perso', icon: '🌿', color: '#10b981', rgb: '16,185,129', bgColor: '#1b2d26' },
+        { name: 'Arc Work', icon: '💼', color: '#6366f1', rgb: '99,102,241', bgColor: '#23223b' }
+      ],
+      folders: [
+        { tempId: 'tmp_f1', name: 'Études', spaceIndex: 0, collapsed: false },
+        { tempId: 'tmp_f2', name: 'Crypto', parentTempId: 'tmp_f1', spaceIndex: 0, collapsed: false }
+      ],
+      favorites: [
+        { title: 'GitHub Arc', url: 'https://github.com/arc-import-test', spaceIndex: 0 }
+      ],
+      pinnedTabs: [
+        { title: 'Cours Crypto', url: 'https://example.org/crypto-arc', folderTempId: 'tmp_f2', spaceIndex: 0 },
+        { title: 'Portail Études', url: 'https://example.org/etudes-arc', folderTempId: 'tmp_f1', spaceIndex: 0 }
+      ],
+      openTabs: [
+        { title: 'Article du jour', url: 'https://example.org/today-arc', spaceIndex: 0 }
+      ],
+      history: [
+        { title: 'Historique Arc', url: 'https://example.org/history-arc', timestamp: Date.now() - 5000 }
+      ]
+    },
+    stats: { spaces: 2, folders: 2, subfolders: 1, favorites: 1, pinnedTabs: 2, openTabs: 1, history: 1, passwords: 0 }
+  }));
+  function buildSamplePdfBytes() {
+    const enc = s => Buffer.from(s, 'latin1');
+    const objects = [
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >>\nendobj\n',
+      '4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>\nendobj\n',
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n'
+    ];
+    const s1 = 'BT /F1 28 Tf 64 700 Td (Guide Aero PDF) Tj 0 -40 Td /F1 14 Tf (Lecteur integre haute vitesse avec recherche et mode OLED.) Tj 0 -28 Td (Mot cle : Aerologie) Tj ET';
+    const s2 = 'BT /F1 24 Tf 64 700 Td (Page 2 - Resume IA) Tj 0 -38 Td /F1 14 Tf (Aero IA peut lire et resumer ce document ouvert.) Tj 0 -28 Td (Mot cle : Aerologie) Tj ET';
+    objects.push(`6 0 obj\n<< /Length ${s1.length} >>\nstream\n${s1}\nendstream\nendobj\n`);
+    objects.push(`7 0 obj\n<< /Length ${s2.length} >>\nstream\n${s2}\nendstream\nendobj\n`);
+    const parts = [enc('%PDF-1.4\n')];
+    const offsets = [0];
+    let pos = parts[0].length;
+    for (const obj of objects) {
+      offsets.push(pos);
+      const b = enc(obj);
+      parts.push(b);
+      pos += b.length;
+    }
+    const xrefPos = pos;
+    let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let i = 1; i <= objects.length; i++) {
+      xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+    parts.push(enc(xref + trailer));
+    return Buffer.concat(parts);
+  }
+  ipcMain.handle('pdf-read-file', (_, payload) => {
+    const filePath = String(payload?.filePath || '');
+    if (filePath.includes('2526-SM503M-DE.pdf')) {
+      return { ok: true, bytes: buildSamplePdfBytes(), name: '2526-SM503M-DE.pdf', path: filePath, size: 144384 };
+    }
+    return { ok: false, error: 'not-found' };
+  });
+  ipcMain.on('sync-pip-meta',(_,data)=>{ lastPipMeta = data; });
+  ipcMain.on('update-devtools-bounds',()=>{});
   await win.loadFile(path.join(root,'index.html'));
   const run = script => wc.executeJavaScript(script);
   await wait(500);
@@ -316,7 +587,7 @@ app.whenReady().then(async () => {
       document.getElementById('command-bar-overlay').classList.contains('show');
     closeCommandBar();
 
-    // Split mode button opens popup with 5 options
+    // Split mode button opens popup with 9 options
     if (!state.splitActive) toggleSplitView();
     document.getElementById('split-orientation-btn').click();
     const splitPopupOpen = document.getElementById('mode-picker-overlay').classList.contains('show');
@@ -354,8 +625,415 @@ app.whenReady().then(async () => {
     engChoices: 4,
     escClosedOnlyPicker: true,
     splitPopupOpen: true,
-    splitChoices: 5,
+    splitChoices: 9,
     shieldStrict: true
+  });
+  // Wait for sidebar space-slide animation from gestAndModeCheck to finish before reading tab drag coordinates
+  await wait(320);
+  // Verify directional Split View drops (L/R/T/B incl. active tab), 3-pane asymmetric & 4-pane grid, non-overlapping toolbar, independent nav/URL headers, and sidebar-colored gaps
+  const splitDragCoords = await run(`(() => {
+    setSplitVisible(false);
+    const activeTabId = state.activeTabId.left;
+    const tabEl = document.querySelector('#sidebar [data-id="' + activeTabId + '"]');
+    const frameRect = document.getElementById('split-container').getBoundingClientRect();
+    const tr = tabEl ? tabEl.getBoundingClientRect() : null;
+    return {
+      activeTabId,
+      sx: tr ? Math.round(tr.left + tr.width / 2) : 0,
+      sy: tr ? Math.round(tr.top + tr.height / 2) : 0,
+      topX: Math.round(frameRect.left + frameRect.width * 0.5),
+      topY: Math.round(frameRect.top + 30)
+    };
+  })()`);
+  wc.sendInputEvent({ type: 'mouseMove', x: splitDragCoords.sx, y: splitDragCoords.sy });
+  await wait(40);
+  wc.sendInputEvent({ type: 'mouseDown', x: splitDragCoords.sx, y: splitDragCoords.sy, button: 'left', modifiers: ['leftButtonDown'], clickCount: 1 });
+  await wait(30);
+  wc.sendInputEvent({ type: 'mouseMove', x: splitDragCoords.topX, y: splitDragCoords.topY, button: 'left', modifiers: ['leftButtonDown'] });
+  await wait(60);
+  const topDropPreview = await run(`(() => {
+    const p = document.getElementById('split-drop-preview');
+    return { visible: !p.classList.contains('hidden'), label: document.getElementById('split-drop-label').textContent };
+  })()`);
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  wc.sendInputEvent({ type: 'mouseUp', x: splitDragCoords.topX, y: splitDragCoords.topY, button: 'left', clickCount: 1 });
+  await wait(50);
+
+  const splitFlexCheck = await run(`(() => {
+    const toHex = rgb => {
+      const m = rgb.match(/\\d+/g);
+      if (!m || m.length < 3) return rgb.toLowerCase();
+      return '#' + m.slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('');
+    };
+    const pool = state.tabs.filter(t => t.space === state.activeSpace).slice(0, 4).map(t => t.id);
+    while (pool.length < 4) pool.push(createNewTab('about:blank', false, state.activeSpace, 'P' + pool.length).id);
+    setSplitVisible(false);
+    selectTab(pool[0], 'left');
+
+    dropTabIntoSplit(pool[1], 'left', 'left');
+    const dirLeft = { layout: state.splitLayout, left: state.activeTabId.left === pool[1], right: state.activeTabId.right === pool[0] };
+    setSplitVisible(false);
+    selectTab(pool[0], 'left');
+
+    dropTabIntoSplit(pool[0], 'left', 'top');
+    const activeTabTop = { layout: state.splitLayout, topIsActive: state.activeTabId.left === pool[0], hasTwoPanes: state.paneCount === 2 };
+    setSplitVisible(false);
+    selectTab(pool[0], 'left');
+
+    dropTabIntoSplit(pool[1], 'left', 'bottom');
+    const dirBottom = { layout: state.splitLayout, top: state.activeTabId.left === pool[0], bottom: state.activeTabId.right === pool[1] };
+
+    dropTabIntoSplit(pool[2], 'right', 'left');
+    const toThree = { count: state.paneCount, layout: state.splitLayout };
+
+    dropTabIntoSplit(pool[3], 'left', 'left');
+    const toFour = { count: state.paneCount, layout: state.splitLayout, toolbarAddHidden: document.getElementById('split-add-pane-btn').classList.contains('hidden') };
+
+    // Apply left-main 3-pane layout for Dia header, sidebar toolbar, surface adaptation & geometry audit
+    applySplitConfiguration('left-main', [pool[0], pool[1], pool[2]], 'right');
+    const tb = document.getElementById('split-toolbar');
+    const sb = document.getElementById('sidebar');
+    const omnibox = document.getElementById('omnibox');
+    const toolbarInSidebar = sb.contains(tb) && !tb.classList.contains('hidden');
+    const omniboxHiddenInSplit = omnibox.classList.contains('hidden');
+    const headerHasToolbar = [...document.querySelectorAll('.panel-header')].some(h => h.contains(tb));
+
+    const container = document.getElementById('split-container');
+    const allIndependent = ['left', 'right', 'pane3'].every(side => {
+      const h = document.getElementById(side + '-panel-header');
+      return h && !h.classList.contains('hidden') &&
+        h.querySelectorAll('.panel-nav-btn').length === 3 &&
+        Boolean(h.querySelector('.panel-url-pill')) &&
+        getComputedStyle(h).borderBottomWidth === '0px' &&
+        getComputedStyle(h).boxShadow === 'none';
+    });
+
+    // Verify Dia domain / title formatting
+    const tLeft = state.tabs.find(t => t.id === pool[0]);
+    const tRight = state.tabs.find(t => t.id === pool[1]);
+    const prevLeft = { url: tLeft.url, title: tLeft.title, topColor: tLeft.topColor };
+    const prevRight = { url: tRight.url, title: tRight.title, topColor: tRight.topColor };
+    tLeft.url = 'https://kyara.games/play';
+    tLeft.title = 'SHu-9 — Kyara';
+    tLeft.topColor = '#0d0a14';
+    updatePaneHeader('left');
+    tRight.url = 'https://www.youtube.com/';
+    tRight.title = 'Accueil';
+    tRight.topColor = '#ffffff';
+    updatePaneHeader('right');
+    const diaFormatOk =
+      document.getElementById('left-panel-domain').textContent === 'kyara.games' &&
+      !document.getElementById('left-panel-sep').classList.contains('hidden') &&
+      document.getElementById('left-panel-sep').textContent === '/' &&
+      document.getElementById('left-panel-title').textContent === 'SHu-9 — Kyara';
+
+    const leftHeader = document.getElementById('left-panel-header');
+    const rightHeader = document.getElementById('right-panel-header');
+    leftHeader.style.transition = 'none';
+    rightHeader.style.transition = 'none';
+    applyPaneHeaderSurface('left', '#0d0a14');
+    applyPaneHeaderSurface('right', '#ffffff');
+    leftHeader.offsetHeight;
+    rightHeader.offsetHeight;
+    const darkSurfaceOk = leftHeader.classList.contains('is-dark-surface') &&
+      getComputedStyle(leftHeader).backgroundColor === 'rgb(13, 10, 20)';
+    const lightSurfaceOk = rightHeader.classList.contains('is-light-surface') &&
+      getComputedStyle(rightHeader).backgroundColor === 'rgb(255, 255, 255)';
+    leftHeader.style.transition = '';
+    rightHeader.style.transition = '';
+
+    const sidebarBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim().toLowerCase();
+    const gapBgMatchesSidebar = toHex(getComputedStyle(container).backgroundColor) === sidebarBg;
+    const leftRect = document.getElementById('left-panel').getBoundingClientRect();
+    const rightRect = document.getElementById('right-panel').getBoundingClientRect();
+    const p3Rect = document.getElementById('pane3-panel').getBoundingClientRect();
+    const asymmetricOk = leftRect.height > rightRect.height * 1.5 && Math.abs(rightRect.left - p3Rect.left) <= 2 && p3Rect.top > rightRect.bottom;
+
+    // Restore tab metadata only after optional preview capture
+    if (!window.__keepDiaSplitPreview) {
+      Object.assign(tLeft, prevLeft);
+      Object.assign(tRight, prevRight);
+    }
+    return {
+      dirLeft, activeTabTop, dirBottom, toThree, toFour,
+      toolbarInSidebar, omniboxHiddenInSplit, headerHasToolbar,
+      allIndependent, diaFormatOk, darkSurfaceOk, lightSurfaceOk,
+      gapBgMatchesSidebar, asymmetricOk
+    };
+  })()`);
+  if (process.env.AERO_SPLIT_PREVIEW) {
+    fs.mkdirSync(path.dirname(process.env.AERO_SPLIT_PREVIEW), { recursive: true });
+    await wait(300);
+    await run(`(async () => {
+      if (splitColorWatchTimer) { clearInterval(splitColorWatchTimer); splitColorWatchTimer = null; }
+      const ids = activePanes().map(p => state.activeTabId[p]);
+      const t0 = state.tabs.find(t => t.id === ids[0]);
+      const t1 = state.tabs.find(t => t.id === ids[1]);
+      const lh = document.getElementById('left-panel-header');
+      const rh = document.getElementById('right-panel-header');
+      if (lh) lh.style.transition = 'none';
+      if (rh) rh.style.transition = 'none';
+      if (t0) { t0.url = 'https://kyara.games/play'; t0.title = 'SHu-9 — Kyara'; t0.topColor = '#0d0a14'; updatePaneHeader('left'); applyPaneHeaderSurface('left', '#0d0a14'); }
+      if (t1) { t1.url = 'https://www.youtube.com/'; t1.title = 'Accueil'; t1.topColor = '#ffffff'; updatePaneHeader('right'); applyPaneHeaderSurface('right', '#ffffff'); }
+      lh?.offsetHeight;
+      rh?.offsetHeight;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      if (t0) { applyPaneHeaderSurface('left', '#0d0a14'); }
+    })()`);
+    fs.writeFileSync(process.env.AERO_SPLIT_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => {
+      const lh = document.getElementById('left-panel-header');
+      const rh = document.getElementById('right-panel-header');
+      if (lh) lh.style.transition = '';
+      if (rh) rh.style.transition = '';
+    })()`);
+  }
+  const splitExitCheck = await run(`(() => {
+    setSplitVisible(false);
+    return {
+      omniboxRestored: !document.getElementById('omnibox').classList.contains('hidden'),
+      toolbarHidden: document.getElementById('split-toolbar').classList.contains('hidden')
+    };
+  })()`);
+  assert.deepEqual(topDropPreview, { visible: true, label: 'Partager en haut' });
+  assert.deepEqual(splitFlexCheck, {
+    dirLeft: { layout: 'cols-2', left: true, right: true },
+    activeTabTop: { layout: 'rows-2', topIsActive: true, hasTwoPanes: true },
+    dirBottom: { layout: 'rows-2', top: true, bottom: true },
+    toThree: { count: 3, layout: 'top-main' },
+    toFour: { count: 4, layout: 'grid-4', toolbarAddHidden: true },
+    toolbarInSidebar: true,
+    omniboxHiddenInSplit: true,
+    headerHasToolbar: false,
+    allIndependent: true,
+    diaFormatOk: true,
+    darkSurfaceOk: true,
+    lightSurfaceOk: true,
+    gapBgMatchesSidebar: true,
+    asymmetricOk: true
+  });
+  assert.deepEqual(splitExitCheck, { omniboxRestored: true, toolbarHidden: true });
+  // Verify persistent split groups never mix when clicking another tab or opening a new tab
+  const splitGroupIsolationCheck = await run(`(() => {
+    const plain = state.tabs.filter(t => t.space === 0 && !t.favorite && !t.folderId);
+    const [tA, tB, tC] = plain.slice(0, 3);
+    selectTab(tA.id);
+    applySplitConfiguration('cols-2', [tA.id, tB.id], 'left');
+    const groupId = state.activeSplitGroupId;
+    const activeSplitPanes = document.querySelectorAll('webview:not(.offscreen-tab)').length;
+
+    // Click plain tab C -> displays alone, split group [A | B] stays intact (inactive) in sidebar
+    document.querySelector('#sidebar .tab-item[data-id="' + tC.id + '"]').click();
+    const afterClickPlain = {
+      splitActive: state.splitActive,
+      omniboxVisible: !document.getElementById('omnibox').classList.contains('hidden'),
+      toolbarHidden: document.getElementById('split-toolbar').classList.contains('hidden'),
+      visibleWebviews: document.querySelectorAll('webview:not(.offscreen-tab)').length,
+      leftIsC: state.activeTabId.left === tC.id,
+      groupKeptInSidebar: Boolean(document.querySelector('.split-tab-item[data-split-group-id="' + groupId + '"]:not(.active)'))
+    };
+
+    // Click right half of saved split group [A | B] -> restores full split view focusing B
+    document.querySelector('.split-tab-item[data-split-group-id="' + groupId + '"] .split-tab-half.right-half').click();
+    const afterClickGroup = {
+      splitActive: state.splitActive,
+      visibleWebviews: document.querySelectorAll('webview:not(.offscreen-tab)').length,
+      focused: getFocusedPanel(),
+      pairIntact: state.activeTabId.left === tA.id && state.activeTabId.right === tB.id
+    };
+
+    // Opening a new tab while split is active displays it alone without overwriting [A | B]
+    const tNew = createNewTab('about:blank', false, 0, 'SoloNew');
+    selectTab(tNew.id);
+    const afterNewTab = {
+      splitActive: state.splitActive,
+      leftIsNew: state.activeTabId.left === tNew.id,
+      groupStillIntact: state.splitGroups.some(g => g.id === groupId && g.tabIds.includes(tA.id) && g.tabIds.includes(tB.id))
+    };
+
+    // Clean up
+    closeTab(tNew.id);
+    activateSplitGroup(groupId, tA.id);
+    setSplitVisible(false);
+    return { activeSplitPanes, afterClickPlain, afterClickGroup, afterNewTab };
+  })()`);
+  assert.deepEqual(splitGroupIsolationCheck, {
+    activeSplitPanes: 2,
+    afterClickPlain: {
+      splitActive: false,
+      omniboxVisible: true,
+      toolbarHidden: true,
+      visibleWebviews: 1,
+      leftIsC: true,
+      groupKeptInSidebar: true
+    },
+    afterClickGroup: {
+      splitActive: true,
+      visibleWebviews: 2,
+      focused: 'right',
+      pairIntact: true
+    },
+    afterNewTab: {
+      splitActive: false,
+      leftIsNew: true,
+      groupStillIntact: true
+    }
+  });
+  // Verify Password Manager inside Settings, confined non-blurred overlays, and sober border radii
+  const passwordManagerCheck = await run(`(async () => {
+    const noSidebarKeyBtn = !document.getElementById('passwords-btn');
+    await openPasswordsModal();
+    const frame = document.getElementById('webview-frame');
+    const settingsOv = document.getElementById('settings-modal');
+    const cmdOv = document.getElementById('command-bar-overlay');
+    const settingsWin = settingsOv.querySelector('.reglages-fenetre');
+    const cmdWin = cmdOv.querySelector('.command-modal');
+    const sb = document.getElementById('sidebar');
+    const wcControls = document.getElementById('window-controls');
+
+    const confinedInFrame = settingsOv.parentElement === frame && cmdOv.parentElement === frame;
+    const activeWv = document.querySelector('#split-container webview:not(.is-pip-webview):not(.offscreen-tab)');
+    const settingsSiteBlur =
+      getComputedStyle(settingsOv).backdropFilter.includes('blur') &&
+      (!activeWv || getComputedStyle(activeWv).filter.includes('blur')) &&
+      getComputedStyle(sb).filter === 'none';
+    const cmdNoBlur = getComputedStyle(cmdOv).backdropFilter === 'none';
+    const ovRect = settingsOv.getBoundingClientRect();
+    const sbRect = sb.getBoundingClientRect();
+    const wcRect = wcControls.getBoundingClientRect();
+    const clearsSidebar = ovRect.left >= sbRect.right - 1 || ovRect.right <= sbRect.left + 1;
+    const clearsWindowControls = ovRect.left >= wcRect.right - 1 || ovRect.right <= wcRect.left + 1;
+    const soberRadii =
+      parseFloat(getComputedStyle(settingsWin).borderTopLeftRadius) <= 16 &&
+      parseFloat(getComputedStyle(cmdWin).borderTopLeftRadius) <= 16;
+    const passwordsPaneActive = document.querySelector('.prefs-pane[data-pane="passwords"]').classList.contains('active');
+
+    document.getElementById('pwd-add-toggle-btn').click();
+    document.getElementById('pwd-field-host').value = 'github.com';
+    document.getElementById('pwd-field-user').value = 'rayan@aero.app';
+    document.getElementById('pwd-generate-btn').click();
+    const genLen = document.getElementById('pwd-field-pass').value.length;
+    document.getElementById('pwd-editor-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 80));
+    const countAfterAdd = state.passwords.length;
+    const maskedInitially = document.querySelector('#passwords-list .pwd-secret')?.textContent.includes('•');
+    document.querySelector('#passwords-list .pwd-action-btn:nth-child(2)').click();
+    const revealedOk = !document.querySelector('#passwords-list .pwd-secret')?.textContent.includes('•');
+    const search = document.getElementById('pwd-search-input');
+    search.value = 'github';
+    search.dispatchEvent(new Event('input'));
+    const filteredMatch = document.querySelectorAll('#passwords-list .pwd-item').length;
+    search.value = 'nonexistent-xyz';
+    search.dispatchEvent(new Event('input'));
+    const filteredEmpty = document.querySelectorAll('#passwords-list .pwd-item').length;
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+
+    return {
+      noSidebarKeyBtn, confinedInFrame, settingsSiteBlur, cmdNoBlur,
+      clearsSidebar, clearsWindowControls, soberRadii, passwordsPaneActive,
+      genLenOk: genLen >= 16, countAfterAdd, maskedInitially, revealedOk, filteredMatch, filteredEmpty
+    };
+  })()`);
+  if (process.env.AERO_PASSWORDS_PREVIEW) {
+    fs.mkdirSync(path.dirname(process.env.AERO_PASSWORDS_PREVIEW), { recursive: true });
+    await run(`(async () => {
+      await window.api.invoke('save-password', { host: 'myefrei.fr', username: 'r.belhous@efrei.net', password: 'StrongDemo!Password99' });
+      await loadPasswords();
+      renderPasswordsList();
+    })()`);
+    await wait(140);
+    fs.writeFileSync(process.env.AERO_PASSWORDS_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  const pwdPromptAndClean = await run(`(async () => {
+    closePasswordsModal();
+    showPasswordSavePrompt({ host: 'gitlab.com', url: 'https://gitlab.com/login', username: 'dev@aero.app', password: 'MyPassword#2026' });
+    const promptShown = !document.getElementById('password-prompt').classList.contains('hidden');
+    document.getElementById('pwd-prompt-save').click();
+    await new Promise(r => setTimeout(r, 80));
+    const savedViaPrompt = state.passwords.some(p => p.host === 'gitlab.com');
+    const promptClosed = document.getElementById('password-prompt').classList.contains('hidden');
+    for (const p of [...state.passwords]) {
+      await window.api.invoke('delete-password', p.id);
+    }
+    await loadPasswords();
+    return { promptShown, savedViaPrompt, promptClosed, cleanedCount: state.passwords.length };
+  })()`);
+  assert.deepEqual(passwordManagerCheck, {
+    noSidebarKeyBtn: true,
+    confinedInFrame: true,
+    settingsSiteBlur: true,
+    cmdNoBlur: true,
+    clearsSidebar: true,
+    clearsWindowControls: true,
+    soberRadii: true,
+    passwordsPaneActive: true,
+    genLenOk: true,
+    countAfterAdd: 1,
+    maskedInitially: true,
+    revealedOk: true,
+    filteredMatch: 1,
+    filteredEmpty: 0
+  });
+
+  // Windows Hello / Windows Security vault lock, deny, unlock, reveal & re-lock
+  mockWinHello = { available: true, status: 'Available', unlocked: false, nextResult: 'Canceled' };
+  const winHelloUiCheck = await run(`(async () => {
+    await window.api.invoke('save-password', { host: 'banque.fr', username: 'rayan@banque.fr', password: 'HelloProtected!2026' });
+    await openPasswordsModal();
+    const lockBtn = document.getElementById('pwd-vault-lock-btn');
+    const lockBtnShown = !lockBtn.classList.contains('hidden');
+    const initialLabel = lockBtn.textContent;
+    const maskedWhenLocked = document.querySelector('#passwords-list .pwd-secret')?.textContent.includes('•');
+    const noPlaintextInRenderer = state.passwords[0]?.password === '' && state.passwords[0]?.locked === true;
+
+    // Click Voir while Windows Hello cancels -> must stay masked
+    document.querySelector('#passwords-list .pwd-action-btn:nth-child(2)').click();
+    await new Promise(r => setTimeout(r, 80));
+    const stayedMaskedOnCancel = document.querySelector('#passwords-list .pwd-secret')?.textContent.includes('•');
+    return { lockBtnShown, initialLabel, maskedWhenLocked, noPlaintextInRenderer, stayedMaskedOnCancel };
+  })()`);
+  assert.deepEqual(winHelloUiCheck, {
+    lockBtnShown: true,
+    initialLabel: 'Déverrouiller',
+    maskedWhenLocked: true,
+    noPlaintextInRenderer: true,
+    stayedMaskedOnCancel: true
+  });
+
+  // Approve Windows Hello -> reveal works, lock button toggles to Verrouiller, clicking re-locks & masks
+  mockWinHello.nextResult = 'Verified';
+  const winHelloApproveCheck = await run(`(async () => {
+    const lockBtn = document.getElementById('pwd-vault-lock-btn');
+    document.querySelector('#passwords-list .pwd-action-btn:nth-child(2)').click();
+    await new Promise(r => setTimeout(r, 80));
+    const revealedText = document.querySelector('#passwords-list .pwd-secret')?.textContent;
+    const labelWhenUnlocked = lockBtn.textContent;
+    lockBtn.click();
+    await new Promise(r => setTimeout(r, 80));
+    const remaskedAfterLock = document.querySelector('#passwords-list .pwd-secret')?.textContent.includes('•');
+    const labelAfterRelock = lockBtn.textContent;
+    const clearedInMemory = state.passwords[0]?.password === '' && state.passwords[0]?.locked === true;
+    for (const p of [...state.passwords]) {
+      await window.api.invoke('delete-password', p.id);
+    }
+    closePasswordsModal();
+    return { revealedText, labelWhenUnlocked, remaskedAfterLock, labelAfterRelock, clearedInMemory };
+  })()`);
+  assert.deepEqual(winHelloApproveCheck, {
+    revealedText: 'HelloProtected!2026',
+    labelWhenUnlocked: 'Verrouiller',
+    remaskedAfterLock: true,
+    labelAfterRelock: 'Déverrouiller',
+    clearedInMemory: true
+  });
+  mockWinHello = { available: false, status: 'NotConfiguredForUser', unlocked: false, nextResult: 'Verified' };
+  assert.deepEqual(pwdPromptAndClean, {
+    promptShown: true,
+    savedViaPrompt: true,
+    promptClosed: true,
+    cleanedCount: 0
   });
   // Verify top window controls mirror when sidebar is on the right
   const topRowMirrorCheck = await run(`(() => {
@@ -380,7 +1058,9 @@ app.whenReady().then(async () => {
   const strayArc = await run(`(() => {
     const hits = [];
     const rx = /\\bArc\\b/i;
+    const inImportUI = el => Boolean(el && (el.closest?.('[data-pane="import"]') || el.closest?.('.reglages-ligne')?.querySelector?.('#btn-open-import-pane')));
     for (const el of document.querySelectorAll('[title], [aria-label]')) {
+      if (inImportUI(el)) continue;
       for (const attr of ['title', 'aria-label']) {
         const val = el.getAttribute(attr);
         if (val && rx.test(val)) hits.push(attr + ':' + val);
@@ -390,6 +1070,7 @@ app.whenReady().then(async () => {
     while (walker.nextNode()) {
       const parent = walker.currentNode.parentElement;
       if (parent && ['SCRIPT', 'STYLE'].includes(parent.tagName)) continue;
+      if (inImportUI(parent)) continue;
       const txt = walker.currentNode.nodeValue.trim();
       if (txt && rx.test(txt)) hits.push('text:' + txt);
     }
@@ -400,30 +1081,76 @@ app.whenReady().then(async () => {
     return hits;
   })()`);
   assert.deepEqual(strayArc, []);
-  // Verify allowpopups on webview & Dia-style Peek sheet controls + expand to tab
+  // Verify allowpopups on webview & Dia-style Peek vertical sheet confined to webview frame + floating sidebar badge
   const peekUiCheck = await run(`(() => {
+    const activeTabId = state.activeTabId[getFocusedPanel()];
     const activeWv = getActiveWebview();
     const hasAllowPopups = Boolean(activeWv && activeWv.hasAttribute('allowpopups'));
     const countBefore = state.tabs.length;
-    openPeek('about:blank');
+    openPeek('about:blank', { sourceTabId: activeTabId });
+    const overlay = document.getElementById('peek-overlay');
+    const frame = document.getElementById('webview-frame');
+    const card = overlay.querySelector('.peek-card');
+    const sb = document.getElementById('sidebar');
     const peekWv = document.getElementById('peek-webview');
-    const peekOpen = document.getElementById('peek-overlay').classList.contains('show');
+    const peekOpen = overlay.classList.contains('show');
+    const confinedToFrame = overlay.parentElement === frame;
+    const ovRect = overlay.getBoundingClientRect();
+    const sbRect = sb.getBoundingClientRect();
+    const frameRect = frame.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const clearsSidebar = ovRect.left >= sbRect.right - 1 || ovRect.right <= sbRect.left + 1;
+    const fullHeightNotFullWidth = card.offsetHeight >= frame.clientHeight - 20 && card.offsetWidth <= frame.clientWidth * 0.85;
+    const badgeShown = Boolean(document.querySelector('#sidebar [data-id="' + activeTabId + '"] .peek-fav-badge'));
     const peekAllowPopups = Boolean(peekWv && peekWv.hasAttribute('allowpopups'));
-    const controlsPresent = ['peek-back-btn', 'peek-forward-btn', 'peek-reload-btn', 'peek-split-btn', 'peek-expand-btn', 'peek-close-btn']
+    const controlsPresent = ['peek-back-btn', 'peek-forward-btn', 'peek-reload-btn', 'peek-split-btn', 'peek-expand-btn', 'peek-close-btn', 'peek-favicon']
       .every(id => Boolean(document.getElementById(id)));
+    return {
+      activeTabId, hasAllowPopups, peekOpen, confinedToFrame, clearsSidebar, fullHeightNotFullWidth,
+      badgeShown, peekAllowPopups, controlsPresent, countBefore
+    };
+  })()`);
+  if (process.env.AERO_PEEK_PREVIEW) {
+    fs.mkdirSync(path.dirname(process.env.AERO_PEEK_PREVIEW), { recursive: true });
+    await run("{ const o = document.getElementById('peek-overlay'); const c = o.querySelector('.peek-card'); o.style.transition = 'none'; c.style.transition = 'none'; document.getElementById('peek-domain').textContent = 'moodle.myefrei.fr'; document.getElementById('peek-sep').classList.remove('hidden'); document.getElementById('peek-title').textContent = 'Cours : International Xperience'; }");
+    await wait(120);
+    fs.writeFileSync(process.env.AERO_PEEK_PREVIEW, (await wc.capturePage()).toPNG());
+    await run("{ const o = document.getElementById('peek-overlay'); const c = o.querySelector('.peek-card'); o.style.transition = ''; c.style.transition = ''; }");
+  }
+  const peekCloseCheck = await run(`(() => {
     document.getElementById('peek-expand-btn').click();
     const closedAfterExpand = !document.getElementById('peek-overlay').classList.contains('show');
-    const tabCreated = state.tabs.length === countBefore + 1;
-    return { hasAllowPopups, peekOpen, peekAllowPopups, controlsPresent, closedAfterExpand, tabCreated };
+    const badgeRemoved = !document.querySelector('#sidebar .peek-fav-badge');
+    return { closedAfterExpand, badgeRemoved, tabCount: state.tabs.length };
   })()`);
-  assert.deepEqual(peekUiCheck, {
-    hasAllowPopups: true,
-    peekOpen: true,
-    peekAllowPopups: true,
-    controlsPresent: true,
-    closedAfterExpand: true,
-    tabCreated: true
-  });
+  assert.deepEqual(
+    {
+      hasAllowPopups: peekUiCheck.hasAllowPopups,
+      peekOpen: peekUiCheck.peekOpen,
+      confinedToFrame: peekUiCheck.confinedToFrame,
+      clearsSidebar: peekUiCheck.clearsSidebar,
+      fullHeightNotFullWidth: peekUiCheck.fullHeightNotFullWidth,
+      badgeShown: peekUiCheck.badgeShown,
+      peekAllowPopups: peekUiCheck.peekAllowPopups,
+      controlsPresent: peekUiCheck.controlsPresent,
+      closedAfterExpand: peekCloseCheck.closedAfterExpand,
+      badgeRemoved: peekCloseCheck.badgeRemoved,
+      tabCreated: peekCloseCheck.tabCount === peekUiCheck.countBefore + 1
+    },
+    {
+      hasAllowPopups: true,
+      peekOpen: true,
+      confinedToFrame: true,
+      clearsSidebar: true,
+      fullHeightNotFullWidth: true,
+      badgeShown: true,
+      peekAllowPopups: true,
+      controlsPresent: true,
+      closedAfterExpand: true,
+      badgeRemoved: true,
+      tabCreated: true
+    }
+  );
   // Verify GitHub auto-updater UI section, URL normalization, and check button
   const updaterCheck = await run(`(async () => {
     openSettingsModal('advanced');
@@ -444,13 +1171,2513 @@ app.whenReady().then(async () => {
     normalizedRepo: 'belho/aero-browser',
     badgeAfterCheck: 'Electron 45.9.0 dispo'
   });
+  // Verify Top Tabs mode (tabs outside rounded nav+page card, unified tools menu popup)
+  const topTabsCheck = await run(`(async () => {
+    const sel = document.getElementById('setting-sidebar-alignment');
+    sel.value = 'top';
+    sel.dispatchEvent(new Event('change'));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const shell = document.getElementById('app-shell');
+    const sb = document.getElementById('sidebar');
+    const chrome = document.getElementById('top-chrome');
+    const content = document.getElementById('content-area');
+    const navRow = document.getElementById('top-nav-row');
+    const frame = document.getElementById('webview-frame');
+    const minR = document.getElementById('top-btn-minimize').getBoundingClientRect();
+    const maxR = document.getElementById('top-btn-maximize').getBoundingClientRect();
+    const clsR = document.getElementById('top-btn-close').getBoundingClientRect();
+    const tabsCount = document.querySelectorAll('#top-tabs-strip .top-tab-item').length;
+    const omniText = document.getElementById('top-omnibox-text').textContent.trim();
+
+    document.getElementById('top-spaces-btn').click();
+    const spacePickerOpen = document.getElementById('mode-picker-overlay').classList.contains('show');
+    closeModePickerPopup();
+
+    document.getElementById('top-tools-menu-btn').click();
+    const menuOpen = document.getElementById('tools-menu-panel').classList.contains('show');
+    const menuTop = Math.round(document.getElementById('tools-menu-panel').getBoundingClientRect().top);
+    document.getElementById('menu-shield-btn').click();
+    const shieldRightFromMenu = document.getElementById('shield-panel').getBoundingClientRect().left > window.innerWidth / 2;
+    document.getElementById('top-shield-btn').click();
+    const shieldLeftFromBtn = document.getElementById('shield-panel').getBoundingClientRect().left < window.innerWidth / 2;
+    document.getElementById('top-tools-menu-btn').click();
+    document.getElementById('menu-downloads-btn').click();
+    const dlOpen = document.getElementById('downloads-panel').classList.contains('show');
+    const dlTop = Math.round(document.getElementById('downloads-panel').getBoundingClientRect().top);
+    closeAllPopovers();
+
+    return {
+      hasTopClass: shell.classList.contains('tabs-top'),
+      sidebarHidden: getComputedStyle(sb).display === 'none',
+      chromeHeight: chrome.offsetHeight,
+      navInsideContent: navRow.parentElement === content,
+      navTopLeftRadius: getComputedStyle(navRow).borderTopLeftRadius,
+      frameRadius: getComputedStyle(frame).borderRadius,
+      contentPadding: getComputedStyle(content).padding,
+      winOrderOk: minR.left < maxR.left && maxR.left < clsR.left,
+      tabsCountOk: tabsCount >= 2,
+      omniNonEmpty: omniText.length > 0,
+      spacePickerOpen,
+      menuOpen,
+      menuBelowChrome: menuTop >= 78,
+      shieldRightFromMenu,
+      shieldLeftFromBtn,
+      dlOpen,
+      dlBelowChrome: dlTop >= 78
+    };
+  })()`);
+  assert.deepEqual(topTabsCheck, {
+    hasTopClass: true,
+    sidebarHidden: true,
+    chromeHeight: topTabsCheck.chromeHeight,
+    navInsideContent: true,
+    navTopLeftRadius: '10px',
+    frameRadius: '0px',
+    contentPadding: '0px 5px 5px',
+    winOrderOk: true,
+    tabsCountOk: true,
+    omniNonEmpty: true,
+    spacePickerOpen: true,
+    menuOpen: true,
+    menuBelowChrome: true,
+    shieldRightFromMenu: true,
+    shieldLeftFromBtn: true,
+    dlOpen: true,
+    dlBelowChrome: true
+  });
+  assert.ok(topTabsCheck.chromeHeight > 0 && topTabsCheck.chromeHeight <= 44);
+
+  if (process.env.AERO_TOP_TABS_PREVIEW) {
+    await run(`(() => {
+      const prevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      window.__prevPreviewBg = prevBg;
+      applySidebarTheme('#252734');
+      window.__previewTabs = [
+        createNewTab('https://www.google.com', false, state.activeSpace, 'Google'),
+        createNewTab('https://github.com/RayanBHS/Aero', false, state.activeSpace, 'RayanBHS/Aero'),
+        createNewTab('https://developer.mozilla.org', false, state.activeSpace, 'MDN Web Docs'),
+        createNewTab('https://www.wikipedia.org', false, state.activeSpace, 'Wikipedia')
+      ];
+      selectTab(window.__previewTabs[0].id, 'left');
+      document.getElementById('top-omnibox-text').textContent = 'google.com';
+      renderTabs();
+      document.getElementById('toast-container')?.replaceChildren();
+    })()`);
+    await wait(120);
+    fs.mkdirSync(path.dirname(process.env.AERO_TOP_TABS_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_TOP_TABS_PREVIEW, (await wc.capturePage()).toPNG());
+    if (process.env.AERO_TOOLS_MENU_PREVIEW) {
+      await run("syncToolsMenuState(); togglePopover('tools-menu-panel');");
+      await wait(150);
+      fs.writeFileSync(process.env.AERO_TOOLS_MENU_PREVIEW, (await wc.capturePage()).toPNG());
+      await run("closeAllPopovers();");
+    }
+    await run(`(() => {
+      for (const t of window.__previewTabs || []) closeTab(t.id);
+      if (window.__prevPreviewBg) applySidebarTheme(window.__prevPreviewBg);
+    })()`);
+  }
+
+  const topSplitCheck = await run(`(() => {
+    const t1 = createNewTab('about:blank', false, state.activeSpace, 'TopA');
+    const t2 = createNewTab('about:blank', false, state.activeSpace, 'TopB');
+    selectTab(t1.id, 'left');
+    dropTabIntoSplit(t2.id, 'right', 'right');
+    const omniHidden = document.getElementById('top-omnibox').classList.contains('hidden');
+    const splitControlsShown = !document.getElementById('top-split-controls').classList.contains('hidden');
+    const splitPillShown = Boolean(document.querySelector('#top-tabs-strip .top-tab-split'));
+
+    // Verify interactive visual split layout favicon grid picker
+    openSplitModePopup(document.getElementById('top-split-orientation-btn'));
+    const pickerIsGrid = document.getElementById('mode-picker-popup').classList.contains('is-grid');
+    const diagramCount = document.querySelectorAll('#mode-picker-list .split-mini-grid').length;
+    const slotCount = document.querySelectorAll('#mode-picker-list .split-mini-slot').length;
+    const legendText = document.querySelector('#mode-picker-popup .mode-picker-legend')?.textContent || '';
+
+    // Simulate dragging slot 0 onto slot 1 inside cols-2 card to swap sites while keeping layout
+    const colsGrid = document.querySelector('#mode-picker-list .split-mini-grid[data-layout="cols-2"]');
+    const s0 = colsGrid?.querySelector('.split-mini-slot[data-slot-idx="0"]');
+    const s1 = colsGrid?.querySelector('.split-mini-slot[data-slot-idx="1"]');
+    const r0 = s0.getBoundingClientRect();
+    const r1 = s1.getBoundingClientRect();
+    const beforeLeft = state.activeTabId.left;
+    const beforeRight = state.activeTabId.right;
+    s0.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true, cancelable: true, clientX: r0.left + r0.width / 2, clientY: r0.top + r0.height / 2, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, clientX: r1.left + r1.width / 2, clientY: r1.top + r1.height / 2, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, clientX: r1.left + r1.width / 2, clientY: r1.top + r1.height / 2, pointerId: 1 }));
+    const swappedOrder = state.activeTabId.left === beforeRight && state.activeTabId.right === beforeLeft;
+    const keptLayout = state.splitLayout === 'cols-2';
+    const pickerStayedOpen = document.getElementById('mode-picker-overlay').classList.contains('show');
+
+    // Normal click on another card switches layout
+    document.querySelectorAll('#mode-picker-list .mode-picker-item')[2]?.click();
+    const layoutSwitched = state.splitLayout === 'left-main';
+
+    setSplitVisible(false);
+    closeTab(t1.id);
+    closeTab(t2.id);
+    const sel = document.getElementById('setting-sidebar-alignment');
+    sel.value = 'left';
+    sel.dispatchEvent(new Event('change'));
+    const noSbMenuBtn = !document.getElementById('tools-menu-btn');
+    const directFooterTools = ['downloads-btn', 'history-btn', 'notes-btn', 'shield-btn', 'settings-btn']
+      .every(id => Boolean(document.querySelector('.sidebar-footer .footer-tools #' + id)));
+    return { omniHidden, splitControlsShown, splitPillShown, pickerIsGrid, diagramCount, hasSlots: slotCount >= 23, hasLegend: legendText.includes('Glissez'), swappedOrder, keptLayout, pickerStayedOpen, layoutSwitched, noSbMenuBtn, directFooterTools };
+  })()`);
+  assert.deepEqual(topSplitCheck, {
+    omniHidden: true,
+    splitControlsShown: true,
+    splitPillShown: true,
+    pickerIsGrid: true,
+    diagramCount: 8,
+    hasSlots: true,
+    hasLegend: true,
+    swappedOrder: true,
+    keptLayout: true,
+    pickerStayedOpen: true,
+    layoutSwitched: true,
+    noSbMenuBtn: true,
+    directFooterTools: true
+  });
+
+  if (process.env.AERO_SPLIT_PICKER_PREVIEW) {
+    await run(`(() => {
+      window.__spPrevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      const mkIcon = (bg, txt, fg = '#fff') => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="' + bg + '"/><text x="12" y="16.5" font-family="system-ui,sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="' + fg + '">' + txt + '</text></svg>');
+      window.__spTab1 = createNewTab('about:blank', false, state.activeSpace, 'Google');
+      window.__spTab1.favicon = mkIcon('#4285F4', 'G');
+      window.__spTab2 = createNewTab('about:blank', false, state.activeSpace, 'Wikipedia');
+      window.__spTab2.favicon = mkIcon('#f1f3f4', 'W', '#111');
+      window.__spTab3 = createNewTab('about:blank', false, state.activeSpace, 'YouTube');
+      window.__spTab3.favicon = mkIcon('#FF0000', 'Y');
+      selectTab(window.__spTab1.id, 'left');
+      dropTabIntoSplit(window.__spTab2.id, 'right', 'right');
+      const sel = document.getElementById('setting-sidebar-alignment');
+      sel.value = 'top';
+      sel.dispatchEvent(new Event('change'));
+      applySidebarTheme('#252734');
+      document.getElementById('toast-container')?.replaceChildren();
+      openSplitModePopup(document.getElementById('top-split-orientation-btn'));
+    })()`);
+    await wait(140);
+    fs.mkdirSync(path.dirname(process.env.AERO_SPLIT_PICKER_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_SPLIT_PICKER_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => {
+      closeModePickerPopup();
+      setSplitVisible(false);
+      if (window.__spTab1) closeTab(window.__spTab1.id);
+      if (window.__spTab2) closeTab(window.__spTab2.id);
+      if (window.__spTab3) closeTab(window.__spTab3.id);
+      const sel = document.getElementById('setting-sidebar-alignment');
+      sel.value = 'left';
+      sel.dispatchEvent(new Event('change'));
+      if (window.__spPrevBg) applySidebarTheme(window.__spPrevBg);
+    })()`);
+  }
+
+  // Verify Aero Boost popup dynamic anchoring (top/left/right) and dark/light theme adaptation
+  const boostPopupCheck = await run(`(async () => {
+    const prevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+    const t = createNewTab('https://www.google.com', false, state.activeSpace, 'Google');
+    selectTab(t.id, 'left');
+    const sel = document.getElementById('setting-sidebar-alignment');
+    const panel = document.getElementById('boost-panel');
+
+    // Top mode + dark theme
+    sel.value = 'top';
+    sel.dispatchEvent(new Event('change'));
+    applySidebarTheme('#252734');
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    document.getElementById('top-boost-btn').click();
+    const darkBg = getComputedStyle(panel).backgroundColor;
+    const topBtnR = document.getElementById('top-boost-btn').getBoundingClientRect();
+    const topPanelR = panel.getBoundingClientRect();
+    const topAnchoredRight = topPanelR.left > window.innerWidth / 2 && Math.abs(topPanelR.right - topBtnR.right) <= 16;
+    const topBelowBtn = topPanelR.top >= topBtnR.bottom;
+    return { darkBg, topAnchoredRight, topBelowBtn, prevBg, tabId: t.id };
+  })()`);
+  if (process.env.AERO_BOOST_PREVIEW) {
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_BOOST_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_BOOST_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  const boostRestCheck = await run(`(async () => {
+    const sel = document.getElementById('setting-sidebar-alignment');
+    const panel = document.getElementById('boost-panel');
+    const darkBg = ${JSON.stringify(boostPopupCheck.darkBg)};
+    const prevBg = ${JSON.stringify(boostPopupCheck.prevBg)};
+    const tId = ${JSON.stringify(boostPopupCheck.tabId)};
+
+    // Light theme check
+    applySidebarTheme('#e7e5df');
+    const lightBg = getComputedStyle(panel).backgroundColor;
+    applySidebarTheme('#252734');
+    closeBoostPanel();
+
+    // Left sidebar mode
+    sel.value = 'left';
+    sel.dispatchEvent(new Event('change'));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    document.getElementById('omnibox-boost-btn').click();
+    const leftAnchored = panel.getBoundingClientRect().left < window.innerWidth / 2;
+    closeBoostPanel();
+
+    // Right sidebar mode
+    sel.value = 'right';
+    sel.dispatchEvent(new Event('change'));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    document.getElementById('omnibox-boost-btn').click();
+    const rightAnchored = panel.getBoundingClientRect().left > window.innerWidth / 2;
+    closeBoostPanel();
+
+    // Restore
+    sel.value = 'left';
+    sel.dispatchEvent(new Event('change'));
+    closeTab(tId);
+    if (prevBg) applySidebarTheme(prevBg);
+    return {
+      darkIsDark: darkBg !== 'rgb(255, 255, 255)' && darkBg !== 'rgba(255, 255, 255, 0.97)',
+      lightDiffersFromDark: lightBg !== darkBg,
+      topAnchoredRight: ${JSON.stringify(boostPopupCheck.topAnchoredRight)},
+      topBelowBtn: ${JSON.stringify(boostPopupCheck.topBelowBtn)},
+      leftAnchored,
+      rightAnchored
+    };
+  })()`);
+  assert.deepEqual(boostRestCheck, {
+    darkIsDark: true,
+    lightDiffersFromDark: true,
+    topAnchoredRight: true,
+    topBelowBtn: true,
+    leftAnchored: true,
+    rightAnchored: true
+  });
+
+  if (process.env.AERO_BOOST_PREVIEW) {
+    await run(`(() => {
+      window.__boostPrevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      window.__boostPreviewTab = createNewTab('https://www.google.com', false, state.activeSpace, 'Google');
+      selectTab(window.__boostPreviewTab.id, 'left');
+      const sel = document.getElementById('setting-sidebar-alignment');
+      sel.value = 'top';
+      sel.dispatchEvent(new Event('change'));
+      applySidebarTheme('#252734');
+      document.getElementById('toast-container')?.replaceChildren();
+      openBoostPanel(document.getElementById('top-boost-btn'));
+    })()`);
+    await wait(140);
+    fs.mkdirSync(path.dirname(process.env.AERO_BOOST_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_BOOST_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => {
+      closeBoostPanel();
+      if (window.__boostPreviewTab) closeTab(window.__boostPreviewTab.id);
+      const sel = document.getElementById('setting-sidebar-alignment');
+      sel.value = 'left';
+      sel.dispatchEvent(new Event('change'));
+      if (window.__boostPrevBg) applySidebarTheme(window.__boostPrevBg);
+    })()`);
+  }
+
+  // Verify fluid horizontal drag animation in top tabs mode (live sibling displacement + exact 28px ghost + reorder)
+  const topDragSetup = await run(`(async () => {
+    const sel = document.getElementById('setting-sidebar-alignment');
+    sel.value = 'top';
+    sel.dispatchEvent(new Event('change'));
+    const t1 = createNewTab('about:blank', false, state.activeSpace, 'DragOne');
+    const t2 = createNewTab('about:blank', false, state.activeSpace, 'DragTwo');
+    const t3 = createNewTab('about:blank', false, state.activeSpace, 'DragThree');
+    renderTabs();
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const els = [t1, t2, t3].map(t => document.querySelector('#top-tabs-strip .top-tab-item[data-id="' + t.id + '"]'));
+    const r0 = els[0].getBoundingClientRect();
+    const r2 = els[2].getBoundingClientRect();
+    return {
+      ids: [t1.id, t2.id, t3.id],
+      startX: Math.round(r2.left + r2.width / 2),
+      startY: Math.round(r2.top + r2.height / 2),
+      targetX: Math.round(r0.left + r0.width * 0.25),
+      targetY: Math.round(r0.top + r0.height / 2)
+    };
+  })()`);
+  let topFluidState = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    wc.sendInputEvent({ type: 'mouseMove', x: topDragSetup.startX, y: topDragSetup.startY });
+    await wait(60);
+    wc.sendInputEvent({ type: 'mouseDown', x: topDragSetup.startX, y: topDragSetup.startY, button: 'left', modifiers: ['leftButtonDown'], clickCount: 1 });
+    await wait(50);
+    wc.sendInputEvent({ type: 'mouseMove', x: topDragSetup.startX - 18, y: topDragSetup.startY, button: 'left', modifiers: ['leftButtonDown'] });
+    await wait(50);
+    wc.sendInputEvent({ type: 'mouseMove', x: topDragSetup.targetX, y: topDragSetup.targetY, button: 'left', modifiers: ['leftButtonDown'] });
+    await wait(100);
+    topFluidState = await run(`(() => {
+      const ghost = document.querySelector('.tab-preview');
+      const ids = ${JSON.stringify(topDragSetup.ids)};
+      const el0 = document.querySelector('#top-tabs-strip .top-tab-item[data-id="' + ids[0] + '"]');
+      const el2 = document.querySelector('#top-tabs-strip .top-tab-item[data-id="' + ids[2] + '"]');
+      return {
+        hasTopGhost: Boolean(ghost && ghost.classList.contains('is-top-tab')),
+        ghostHeight: ghost ? ghost.offsetHeight : 0,
+        sourceHidden: Boolean(el2 && el2.classList.contains('dragging-tab')),
+        neighborShiftX: el0 ? Number(el0.dataset.shiftX || 0) : 0
+      };
+    })()`);
+    if (topFluidState.hasTopGhost && topFluidState.neighborShiftX > 30) break;
+    wc.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    wc.sendInputEvent({ type: 'mouseUp', x: topDragSetup.targetX, y: topDragSetup.targetY, button: 'left', clickCount: 1 });
+    await wait(160);
+  }
+  wc.sendInputEvent({ type: 'mouseUp', x: topDragSetup.targetX, y: topDragSetup.targetY, button: 'left', clickCount: 1 });
+  await wait(220);
+  const topOrderAfter = await run(`(() => {
+    const ids = ${JSON.stringify(topDragSetup.ids)};
+    const stripIds = [...document.querySelectorAll('#top-tabs-strip .top-tab-item[data-id]')].map(el => el.dataset.id);
+    const reordered = stripIds.indexOf(ids[2]) < stripIds.indexOf(ids[0]);
+    for (const id of ids) closeTab(id);
+    const sel = document.getElementById('setting-sidebar-alignment');
+    sel.value = 'left';
+    sel.dispatchEvent(new Event('change'));
+    return { reordered };
+  })()`);
+  assert.equal(topFluidState.hasTopGhost, true);
+  assert.equal(topFluidState.ghostHeight, 28);
+  assert.equal(topFluidState.sourceHidden, true);
+  assert.ok(topFluidState.neighborShiftX > 30, 'Expected neighborShiftX > 30, got ' + topFluidState.neighborShiftX);
+  assert.equal(topOrderAfter.reordered, true);
+
+  // Verify embedded F12 DevTools drawer opens, sends valid bounds to native WebContentsView, docks right<->bottom, and closes cleanly
+  const devtoolsCheck = await run(`(async () => {
+    const drawer = document.getElementById('devtools-drawer');
+    const frame = document.getElementById('webview-frame');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true }));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const opened = !drawer.classList.contains('hidden');
+    document.getElementById('devtools-dock-btn').click();
+    const dockedBottom = frame.classList.contains('devtools-bottom');
+    document.getElementById('devtools-dock-btn').click();
+    const dockedRight = !frame.classList.contains('devtools-bottom');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true }));
+    const closed = drawer.classList.contains('hidden');
+    return { opened, dockedBottom, dockedRight, closed };
+  })()`);
+  assert.deepEqual(devtoolsCheck, {
+    opened: true,
+    dockedBottom: true,
+    dockedRight: true,
+    closed: true
+  });
+  assert.ok(lastDevToolsAttach && lastDevToolsAttach.bounds && lastDevToolsAttach.bounds.width >= 200 && lastDevToolsAttach.bounds.height >= 150);
+
   assert.equal(await run("formatUrl('https://example.org/a?b=c#d')"),'https://example.org/a?b=c#d');
+
+  const localUrlCheck = await run(`(() => {
+    const winSp = parseAddress('C:\\\\Users\\\\Test User\\\\My Page.html');
+    const quoted = parseAddress('"C:\\\\Users\\\\Test User\\\\doc.pdf"');
+    const explicit = parseAddress('file:///C:/Users/Test/a.html');
+    const uncBlocked = parseAddress('file://evil.example/share/a.html');
+    const fmt = formatUrl('C:\\\\Users\\\\Test User\\\\My Page.html');
+    const disp = formatLocalFileDisplay(winSp);
+    const t = createNewTab(winSp, false, state.activeSpace);
+    updateOmnibox(t);
+    const omniText = document.getElementById('omnibox-text').innerText;
+    const initTitle = t.title;
+    closeTab(t.id);
+    return { winSp, quoted, explicit, uncBlocked, fmt, pathText: disp.pathText, fileName: disp.fileName, omniText, initTitle };
+  })()`);
+  assert.deepEqual(localUrlCheck, {
+    winSp: 'file:///C:/Users/Test%20User/My%20Page.html',
+    quoted: 'file:///C:/Users/Test%20User/doc.pdf',
+    explicit: 'file:///C:/Users/Test/a.html',
+    uncBlocked: null,
+    fmt: 'file:///C:/Users/Test%20User/My%20Page.html',
+    pathText: 'C:/Users/Test User/My Page.html',
+    fileName: 'My Page.html',
+    omniText: 'C:/Users/Test User/My Page.html',
+    initTitle: 'My Page.html'
+  });
+
+  // Verify redesigned media controller persists when paused, has full transport controls, and zero neon border
+  const mediaCheck = await run(`(() => {
+    const t = createNewTab('https://www.youtube.com/watch?v=dQw4w9WgXcQ', false, state.activeSpace, '(54) Midnight City - YouTube');
+    upsertMediaSession(t, { playing: true, title: 'Midnight City', artist: 'M83', currentTime: 42, duration: 120, hasVideo: true });
+    state.audibleTabs.add(t.id);
+    currentMediaTabId = t.id;
+    updateSidebarAudioPlayer();
+    const player = document.getElementById('audio-mini-player');
+    const shownPlaying = !player.classList.contains('hidden');
+    const noNeonBorder = getComputedStyle(player).borderTopStyle === 'none';
+    const hasAllControls = ['audio-player-play', 'audio-player-prev', 'audio-player-next', 'audio-player-mute', 'audio-player-pip', 'audio-player-progress', 'audio-player-dismiss']
+      .every(id => Boolean(document.getElementById(id)));
+    const cleanedTitle = document.getElementById('audio-player-title').textContent;
+    const artistText = document.getElementById('audio-player-artist').textContent;
+    const progWidth = document.getElementById('audio-player-progress-fill').style.width;
+    // Pause -> controller MUST stay visible
+    state.audibleTabs.delete(t.id);
+    upsertMediaSession(t, { playing: false });
+    updateSidebarAudioPlayer();
+    const staysVisibleOnPause = !player.classList.contains('hidden') && player.classList.contains('is-paused');
+    const playTitleOnPause = document.getElementById('audio-player-play').title;
+    // Keep ready for optional screenshot capture
+    window.__mediaTestTabId = t.id;
+    return { shownPlaying, noNeonBorder, hasAllControls, cleanedTitle, artistText, progWidth, staysVisibleOnPause, playTitleOnPause };
+  })()`);
+  assert.deepEqual(mediaCheck, {
+    shownPlaying: true,
+    noNeonBorder: true,
+    hasAllControls: true,
+    cleanedTitle: 'Midnight City',
+    artistText: 'M83',
+    progWidth: '35%',
+    staysVisibleOnPause: true,
+    playTitleOnPause: 'Reprendre la lecture'
+  });
+  if (process.env.AERO_MEDIA_PREVIEW) {
+    await run(`(() => {
+      window.__mPrevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      applySidebarTheme('#252734');
+      const t = state.tabs.find(x => x.id === window.__mediaTestTabId);
+      if (t) {
+        const art = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3b3355"/><stop offset="100%" stop-color="#6c5ce7"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><polygon points="26,20 46,32 26,44" fill="#fff" opacity="0.9"/></svg>');
+        upsertMediaSession(t, { playing: true, title: 'Midnight City', artist: 'M83', artwork: art, currentTime: 56, duration: 120 });
+        state.audibleTabs.add(t.id);
+        updateSidebarAudioPlayer();
+      }
+      document.getElementById('toast-container')?.replaceChildren();
+    })()`);
+    await wait(140);
+    fs.mkdirSync(path.dirname(process.env.AERO_MEDIA_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_MEDIA_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => { if (window.__mPrevBg) applySidebarTheme(window.__mPrevBg); })()`);
+  }
+  const dismissedOk = await run(`(async () => {
+    const tId = window.__mediaTestTabId;
+    const pipOk = await enterPipForTab(tId);
+    const placeholderShown = !document.getElementById('aero-pip-placeholder').classList.contains('hidden');
+    await exitPip();
+    const placeholderHidden = document.getElementById('aero-pip-placeholder').classList.contains('hidden');
+    document.getElementById('audio-player-dismiss').click();
+    const hidden = document.getElementById('audio-mini-player').classList.contains('hidden');
+    if (tId) closeTab(tId);
+    return { pipOk, placeholderShown, placeholderHidden, hidden };
+  })()`);
+  assert.deepEqual(dismissedOk, { pipOk: false, placeholderShown: false, placeholderHidden: true, hidden: true });
+  const pipPlaceholderCheck = await run(`(() => {
+    const ph = document.getElementById('aero-pip-placeholder');
+    const prev = activePipTabId;
+    activePipTabId = state.activeTabId.left;
+    syncPipPlaceholder();
+    const shownActive = !ph.classList.contains('hidden');
+    activePipTabId = 'tab_other_nonexistent';
+    syncPipPlaceholder();
+    const hiddenOther = ph.classList.contains('hidden');
+    activePipTabId = prev;
+    syncPipPlaceholder();
+    return { shownActive, hiddenOther, hasReturn: Boolean(document.getElementById('aero-pip-return')), hasClose: Boolean(document.getElementById('aero-pip-close')) };
+  })()`);
+  assert.deepEqual(pipPlaceholderCheck, { shownActive: true, hiddenOther: true, hasReturn: true, hasClose: true });
+
+  // Verify in-app Aero permission prompt (confined inside #webview-frame, no blur, sober radius, 3 actions)
+  const permCheck = await run(`(() => {
+    showPermissionPrompt({ reqId: 'perm_test1', host: 'meet.google.com', permission: 'media', label: 'Caméra et microphone' });
+    const el = document.getElementById('permission-prompt');
+    const cs = getComputedStyle(el);
+    return {
+      shown: !el.classList.contains('hidden'),
+      confined: Boolean(el.closest('#webview-frame')),
+      noBlur: cs.backdropFilter === 'none' || !cs.backdropFilter,
+      soberRadius: parseFloat(cs.borderTopLeftRadius) <= 14,
+      host: document.getElementById('perm-prompt-host').textContent,
+      label: document.getElementById('perm-prompt-label').textContent
+    };
+  })()`);
+  assert.deepEqual(permCheck, {
+    shown: true,
+    confined: true,
+    noBlur: true,
+    soberRadius: true,
+    host: 'meet.google.com',
+    label: 'Caméra et microphone'
+  });
+  if (process.env.AERO_PERM_PREVIEW) {
+    await run(`(() => {
+      window.__pmPrevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      applySidebarTheme('#252734');
+      document.getElementById('toast-container')?.replaceChildren();
+    })()`);
+    await wait(240);
+    fs.mkdirSync(path.dirname(process.env.AERO_PERM_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_PERM_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => { if (window.__pmPrevBg) applySidebarTheme(window.__pmPrevBg); })()`);
+  }
+  const permClosed = await run(`(() => {
+    document.getElementById('perm-prompt-always').click();
+    return document.getElementById('permission-prompt').classList.contains('hidden');
+  })()`);
+  assert.equal(permClosed, true);
+
+  // Verify Notes & Easels studio adapts cleanly to dark & light themes
+  const studioThemeCheck = await run(`(() => {
+    const prevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+    applySidebarTheme('#252734');
+    document.getElementById('studio-overlay').classList.add('show');
+    const modal = document.querySelector('#studio-overlay .studio-modal');
+    const editor = document.getElementById('studio-note-editor');
+    const easelBtn = document.getElementById('studio-new-easel-btn');
+    const darkBg = getComputedStyle(modal).backgroundColor;
+    const editorBg = getComputedStyle(editor).backgroundColor;
+    const darkEaselBtnBg = getComputedStyle(easelBtn).backgroundColor;
+    const darkEaselBtnColor = getComputedStyle(easelBtn).color;
+    applySidebarTheme('#f0f1f6');
+    const lightBg = getComputedStyle(modal).backgroundColor;
+    applySidebarTheme('#252734');
+    window.__stPrevBg = prevBg;
+    return {
+      darkIsNotWhite: darkBg !== 'rgb(255, 255, 255)',
+      editorTransparent: editorBg === 'rgba(0, 0, 0, 0)',
+      easelBtnVisible: darkEaselBtnBg !== darkEaselBtnColor,
+      lightIsWhite: lightBg === 'rgb(255, 255, 255)'
+    };
+  })()`);
+  assert.deepEqual(studioThemeCheck, {
+    darkIsNotWhite: true,
+    editorTransparent: true,
+    easelBtnVisible: true,
+    lightIsWhite: true
+  });
+  if (process.env.AERO_STUDIO_PREVIEW) {
+    await run("{ const m = document.getElementById('studio-overlay'); m.style.transition = 'none'; m.style.opacity = '1'; document.getElementById('toast-container')?.replaceChildren(); m.offsetHeight; }");
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_STUDIO_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_STUDIO_PREVIEW, (await wc.capturePage()).toPNG());
+    await run("{ const m = document.getElementById('studio-overlay'); m.style.transition = ''; m.style.opacity = ''; }");
+  }
+  await run(`(() => {
+    document.getElementById('studio-overlay').classList.remove('show');
+    if (window.__stPrevBg) applySidebarTheme(window.__stPrevBg);
+  })()`);
+
+  // Verify multi-audio manager button, popover controls, and 30s paused expiry keeping the last remaining audio
+  const multiAudioCheck = await run(`(() => {
+    const t1 = createNewTab('https://www.youtube.com/watch?v=vid1', false, state.activeSpace, 'Song One - YouTube');
+    const t2 = createNewTab('https://open.spotify.com/track/vid2', false, state.activeSpace, 'Song Two | Spotify');
+    window.__ma1 = t1.id;
+    window.__ma2 = t2.id;
+
+    // 1 session -> multi button hidden
+    upsertMediaSession(t1, { playing: true, title: 'Midnight City', artist: 'M83', currentTime: 40, duration: 120 });
+    state.audibleTabs.add(t1.id);
+    currentMediaTabId = t1.id;
+    updateSidebarAudioPlayer();
+    const singleHidden = document.getElementById('audio-player-all-btn').classList.contains('hidden');
+
+    // 2 sessions -> multi button visible with '2', opens manager with 2 cards
+    upsertMediaSession(t2, { playing: false, title: 'Resonance', artist: 'HOME', currentTime: 72, duration: 210, pausedAt: Date.now() });
+    updateSidebarAudioPlayer();
+    const multiShown = !document.getElementById('audio-player-all-btn').classList.contains('hidden');
+    const multiCount = document.getElementById('audio-player-all-count').textContent;
+
+    document.getElementById('audio-player-all-btn').click();
+    const mgrOpened = document.getElementById('media-manager-panel').classList.contains('show');
+    const mgrItems = document.querySelectorAll('#media-manager-list .media-mgr-item').length;
+    return { singleHidden, multiShown, multiCount, mgrOpened, mgrItems };
+  })()`);
+  assert.deepEqual(multiAudioCheck, {
+    singleHidden: true,
+    multiShown: true,
+    multiCount: '2',
+    mgrOpened: true,
+    mgrItems: 2
+  });
+
+  if (process.env.AERO_MEDIA_MGR_PREVIEW) {
+    await run(`(() => {
+      window.__mmPrevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      applySidebarTheme('#252734');
+      const t1 = state.tabs.find(x => x.id === window.__ma1);
+      const t2 = state.tabs.find(x => x.id === window.__ma2);
+      const mkArt = (c1, c2) => 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="' + c1 + '"/><stop offset="100%" stop-color="' + c2 + '"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><polygon points="26,20 46,32 26,44" fill="#fff" opacity="0.9"/></svg>');
+      if (t1) upsertMediaSession(t1, { artwork: mkArt('#3b3355', '#6c5ce7') });
+      if (t2) upsertMediaSession(t2, { artwork: mkArt('#1d3557', '#457b9d') });
+      document.getElementById('toast-container')?.replaceChildren();
+      renderMediaManagerPanel();
+      document.getElementById('media-manager-panel').classList.add('show');
+    })()`);
+    await wait(140);
+    fs.mkdirSync(path.dirname(process.env.AERO_MEDIA_MGR_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_MEDIA_MGR_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => { if (window.__mmPrevBg) applySidebarTheme(window.__mmPrevBg); })()`);
+  }
+
+  const expiryCheck = await run(`(() => {
+    const now = Date.now();
+    const t1 = state.tabs.find(x => x.id === window.__ma1);
+    const t2 = state.tabs.find(x => x.id === window.__ma2);
+
+    // Case A: t1 playing, t2 paused for 31s -> t2 removed, t1 stays
+    state.audibleTabs.add(t1.id);
+    upsertMediaSession(t1, { playing: true });
+    state.audibleTabs.delete(t2.id);
+    upsertMediaSession(t2, { playing: false, pausedAt: now - 31000 });
+    pruneExpiredPausedMedia(now);
+    const keptPlayingSize = mediaSessions.size;
+    const keptPlayingId = mediaSessions.has(t1.id) && !mediaSessions.has(t2.id);
+
+    // Case B: both paused > 30s (t1 older than t2) -> oldest t1 removed, last t2 KEPT
+    upsertMediaSession(t2, { playing: false, pausedAt: now - 30500 });
+    state.audibleTabs.delete(t1.id);
+    upsertMediaSession(t1, { playing: false, pausedAt: now - 32000 });
+    pruneExpiredPausedMedia(now);
+    const keptLastSize = mediaSessions.size;
+    const keptNewest = !mediaSessions.has(t1.id) && mediaSessions.has(t2.id);
+    const multiHiddenAfter = document.getElementById('audio-player-all-btn').classList.contains('hidden');
+
+    // Even after another 60s, the LAST remaining audio MUST stay!
+    pruneExpiredPausedMedia(now + 60000);
+    const stillKeptLast = mediaSessions.size === 1 && mediaSessions.has(t2.id);
+
+    closeAllPopovers();
+    dismissMediaSession(t2.id);
+    closeTab(t1.id);
+    closeTab(t2.id);
+    return { keptPlayingSize, keptPlayingId, keptLastSize, keptNewest, multiHiddenAfter, stillKeptLast };
+  })()`);
+  assert.deepEqual(expiryCheck, {
+    keptPlayingSize: 1,
+    keptPlayingId: true,
+    keptLastSize: 1,
+    keptNewest: true,
+    multiHiddenAfter: true,
+    stillKeptLast: true
+  });
+
+  // Tab Hover Card: no native title tooltips on tabs/favorites + interactive popup & actions
+  const hoverFavId = await run(`(() => {
+    const t = createNewTab('https://example.com/article', false, state.activeSpace, 'Aide aux révisions — Chapitre 4', true);
+    t.pinnedUrl = 'https://example.com/';
+    t.favicon = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#6366f1"/><circle cx="16" cy="16" r="7" fill="#fff"/></svg>');
+    renderTabs();
+    return t.id;
+  })()`);
+  const hoverCheck = await run(`(() => {
+    const id = ${JSON.stringify(hoverFavId)};
+    const favTabs = Array.from(document.querySelectorAll('.fav-item'));
+    const sideTabs = Array.from(document.querySelectorAll('.tab-item:not(.split-tab-item), .split-tab-half'));
+    const topTabs = Array.from(document.querySelectorAll('.top-tab-item:not(.top-tab-split), .top-split-half'));
+    const noNativeTitles = [...favTabs, ...sideTabs, ...topTabs].every(el => !el.hasAttribute('title'));
+    const hasAriaLabels = [...favTabs, ...sideTabs, ...topTabs].every(el => !!el.getAttribute('aria-label'));
+
+    const favEl = document.querySelector('.fav-item[data-id="' + id + '"]');
+    showTabHoverCard(id, favEl);
+    const card = document.getElementById('tab-hover-card');
+    const favRect = favEl.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const actionIds = Array.from(card.querySelectorAll('.tab-hover-act')).map(b => b.dataset.hoverAction);
+    const badgeTexts = Array.from(card.querySelectorAll('.tab-hover-badge')).map(b => b.textContent);
+    return {
+      noNativeTitles,
+      hasAriaLabels,
+      shown: card.classList.contains('show') && !card.classList.contains('hidden'),
+      belowFav: cardRect.top >= favRect.bottom - 1,
+      inViewport: cardRect.left >= 0 && cardRect.right <= window.innerWidth && cardRect.bottom <= window.innerHeight,
+      title: document.getElementById('tab-hover-title').textContent,
+      url: document.getElementById('tab-hover-url').textContent,
+      badgeTexts,
+      hasCoreActions: ['reset', 'copy', 'pin', 'duplicate', 'close'].every(a => actionIds.includes(a))
+    };
+  })()`);
+  assert.deepEqual(hoverCheck, {
+    noNativeTitles: true,
+    hasAriaLabels: true,
+    shown: true,
+    belowFav: true,
+    inViewport: true,
+    title: 'Aide aux révisions — Chapitre 4',
+    url: 'example.com/article',
+    badgeTexts: ['Modifié'],
+    hasCoreActions: true
+  });
+
+  if (process.env.AERO_TAB_HOVER_PREVIEW) {
+    await run(`(() => {
+      window.__thPrevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      applySidebarTheme('#252734');
+      document.getElementById('toast-container')?.replaceChildren();
+      const favEl = document.querySelector('.fav-item[data-id="${hoverFavId}"]');
+      if (favEl) showTabHoverCard(${JSON.stringify(hoverFavId)}, favEl);
+    })()`);
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_TAB_HOVER_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_TAB_HOVER_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => { if (window.__thPrevBg) applySidebarTheme(window.__thPrevBg); })()`);
+  }
+
+  const hoverActionsCheck = await run(`(() => {
+    const id = ${JSON.stringify(hoverFavId)};
+    const t = state.tabs.find(x => x.id === id);
+    const resetBtn = document.querySelector('#tab-hover-card [data-hover-action="reset"]');
+    resetBtn.click();
+    const card = document.getElementById('tab-hover-card');
+    const closedAfterReset = !card.classList.contains('show') && card.classList.contains('hidden');
+    const resetUrlOk = t.url === 'https://example.com/';
+
+    const sideEl = document.querySelector('.tab-item:not(.split-tab-item)[data-id]');
+    let belowSideTab = false;
+    let closedOnEscape = false;
+    if (sideEl) {
+      showTabHoverCard(sideEl.dataset.id, sideEl);
+      const sideRect = sideEl.getBoundingClientRect();
+      const cRect = card.getBoundingClientRect();
+      belowSideTab = cRect.top >= sideRect.bottom - 1 && cRect.left >= 0 && cRect.right <= window.innerWidth;
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      closedOnEscape = !card.classList.contains('show') && card.classList.contains('hidden');
+    }
+
+    closeTab(id);
+    return { closedAfterReset, resetUrlOk, belowSideTab, closedOnEscape };
+  })()`);
+  assert.deepEqual(hoverActionsCheck, {
+    closedAfterReset: true,
+    resetUrlOk: true,
+    belowSideTab: true,
+    closedOnEscape: true
+  });
+
+  // New Tab Page: full Aero view with future logo, 3-color space halo, search field & click-to-open search history
+  const ntpCheck = await run(`(() => {
+    clearSearchHistory();
+    document.getElementById('new-tab-btn').click();
+    const ntp = document.getElementById('aero-ntp');
+    const cmd = document.getElementById('command-bar-overlay');
+    const rootStyle = getComputedStyle(document.documentElement);
+    const h1 = rootStyle.getPropertyValue('--ntp-halo-1').trim();
+    const h2 = rootStyle.getPropertyValue('--ntp-halo-2').trim();
+    const h3 = rootStyle.getPropertyValue('--ntp-halo-3').trim();
+    const histPanel = document.getElementById('ntp-history-panel');
+    const omniText = document.getElementById('omnibox-text').innerText;
+    return {
+      cmdHidden: !cmd.classList.contains('show'),
+      ntpShown: ntp && !ntp.classList.contains('hidden'),
+      hasLogo: Boolean(
+        ntp.querySelector('.ntp-logo img.ntp-logo-img--dark')?.complete &&
+        ntp.querySelector('.ntp-logo img.ntp-logo-img--dark')?.naturalWidth > 0 &&
+        ntp.querySelector('.ntp-logo img.ntp-logo-img--light')?.complete &&
+        ntp.querySelector('.ntp-logo img.ntp-logo-img--light')?.naturalWidth > 0
+      ),
+      orbCount: ntp.querySelectorAll('.ntp-halo-orb').length,
+      distinctHalos: new Set([h1, h2, h3]).size === 3 && h1 !== '' && h2 !== '' && h3 !== '',
+      historyInitiallyHidden: histPanel.classList.contains('hidden'),
+      omniNotBlank: omniText !== 'about:blank',
+      h1Space0: h1
+    };
+  })()`);
+  assert.equal(ntpCheck.cmdHidden, true);
+  assert.equal(ntpCheck.ntpShown, true);
+  assert.equal(ntpCheck.hasLogo, true);
+  assert.equal(ntpCheck.orbCount, 3);
+  assert.equal(ntpCheck.distinctHalos, true);
+  assert.equal(ntpCheck.historyInitiallyHidden, true);
+  assert.equal(ntpCheck.omniNotBlank, true);
+
+  if (process.env.AERO_NTP_PREVIEW) {
+    await run(`(() => {
+      window.__ntpPrevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim();
+      applySidebarTheme('#252734');
+      applySpaceColor(0);
+      document.getElementById('toast-container')?.replaceChildren();
+    })()`);
+    await wait(180);
+    fs.mkdirSync(path.dirname(process.env.AERO_NTP_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_NTP_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+
+  const ntpHistoryCheck = await run(`(() => {
+    recordSearchQuery('electron webview api');
+    recordSearchQuery('aero browser split view');
+    recordSearchQuery('css radial gradient halo');
+    document.getElementById('ntp-input').click();
+    const histPanel = document.getElementById('ntp-history-panel');
+    const items = Array.from(histPanel.querySelectorAll('.ntp-history-item .ntp-history-text')).map(el => el.textContent);
+    return {
+      openedOnClick: !histPanel.classList.contains('hidden'),
+      items
+    };
+  })()`);
+  assert.deepEqual(ntpHistoryCheck, {
+    openedOnClick: true,
+    items: ['css radial gradient halo', 'aero browser split view', 'electron webview api']
+  });
+
+  if (process.env.AERO_NTP_HISTORY_PREVIEW) {
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_NTP_HISTORY_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_NTP_HISTORY_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+
+  const enginePickerCheck = await run(`(() => {
+    const btn = document.getElementById('ntp-engine-btn');
+    const pillHasLogo = Boolean(btn.querySelector('svg'));
+    btn.click();
+    const popup = document.getElementById('mode-picker-popup');
+    const form = document.getElementById('ntp-search-form');
+    const popR = popup.getBoundingClientRect();
+    const formR = form.getBoundingClientRect();
+    const leftAligned = Math.abs(parseFloat(popup.style.left) - formR.left) <= 1.5 && Math.abs(popR.left - formR.left) <= 1.5;
+    const gapIs8 = Math.abs((parseFloat(popup.style.top) - formR.bottom) - 8) <= 2;
+    const items = Array.from(popup.querySelectorAll('.mode-picker-item'));
+    const allHaveLogo = items.length === 4 && items.every(el => Boolean(el.querySelector('.mode-picker-item-icon svg')));
+    const noDescriptions = popup.querySelectorAll('.mode-picker-item-desc').length === 0;
+    return { pillHasLogo, count: items.length, allHaveLogo, noDescriptions, leftAligned, gapIs8 };
+  })()`);
+  assert.deepEqual(enginePickerCheck, {
+    pillHasLogo: true,
+    count: 4,
+    allHaveLogo: true,
+    noDescriptions: true,
+    leftAligned: true,
+    gapIs8: true
+  });
+  if (process.env.AERO_ENGINE_PICKER_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren();");
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_ENGINE_PICKER_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_ENGINE_PICKER_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run("closeModePickerPopup();");
+
+  const ntpNavCheck = await run(`(() => {
+    applySpaceColor(1);
+    const h1Space1 = getComputedStyle(document.documentElement).getPropertyValue('--ntp-halo-1').trim();
+    const changedHalo = h1Space1 !== ${JSON.stringify(ntpCheck.h1Space0)};
+    applySpaceColor(0);
+    if (window.__ntpPrevBg) applySidebarTheme(window.__ntpPrevBg);
+    const ntpTabId = state.activeTabId.left;
+    document.querySelector('#ntp-history-panel .ntp-history-item').click();
+    const navigatedUrl = state.tabs.find(t => t.id === ntpTabId)?.url || '';
+    const ntpHeldInitially = document.getElementById('aero-ntp').classList.contains('is-transition-hold');
+    finishPaneTransition('left');
+    return { changedHalo, ntpTabId, ntpHeldInitially, navigatedToSearch: /q=css(%20|\\+)radial/i.test(navigatedUrl) };
+  })()`);
+  let ntpHiddenAfterNav = false;
+  for (let i = 0; i < 20; i++) {
+    ntpHiddenAfterNav = await run("document.getElementById('aero-ntp').classList.contains('hidden')");
+    if (ntpHiddenAfterNav) break;
+    await wait(50);
+  }
+  await run(`(() => {
+    closeTab(${JSON.stringify(ntpNavCheck.ntpTabId)});
+    clearSearchHistory();
+  })()`);
+  assert.deepEqual({
+    changedHalo: ntpNavCheck.changedHalo,
+    ntpHeldInitially: ntpNavCheck.ntpHeldInitially,
+    ntpHiddenAfterNav,
+    navigatedToSearch: ntpNavCheck.navigatedToSearch
+  }, {
+    changedHalo: true,
+    ntpHeldInitially: true,
+    ntpHiddenAfterNav: true,
+    navigatedToSearch: true
+  });
+
+  // Smooth Tab Transition & Theme-Adaptive OLED Black / Pure White Loading Veil
+  const themeVeilCheck = await run(`(() => {
+    const prevBg = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim() || '#252734';
+    const veil = ensurePaneLoadingVeil(document.getElementById('left-panel'));
+
+    applySidebarTheme('#1a1b26');
+    const darkContentBg = getComputedStyle(document.documentElement).getPropertyValue('--content-bg').trim();
+    const darkVeilBg = getComputedStyle(veil).backgroundColor;
+
+    applySidebarTheme('#f0f0f4');
+    const lightContentBg = getComputedStyle(document.documentElement).getPropertyValue('--content-bg').trim();
+    const lightVeilBg = getComputedStyle(veil).backgroundColor;
+
+    applySidebarTheme('#1a1b26');
+    const tA = createNewTab('https://example.org/prev', false, state.activeSpace, 'Prev');
+    const tB = createNewTab('https://example.org/slow', false, state.activeSpace, 'Slow');
+    selectTab(tA.id);
+    const wA = document.querySelector('webview[data-id="' + tA.id + '"]');
+    wA._aeroReady = true;
+    wA._aeroLoading = false;
+    cancelPaneTransition('left', { immediate: true });
+
+    // Switch to loading tab B -> A MUST remain visible on top (is-transition-hold) while only 1 webview is active
+    selectTab(tB.id);
+    const wB = document.querySelector('webview[data-id="' + tB.id + '"]');
+    wB._aeroReady = false;
+    wB._aeroLoading = true;
+    const heldA = wA.classList.contains('offscreen-tab') && wA.classList.contains('is-transition-hold');
+    const activeCount = document.querySelectorAll('webview:not(.offscreen-tab)').length;
+    const veilHiddenInitially = !veil.classList.contains('show');
+
+    window.__trPrevBg = prevBg;
+    window.__trA = tA.id;
+    window.__trB = tB.id;
+    return { darkContentBg, darkVeilBg, lightContentBg, lightVeilBg, heldA, activeCount, veilHiddenInitially };
+  })()`);
+  assert.deepEqual(themeVeilCheck, {
+    darkContentBg: '#000000',
+    darkVeilBg: 'rgb(0, 0, 0)',
+    lightContentBg: '#ffffff',
+    lightVeilBg: 'rgb(255, 255, 255)',
+    heldA: true,
+    activeCount: 1,
+    veilHiddenInitially: true
+  });
+
+  // Verify 420ms slow-load threshold deterministically releases previous page and shows OLED black veil
+  await run(`(() => {
+    const wA = document.querySelector('webview[data-id="' + window.__trA + '"]');
+    const wB = document.querySelector('webview[data-id="' + window.__trB + '"]');
+    wB._aeroReady = false;
+    wB._aeroLoading = true;
+    beginPaneTransition('left', wA, wB, { id: 'tab_slow_sim', url: 'https://example.org/slow' });
+  })()`);
+  await wait(430);
+  for (let i = 0; i < 12; i++) {
+    if (await run("Boolean(document.querySelector('#left-panel .pane-loading-veil')?.classList.contains('show'))")) break;
+    await wait(50);
+  }
+  const slowVeilCheck = await run(`(() => {
+    const wA = document.querySelector('webview[data-id="' + window.__trA + '"]');
+    const veil = document.querySelector('#left-panel .pane-loading-veil');
+    const releasedA = !wA.classList.contains('is-transition-hold');
+    const veilShown = veil.classList.contains('show') && !veil.classList.contains('hidden');
+    notifyWebviewPainted('tab_slow_sim');
+    return { releasedA, veilShown };
+  })()`);
+  assert.deepEqual(slowVeilCheck, { releasedA: true, veilShown: true });
+  await wait(240);
+  const finishCheck = await run(`(() => {
+    const veil = document.querySelector('#left-panel .pane-loading-veil');
+    const veilCleared = !veil.classList.contains('show') && veil.classList.contains('hidden');
+    closeTab(window.__trA);
+    closeTab(window.__trB);
+    applySidebarTheme(window.__trPrevBg);
+    return { veilCleared };
+  })()`);
+  assert.deepEqual(finishCheck, { veilCleared: true });
+
+  // Regression: switching back to an already-ready tab with background _aeroLoading=true
+  // (from another tab or from #aero-ntp) must be instant with zero hold or veil.
+  const instantReadyCheck = await run(`(() => {
+    const tReady = createNewTab('https://example.org/ready', false, state.activeSpace, 'Ready');
+    const tOther = createNewTab('https://example.org/other', false, state.activeSpace, 'Other');
+    const tBlank = createNewTab('about:blank', false, state.activeSpace, 'NTP');
+    selectTab(tReady.id);
+    const wReady = document.querySelector('webview[data-id="' + tReady.id + '"]');
+    wReady._aeroReady = true;
+    wReady._aeroLoading = true; // simulated background XHR / streaming
+
+    selectTab(tOther.id);
+    const wOther = document.querySelector('webview[data-id="' + tOther.id + '"]');
+    wOther._aeroReady = true;
+    cancelPaneTransition('left', { immediate: true });
+
+    // Switch tab -> ready tab
+    selectTab(tReady.id);
+    const veil = document.querySelector('#left-panel .pane-loading-veil');
+    const tabSwitchInstant = !paneTransitions.has('left') &&
+      !wOther.classList.contains('is-transition-hold') &&
+      (!veil || !veil.classList.contains('show'));
+
+    // Switch NTP -> ready tab
+    selectTab(tBlank.id);
+    selectTab(tReady.id);
+    const ntp = document.getElementById('aero-ntp');
+    const ntpSwitchInstant = !paneTransitions.has('left') &&
+      !ntp.classList.contains('is-transition-hold') &&
+      ntp.classList.contains('hidden') &&
+      (!veil || !veil.classList.contains('show'));
+
+    closeTab(tBlank.id);
+    closeTab(tOther.id);
+    closeTab(tReady.id);
+    return { tabSwitchInstant, ntpSwitchInstant };
+  })()`);
+  assert.deepEqual(instantReadyCheck, { tabSwitchInstant: true, ntpSwitchInstant: true });
+
+  // Sidebar space switching horizontal scroll animation
+  const spaceSlideCheck = await run(`(() => {
+    const inner = document.getElementById('space-scroll-inner');
+    const area = document.getElementById('tabs-scroll-area');
+    switchSpace(1);
+    const ghost1 = area.querySelector('.space-slide-ghost');
+    const nextIn = inner.classList.contains('is-entering-next');
+    const nextOut = Boolean(ghost1 && ghost1.classList.contains('is-leaving-next'));
+    const noDupIds = Boolean(ghost1 && !ghost1.id && ghost1.querySelectorAll('[id]').length === 0);
+
+    switchSpace(0);
+    const ghostsAfterReverse = area.querySelectorAll('.space-slide-ghost');
+    const prevIn = inner.classList.contains('is-entering-prev');
+    const prevOut = ghostsAfterReverse.length === 1 && ghostsAfterReverse[0].classList.contains('is-leaving-prev');
+    return { nextIn, nextOut, noDupIds, prevIn, prevOut };
+  })()`);
+  assert.deepEqual(spaceSlideCheck, {
+    nextIn: true,
+    nextOut: true,
+    noDupIds: true,
+    prevIn: true,
+    prevOut: true
+  });
+  await wait(320);
+  const slideCleaned = await run(`(() => {
+    const inner = document.getElementById('space-scroll-inner');
+    const area = document.getElementById('tabs-scroll-area');
+    return {
+      ghostCount: area.querySelectorAll('.space-slide-ghost').length,
+      cleanClasses: !inner.classList.contains('is-entering-next') && !inner.classList.contains('is-entering-prev')
+    };
+  })()`);
+  assert.deepEqual(slideCleaned, { ghostCount: 0, cleanClasses: true });
+
+  // Fibonacci spacing tokens defined and applied across key surfaces
+  const fibCheck = await run(`(() => {
+    const rs = getComputedStyle(document.documentElement);
+    const tokens = {
+      f5: rs.getPropertyValue('--fib-5').trim(),
+      f8: rs.getPropertyValue('--fib-8').trim(),
+      f13: rs.getPropertyValue('--fib-13').trim(),
+      f21: rs.getPropertyValue('--fib-21').trim(),
+      f34: rs.getPropertyValue('--fib-34').trim()
+    };
+    const ntpGap = getComputedStyle(document.querySelector('.ntp-stage')).gap;
+    const hoverPad = getComputedStyle(document.getElementById('tab-hover-card')).padding;
+    return { tokens, ntpGap, hoverPad };
+  })()`);
+  assert.deepEqual(fibCheck, {
+    tokens: { f5: '5px', f8: '8px', f13: '13px', f21: '21px', f34: '34px' },
+    ntpGap: '21px',
+    hoverPad: '13px'
+  });
+
+  // Warm tabs (opacity instead of visibility:hidden + inert), 15-min default suspend, configurable settings, and MRU closeTab
+  const warmTabsCheck = await run(`(() => {
+    const defaultSuspend = state.settings.suspendTimeMinutes;
+    const suspendOpts = [...document.querySelectorAll('#setting-suspend-time option')].map(o => o.value);
+    const limitOpts = [...document.querySelectorAll('#setting-live-limit option')].map(o => o.value);
+    const archiveOpts = [...document.querySelectorAll('#setting-archive-time option')].map(o => o.value);
+
+    const prevSpace = state.activeSpace;
+    const tabA = createNewTab('about:blank', false, prevSpace, 'Warm Tab A');
+    const tabZ = createNewTab('about:blank', false, prevSpace, 'Older Tab Z');
+    tabZ.lastAccessed = 1000;
+    selectTab(tabA.id);
+    const wvA = document.querySelector('webview[data-id="' + tabA.id + '"]');
+    const tabB = createNewTab('about:blank', false, prevSpace, 'Temp Tab B');
+    selectTab(tabB.id);
+    const wvAOffscreenStyle = getComputedStyle(wvA);
+    const offscreenOpacity = wvAOffscreenStyle.opacity;
+    const offscreenVisibility = wvAOffscreenStyle.visibility;
+    const offscreenInert = wvA.inert === true;
+    const offscreenEvents = wvAOffscreenStyle.pointerEvents;
+
+    closeTab(tabB.id);
+    const activeAfterClose = state.activeTabId.left;
+    const wvAAfter = document.querySelector('webview[data-id="' + tabA.id + '"]');
+    const sameInstance = wvAAfter === wvA;
+    const restoredInert = wvAAfter ? wvAAfter.inert : null;
+
+    closeTab(tabZ.id);
+    closeTab(tabA.id);
+    return {
+      defaultSuspend,
+      suspendOpts,
+      limitOpts,
+      archiveOpts,
+      offscreenOpacity,
+      offscreenVisibility,
+      offscreenInert,
+      offscreenEvents,
+      returnedToA: activeAfterClose === tabA.id,
+      sameInstance,
+      restoredInert
+    };
+  })()`);
+  assert.deepEqual(warmTabsCheck, {
+    defaultSuspend: 15,
+    suspendOpts: ['5', '15', '30', '60', '120'],
+    limitOpts: ['5', '10', '15', '25', '0'],
+    archiveOpts: ['1', '12', '24', '168', '0'],
+    offscreenOpacity: '0',
+    offscreenVisibility: 'visible',
+    offscreenInert: true,
+    offscreenEvents: 'none',
+    returnedToA: true,
+    sameInstance: true,
+    restoredInert: false
+  });
+
   const guest = require('electron').webContents.fromId(await run("getActiveWebview().getWebContentsId()"));
   assert.equal(guest.session, session.defaultSession);
   assert.notEqual(wc.session,guest.session);
+  const tabCountBefore = await run("state.tabs.length");
+  const ntpHiddenBefore = await run("document.querySelector('#aero-ntp').classList.contains('hidden')");
   guest.sendInputEvent({type:'keyDown',keyCode:'T',modifiers:['control']});
-  await wait(150);
+  await wait(180);
   assert.equal(await run("document.querySelector('#command-bar-overlay').classList.contains('show')"),true);
+  assert.equal(await run("document.querySelector('#aero-ntp').classList.contains('hidden')"), ntpHiddenBefore);
+  assert.equal(await run("state.tabs.length"), tabCountBefore);
+  await run("closeCommandBar();");
+  await run("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', ctrlKey: true, bubbles: true }));");
+  await wait(120);
+  assert.equal(await run("document.querySelector('#command-bar-overlay').classList.contains('show')"),true);
+  await run("closeCommandBar();");
+  // Legacy Ctrl+T placeholder must never appear on startup or empty left viewport
+  const startupPlaceholderCheck = await run(`(() => {
+    const ph = document.getElementById('left-placeholder');
+    const prevId = state.activeTabId.left;
+    const initiallyHidden = ph.classList.contains('hidden');
+    const noLegacyText = !ph.textContent.includes('Ctrl + T');
+    state.activeTabId.left = null;
+    clearViewport('left');
+    const stillHiddenAfterClear = ph.classList.contains('hidden');
+    const ntpShown = !document.getElementById('aero-ntp').classList.contains('hidden');
+    if (prevId) selectTab(prevId, 'left');
+    return { initiallyHidden, noLegacyText, stillHiddenAfterClear, ntpShown };
+  })()`);
+  assert.deepEqual(startupPlaceholderCheck, {
+    initiallyHidden: true,
+    noLegacyText: true,
+    stillHiddenAfterClear: true,
+    ntpShown: true
+  });
+
+  // In-app Aero confirmation dialog (replaces native Windows confirm())
+  const confirmCancelPromise = run(`(() => {
+    window.__aeroConfirmRes = null;
+    showAeroConfirm({
+      title: 'Supprimer cet espace ?',
+      message: 'Les onglets ouverts dans cet espace seront fermés. Vos favoris seront conservés.',
+      confirmLabel: 'Supprimer',
+      danger: true
+    }).then(r => { window.__aeroConfirmRes = r; });
+    return document.getElementById('aero-confirm-modal').classList.contains('show');
+  })()`);
+  assert.equal(await confirmCancelPromise, true);
+  if (process.env.AERO_CONFIRM_PREVIEW) {
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_CONFIRM_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_CONFIRM_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run("document.getElementById('aero-confirm-cancel').click();");
+  await wait(40);
+  assert.equal(await run("window.__aeroConfirmRes"), false);
+  assert.equal(await run("!document.getElementById('aero-confirm-modal').classList.contains('show')"), true);
+  const confirmOkRes = await run(`(async () => {
+    const p = showAeroConfirm({ title: 'Effacer ?', message: 'Test OK', confirmLabel: 'Effacer', danger: true });
+    document.getElementById('aero-confirm-ok').click();
+    return await p;
+  })()`);
+  assert.equal(confirmOkRes, true);
+  const confirmEscRes = await run(`(async () => {
+    const p = showAeroConfirm({ title: 'Fermer ?', message: 'Test Escape' });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return await p;
+  })()`);
+  assert.equal(confirmEscRes, false);
+
+  // Verify New Tab items display the adaptive Aero logo while web tabs without favicon keep the globe SVG
+  const newTabLogoCheck = await run(`(() => {
+    const newTab = createNewTab('about:blank', false, state.activeSpace, 'Nouvel onglet');
+    const webTab = createNewTab('https://example.invalid/no-icon', false, state.activeSpace, 'Sans icone');
+    webTab.favicon = null;
+    renderTabs();
+    const ntEl = document.querySelector('#today-tabs-list .tab-item[data-id="' + newTab.id + '"] .tab-fav');
+    const wtEl = document.querySelector('#today-tabs-list .tab-item[data-id="' + webTab.id + '"] .tab-fav');
+    const ntMark = ntEl?.querySelector('.aero-mark');
+    const ntDarkSrc = ntMark?.querySelector('.aero-mark__dark')?.getAttribute('src') || '';
+    const ntLightSrc = ntMark?.querySelector('.aero-mark__light')?.getAttribute('src') || '';
+    const ntHasGlobe = !!ntEl?.querySelector('svg');
+    const ntDarkShown = ntMark ? getComputedStyle(ntMark.querySelector('.aero-mark__dark')).display !== 'none' : false;
+    const ntLightShown = ntMark ? getComputedStyle(ntMark.querySelector('.aero-mark__light')).display !== 'none' : false;
+    const wtHasMark = !!wtEl?.querySelector('.aero-mark');
+    const wtHasGlobe = !!wtEl?.querySelector('svg');
+    // Also verify updateTabDOM switches Aero logo -> globe when navigating away from about:blank without favicon
+    newTab.url = 'https://example.invalid/after-nav';
+    newTab.favicon = null;
+    updateTabDOM(newTab);
+    const afterNavHasMark = !!document.querySelector('#today-tabs-list .tab-item[data-id="' + newTab.id + '"] .tab-fav .aero-mark');
+    const afterNavHasGlobe = !!document.querySelector('#today-tabs-list .tab-item[data-id="' + newTab.id + '"] .tab-fav svg');
+    // Clean up both temporary tabs
+    closeTab(newTab.id);
+    closeTab(webTab.id);
+    return {
+      ntHasMark: !!ntMark,
+      ntDarkSrc,
+      ntLightSrc,
+      ntHasGlobe,
+      ntSingleThemeVisible: ntDarkShown !== ntLightShown,
+      wtHasMark,
+      wtHasGlobe,
+      afterNavHasMark,
+      afterNavHasGlobe
+    };
+  })()`);
+  assert.deepEqual(newTabLogoCheck, {
+    ntHasMark: true,
+    ntDarkSrc: 'assets/aero-logo-white.png',
+    ntLightSrc: 'assets/aero-logo.png',
+    ntHasGlobe: false,
+    ntSingleThemeVisible: true,
+    wtHasMark: false,
+    wtHasGlobe: true,
+    afterNavHasMark: false,
+    afterNavHasGlobe: true
+  });
+
+  // Verify real site/tab favicons appear in NTP search suggestions, Command Bar, and History popover
+  const searchFaviconCheck = await run(`(async () => {
+    const savedHistory = [...state.history];
+    const mockPng = ${JSON.stringify(mockFavPng)};
+    const openTab = createNewTab('https://open-origin.test/watch', false, state.activeSpace, 'OpenOrigin Video');
+    openTab.favicon = mockPng;
+    state.history = [
+      { title: 'OpenOrigin Channel', url: 'https://open-origin.test/channel', timestamp: Date.now() },
+      { title: 'FavResolve Home', url: 'https://fav-resolve.test/home', timestamp: Date.now() - 1000 }
+    ];
+    // 1. NTP search suggestions (history from open tab origin + async resolve-site-favicon + open tab row)
+    renderNtpHistory('origin');
+    const ntpTabImg = document.querySelector('#ntp-history-panel .ntp-history-item[data-kind="tab"] .ntp-history-icon img');
+    const ntpOriginHistImg = document.querySelector('#ntp-history-panel .ntp-history-item[data-kind="site"] .ntp-history-icon img');
+
+    renderNtpHistory('favresolve');
+    await new Promise(r => setTimeout(r, 120));
+    const ntpResolvedImg = document.querySelector('#ntp-history-panel .ntp-history-item[data-kind="site"] .ntp-history-icon img');
+    const ntpResolvedNoGlobe = !document.querySelector('#ntp-history-panel .ntp-history-item[data-kind="site"] .ntp-history-icon svg');
+    const backfilled = state.history.find(h => h.url === 'https://fav-resolve.test/home')?.favicon === mockPng;
+    hideNtpHistory();
+
+    // 2. Command Bar history item icon
+    openCommandBar(false);
+    renderSuggestions('favresolve');
+    const cmdHistImg = Array.from(document.querySelectorAll('#command-results .result-item'))
+      .find(el => el.textContent.includes('FavResolve Home'))
+      ?.querySelector('.result-icon img');
+    closeCommandBar();
+
+    // 3. History popover icon
+    renderHistoryPanel();
+    const popHistImg = Array.from(document.querySelectorAll('#history-list .history-item'))
+      .find(el => el.textContent.includes('FavResolve Home'))
+      ?.querySelector('.history-item-icon img');
+
+    // Clean up
+    closeTab(openTab.id);
+    state.history = savedHistory;
+    resolvedOriginFavicons.delete('https://open-origin.test');
+    resolvedOriginFavicons.delete('https://fav-resolve.test');
+    renderHistoryPanel();
+    return {
+      ntpTabHasPng: Boolean(ntpTabImg?.src?.startsWith('data:image/png;')),
+      ntpOriginHistHasPng: Boolean(ntpOriginHistImg?.src?.startsWith('data:image/png;')),
+      ntpResolvedHasPng: Boolean(ntpResolvedImg?.src?.startsWith('data:image/png;')),
+      ntpResolvedNoGlobe,
+      backfilled,
+      cmdHistHasPng: Boolean(cmdHistImg?.src?.startsWith('data:image/png;')),
+      popHistHasPng: Boolean(popHistImg?.src?.startsWith('data:image/png;'))
+    };
+  })()`);
+  assert.deepEqual(searchFaviconCheck, {
+    ntpTabHasPng: true,
+    ntpOriginHistHasPng: true,
+    ntpResolvedHasPng: true,
+    ntpResolvedNoGlobe: true,
+    backfilled: true,
+    cmdHistHasPng: true,
+    popHistHasPng: true
+  });
+
+  // Verify dedicated IA Settings pane, API key unlock, safe Markdown AI sidebar, Command Bar AI & Boost AI bar
+  const aiSettingsCheck = await run(`(async () => {
+    openSettingsModal('ai');
+    await new Promise(r => setTimeout(r, 80));
+    const paneActive = document.querySelector('.prefs-pane[data-pane="ai"]').classList.contains('active');
+    const initiallyOffline = document.getElementById('settings-ai-mode-badge').textContent === 'Hors-ligne';
+    const featuresLockedBefore = document.getElementById('ai-features-section').classList.contains('is-locked');
+    // Switch provider pills: openai -> openrouter -> lmstudio -> gemini
+    document.querySelector('[data-pills-for="setting-ai-provider"] [data-value="openai"]').click();
+    await new Promise(r => setTimeout(r, 60));
+    const openaiModel = document.getElementById('setting-ai-model').value;
+    document.querySelector('[data-pills-for="setting-ai-provider"] [data-value="openrouter"]').click();
+    await new Promise(r => setTimeout(r, 60));
+    const openrouterModel = document.getElementById('setting-ai-model').value;
+    const openrouterEndpointHidden = document.getElementById('row-ai-endpoint').classList.contains('hidden');
+    document.querySelector('[data-pills-for="setting-ai-provider"] [data-value="lmstudio"]').click();
+    await new Promise(r => setTimeout(r, 60));
+    const lmstudioModel = document.getElementById('setting-ai-model').value;
+    const lmstudioEndpoint = document.getElementById('setting-ai-endpoint').value;
+    const lmstudioEndpointShown = !document.getElementById('row-ai-endpoint').classList.contains('hidden');
+    document.querySelector('[data-pills-for="setting-ai-provider"] [data-value="gemini"]').click();
+    await new Promise(r => setTimeout(r, 60));
+    const geminiModel = document.getElementById('setting-ai-model').value;
+    // Save key & test connection
+    document.getElementById('setting-ai-key').value = 'AIzaTestSecret123456';
+    document.getElementById('btn-save-ai-key').click();
+    await new Promise(r => setTimeout(r, 100));
+    const badgeAfterSave = document.getElementById('settings-ai-mode-badge').textContent;
+    const keyInputCleared = document.getElementById('setting-ai-key').value === '';
+    const keyHintText = document.getElementById('ai-key-hint').textContent;
+    const featuresUnlockedAfter = !document.getElementById('ai-features-section').classList.contains('is-locked');
+    document.getElementById('btn-test-ai').click();
+    await new Promise(r => setTimeout(r, 80));
+    const testText = document.getElementById('ai-test-feedback').textContent;
+    return {
+      paneActive,
+      initiallyOffline,
+      featuresLockedBefore,
+      openaiModel,
+      openrouterModel,
+      openrouterEndpointHidden,
+      lmstudioModel,
+      lmstudioEndpoint,
+      lmstudioEndpointShown,
+      geminiModel,
+      badgeAfterSave,
+      keyInputCleared,
+      keyHintMasked: keyHintText.includes('AIza••••3456'),
+      featuresUnlockedAfter,
+      testOk: testText.includes('Connexion réussie')
+    };
+  })()`);
+  assert.deepEqual(aiSettingsCheck, {
+    paneActive: true,
+    initiallyOffline: true,
+    featuresLockedBefore: true,
+    openaiModel: 'gpt-4o-mini',
+    openrouterModel: 'openrouter/auto',
+    openrouterEndpointHidden: true,
+    lmstudioModel: 'local-model',
+    lmstudioEndpoint: 'http://localhost:1234/v1/chat/completions',
+    lmstudioEndpointShown: true,
+    geminiModel: 'gemini-2.5-flash',
+    badgeAfterSave: 'Connecté',
+    keyInputCleared: true,
+    keyHintMasked: true,
+    featuresUnlockedAfter: true,
+    testOk: true
+  });
+  if (process.env.AERO_AI_SETTINGS_PREVIEW) {
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_AI_SETTINGS_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_AI_SETTINGS_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run("document.getElementById('close-settings-btn').click();");
+
+  const aiSidebarCheck = await run(`(async () => {
+    const savedNotes = state.notes.map(n => ({ ...n }));
+    openAiSidebar();
+    await new Promise(r => setTimeout(r, 60));
+    const sidebarOpen = !document.getElementById('ai-sidebar').classList.contains('hidden');
+    const lockedHidden = document.getElementById('ai-panel-locked').classList.contains('hidden');
+    document.getElementById('ai-panel-input').value = 'Résume les points essentiels';
+    document.getElementById('ai-panel-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await new Promise(r => setTimeout(r, 140));
+    const lastBody = document.querySelector('#ai-panel-messages .ai-msg--assistant:last-child .ai-msg-body');
+    const hasHeading = Boolean(lastBody?.querySelector('.ai-md-heading'));
+    const hasStrong = Boolean(lastBody?.querySelector('strong'));
+    const hasCode = Boolean(lastBody?.querySelector('code'));
+    const noInjectedImg = !lastBody?.querySelector('img');
+    const notesContentBefore = state.notes.filter(n => n.kind === 'note').map(n => n.content || '').join('\\n');
+    document.querySelector('#ai-panel-messages .ai-msg--assistant:last-child .ai-msg-action-btn:last-child')?.click();
+    const notesContentAfter = state.notes.filter(n => n.kind === 'note').map(n => n.content || '').join('\\n');
+    const noteAppended = notesContentAfter.length > notesContentBefore.length && notesContentAfter.includes('Résumé');
+    // Command bar includes Ask Aero IA row when unlocked
+    openCommandBar(false);
+    renderSuggestions('expliquer electron');
+    const hasCmdAiRow = Array.from(document.querySelectorAll('#command-results .result-item')).some(el => el.textContent.includes('Demander à Aero IA'));
+    closeCommandBar();
+    // Boost AI bar visible when unlocked on a web page
+    const webTab = createNewTab('https://example.org/boost-ai', false, state.activeSpace, 'Boost AI');
+    selectTab(webTab.id);
+    openBoostPanel();
+    const boostAiVisible = !document.getElementById('boost-ai-bar').classList.contains('hidden');
+    closeBoostPanel();
+    closeTab(webTab.id);
+    // Verify standalone #top-ai-btn and #ai-max-tools clutter are removed, #top-max-btn directly toggles #ai-sidebar, and 4 pure AI prompts live inside #ai-quick-actions
+    const noTopAiDuplicate = !document.getElementById('top-ai-btn');
+    const noMaxToolsClutter = !document.getElementById('ai-max-tools');
+    const aiQuickActionCount = document.querySelectorAll('#ai-sidebar #ai-quick-actions [data-ai-mode]').length;
+    closeAiSidebar();
+    const closedBeforeMax = document.getElementById('ai-sidebar').classList.contains('hidden');
+    document.getElementById('top-max-btn').click();
+    const openedByMax = !document.getElementById('ai-sidebar').classList.contains('hidden');
+    const noPickerOpened = !document.getElementById('mode-picker-overlay').classList.contains('show');
+    document.getElementById('top-max-btn').click();
+    const closedByMax = document.getElementById('ai-sidebar').classList.contains('hidden');
+    state.notes = savedNotes;
+    return { sidebarOpen, lockedHidden, hasHeading, hasStrong, hasCode, noInjectedImg, noteAppended, hasCmdAiRow, boostAiVisible, noTopAiDuplicate, noMaxToolsClutter, aiQuickActionCount, closedBeforeMax, openedByMax, noPickerOpened, closedByMax };
+  })()`);
+  assert.deepEqual(aiSidebarCheck, {
+    sidebarOpen: true,
+    lockedHidden: true,
+    hasHeading: true,
+    hasStrong: true,
+    hasCode: true,
+    noInjectedImg: true,
+    noteAppended: true,
+    hasCmdAiRow: true,
+    boostAiVisible: true,
+    noTopAiDuplicate: true,
+    noMaxToolsClutter: true,
+    aiQuickActionCount: 4,
+    closedBeforeMax: true,
+    openedByMax: true,
+    noPickerOpened: true,
+    closedByMax: true
+  });
+  if (process.env.AERO_AI_SIDEBAR_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren(); openAiSidebar({ focusInput: false });");
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_AI_SIDEBAR_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_AI_SIDEBAR_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run("closeAiSidebar(); resetAiConversation();");
+  if (process.env.AERO_AI_EMPTY_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren(); openAiSidebar({ focusInput: false });");
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_AI_EMPTY_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_AI_EMPTY_PREVIEW, (await wc.capturePage()).toPNG());
+    await run("closeAiSidebar();");
+  }
+
+  // L'Aérologie: aero.musique/aero.jamal -> jamalmusic.onrender.com, NTP shelf, fx-92 / TI-83 scientific & graphing calculator
+  const aerologieCheck = await run(`(async () => {
+    const musicUrl = formatUrl('aero.musique');
+    const jamalUrl = formatUrl('aero.jamal');
+    const calcUrl = formatUrl('aero.calculatrice');
+    const calcAliasUrl = formatUrl('aero.fx92');
+
+    // Open New Tab and scroll to L'Aérologie shelf
+    openNewTabPage();
+    await new Promise(r => setTimeout(r, 80));
+    const ntpPlaceholder = document.getElementById('ntp-input').placeholder;
+    const ntpScroller = document.getElementById('ntp-scroll');
+    ntpScroller.scrollTo({ top: ntpScroller.scrollHeight, behavior: 'instant' });
+    const scrolledDown = ntpScroller.scrollTop > 0;
+    const shelfCards = Array.from(document.querySelectorAll('#ntp-aerologie-grid .aerologie-card')).map(c => c.dataset.appId);
+    renderNtpHistory('aero.');
+    const ntpAeroMatches = Array.from(document.querySelectorAll('#ntp-history-panel .ntp-history-item[data-kind="aerologie"]')).length;
+    hideNtpHistory();
+
+    // Command bar autocomplete
+    openCommandBar(false);
+    renderSuggestions('aero.j');
+    const cmdJamalMatch = Array.from(document.querySelectorAll('#command-results .result-item')).some(el => el.textContent.includes('Musique'));
+    closeCommandBar();
+
+    // Open calculator via aero.calculatrice and wait 220ms to ensure offscreen <webview> does not clobber tab.url
+    const ntId = state.activeTabId.left;
+    navigateTab(ntId, 'aero.calculatrice', 'left');
+    await new Promise(r => setTimeout(r, 220));
+    const ntpResetAfterLeave = document.getElementById('ntp-scroll').scrollTop === 0;
+    const calcTabUrl = state.tabs.find(t => t.id === ntId)?.url || '';
+    const hasCalcTabFav = Boolean(document.querySelector('.tab-item[data-id="' + ntId + '"] .tab-fav .aero-app-fav'));
+    const calcSurface = document.querySelector('#left-panel .aerologie-surface[data-app-id="calculatrice"]');
+    const omniAddr = document.getElementById('omnibox-text').innerText.trim();
+    const ntpHiddenOnCalc = document.getElementById('aero-ntp').classList.contains('hidden');
+
+    // Verify empty initial result (NO bogus 0!), real interactive <input>, fixed display height, live preview, and exact S⇔D
+    const initialResult = calcSurface.querySelector('.fx-lcd-result').textContent;
+    const exprInputEl = calcSurface.querySelector('.fx-expr-input');
+    const isRealInput = exprInputEl?.tagName === 'INPUT';
+    const displayH0 = calcSurface.querySelector('.fx-display').getBoundingClientRect().height;
+
+    const clickKey = txt => Array.from(calcSurface.querySelectorAll('.fx-key')).find(b => b.textContent === txt)?.click();
+    clickKey('2'); clickKey('+'); clickKey('3');
+    const livePreview = calcSurface.querySelector('.fx-lcd-result').textContent;
+    clickKey('AC');
+
+    // Evaluate sin(30) in DEG -> exact 1/2 -> S⇔D -> 0.5
+    clickKey('sin'); clickKey('3'); clickKey('0'); clickKey(')'); clickKey('EXE');
+    const exactRes = calcSurface.querySelector('.fx-lcd-result').textContent;
+    clickKey('S⇔D');
+    const decRes = calcSurface.querySelector('.fx-lcd-result').textContent;
+    clickKey('S⇔D');
+    // Leave a cool expression + result visible for preview capture
+    clickKey('cos'); clickKey('4'); clickKey('5'); clickKey(')'); clickKey('EXE');
+    const cos45Exact = calcSurface.querySelector('.fx-lcd-result').textContent;
+    const displayH1 = calcSurface.querySelector('.fx-display').getBoundingClientRect().height;
+    const displayHeightStable = Math.abs(displayH1 - displayH0) <= 1;
+
+    // Switch to f(x) Graph mode and check spacious canvas + mouse wheel zoom
+    calcSurface.querySelector('[data-mode-btn="graph"]').click();
+    await new Promise(r => setTimeout(r, 120));
+    const graphShown = !calcSurface.querySelector('.fx-lcd-graph').classList.contains('hidden');
+    const graphCanvas = calcSurface.querySelector('.fx-graph-canvas');
+    const hasCanvas = Boolean(graphCanvas);
+    const graphHeight = graphCanvas ? Math.round(graphCanvas.getBoundingClientRect().height) : 0;
+    if (graphCanvas) {
+      graphCanvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
+      await new Promise(r => setTimeout(r, 40));
+    }
+    // Switch back to Calcul mode for preview
+    calcSurface.querySelector('[data-mode-btn="calc"]').click();
+    await new Promise(r => setTimeout(r, 60));
+
+    return {
+      musicUrl, jamalUrl, calcUrl, calcAliasUrl,
+      shelfCards, ntpAeroMatches, cmdJamalMatch,
+      calcTabUrl, hasCalcTabFav,
+      calcMounted: Boolean(calcSurface), omniAddr, ntpHiddenOnCalc,
+      ntpPlaceholder, scrolledDown, ntpResetAfterLeave,
+      initialResult, isRealInput, livePreview, displayHeightStable,
+      exactRes, decRes, cos45Exact, graphShown, hasCanvas, graphHeightOk: graphHeight >= 350, calcTabId: ntId
+    };
+  })()`);
+  assert.deepEqual(
+    {
+      musicUrl: aerologieCheck.musicUrl,
+      jamalUrl: aerologieCheck.jamalUrl,
+      calcUrl: aerologieCheck.calcUrl,
+      calcAliasUrl: aerologieCheck.calcAliasUrl,
+      shelfCards: aerologieCheck.shelfCards,
+      ntpAeroMatches: aerologieCheck.ntpAeroMatches,
+      cmdJamalMatch: aerologieCheck.cmdJamalMatch,
+      calcTabUrl: aerologieCheck.calcTabUrl,
+      hasCalcTabFav: aerologieCheck.hasCalcTabFav,
+      calcMounted: aerologieCheck.calcMounted,
+      omniAddr: aerologieCheck.omniAddr,
+      ntpHiddenOnCalc: aerologieCheck.ntpHiddenOnCalc,
+      ntpPlaceholder: aerologieCheck.ntpPlaceholder,
+      scrolledDown: aerologieCheck.scrolledDown,
+      ntpResetAfterLeave: aerologieCheck.ntpResetAfterLeave,
+      initialResult: aerologieCheck.initialResult,
+      isRealInput: aerologieCheck.isRealInput,
+      livePreview: aerologieCheck.livePreview,
+      displayHeightStable: aerologieCheck.displayHeightStable,
+      exactRes: aerologieCheck.exactRes,
+      decRes: aerologieCheck.decRes,
+      cos45Exact: aerologieCheck.cos45Exact,
+      graphShown: aerologieCheck.graphShown,
+      hasCanvas: aerologieCheck.hasCanvas,
+      graphHeightOk: aerologieCheck.graphHeightOk
+    },
+    {
+      musicUrl: 'https://jamalmusic.onrender.com/',
+      jamalUrl: 'https://jamalmusic.onrender.com/',
+      calcUrl: 'aero:calculatrice',
+      calcAliasUrl: 'aero:calculatrice',
+      shelfCards: ['calculatrice', 'musique', 'notes', 'pdf'],
+      ntpAeroMatches: 4,
+      cmdJamalMatch: true,
+      calcTabUrl: 'aero:calculatrice',
+      hasCalcTabFav: true,
+      calcMounted: true,
+      omniAddr: 'aero.calculatrice',
+      ntpHiddenOnCalc: true,
+      ntpPlaceholder: 'Rechercher ou saisir une adresse',
+      scrolledDown: true,
+      ntpResetAfterLeave: true,
+      initialResult: '',
+      isRealInput: true,
+      livePreview: '= 5',
+      displayHeightStable: true,
+      exactRes: '1/2',
+      decRes: '0.5',
+      cos45Exact: '√2/2',
+      graphShown: true,
+      hasCanvas: true,
+      graphHeightOk: true
+    }
+  );
+  if (process.env.AERO_CALC_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren();");
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_CALC_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_CALC_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  if (process.env.AERO_CALC_GRAPH_PREVIEW) {
+    await run("document.querySelector('#left-panel .aerologie-surface[data-app-id=\"calculatrice\"] [data-mode-btn=\"graph\"]').click();");
+    await wait(220);
+    fs.mkdirSync(path.dirname(process.env.AERO_CALC_GRAPH_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_CALC_GRAPH_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run(`closeTab(${JSON.stringify(aerologieCheck.calcTabId)});`);
+
+  // L'Aérologie: aero.notes full-pane app synced with #studio-overlay (Jamal « verre noir »)
+  const notesAppCheck = await run(`(async () => {
+    const notesUrl = formatUrl('aero.notes');
+    const noteAlias = formatUrl('aero.note');
+    const easelAlias = formatUrl('aero.easel');
+    const tab = createNewTab('about:blank', false, state.activeSpace, 'Nouvel onglet');
+    selectTab(tab.id, 'left');
+    navigateTab(tab.id, 'aero.notes', 'left');
+    await new Promise(r => setTimeout(r, 220));
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="notes"]');
+    const hasFilterSel = Boolean(surface?.querySelector('.an-filter-sel .jam-selecteur__lentille'));
+    const editor = surface?.querySelector('.an-editor');
+    const titleInp = surface?.querySelector('.an-title-input');
+    const testNoteTitle = 'Idées Aero';
+    const testNoteBody = 'Design verre noir minimaliste et fluide.';
+    if (titleInp && editor) {
+      titleInp.value = testNoteTitle;
+      titleInp.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.value = testNoteBody;
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const metaText = surface?.querySelector('.an-meta')?.textContent || '';
+    const syncedInState = state.notes.some(n => n.title === testNoteTitle && n.content === testNoteBody);
+    const hasTabFav = Boolean(document.querySelector('.tab-item[data-id="' + tab.id + '"] .tab-fav .aero-app-fav'));
+    return {
+      notesUrl, noteAlias, easelAlias,
+      mounted: Boolean(surface),
+      hasFilterSel,
+      metaText,
+      syncedInState,
+      hasTabFav,
+      notesTabId: tab.id
+    };
+  })()`);
+  assert.deepEqual(
+    {
+      notesUrl: notesAppCheck.notesUrl,
+      noteAlias: notesAppCheck.noteAlias,
+      easelAlias: notesAppCheck.easelAlias,
+      mounted: notesAppCheck.mounted,
+      hasFilterSel: notesAppCheck.hasFilterSel,
+      metaText: notesAppCheck.metaText,
+      syncedInState: notesAppCheck.syncedInState,
+      hasTabFav: notesAppCheck.hasTabFav
+    },
+    {
+      notesUrl: 'aero:notes',
+      noteAlias: 'aero:notes',
+      easelAlias: 'aero:notes',
+      mounted: true,
+      hasFilterSel: true,
+      metaText: '6 mots',
+      syncedInState: true,
+      hasTabFav: true
+    }
+  );
+  if (process.env.AERO_NOTES_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren();");
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_NOTES_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_NOTES_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run(`closeTab(${JSON.stringify(notesAppCheck.notesTabId)});`);
+
+  // L'Aérologie: aero.pdf (Mozilla PDF.js, Jamal OLED + borderless liquid glass)
+  const pdfEmptyCheck = await run(`(async () => {
+    const pdfUrl = formatUrl('aero.pdf');
+    const lecteurAlias = formatUrl('aero.lecteur');
+    const tab = createNewTab('about:blank', false, state.activeSpace, 'PDF');
+    selectTab(tab.id, 'left');
+    navigateTab(tab.id, 'aero.pdf', 'left');
+    await new Promise(r => setTimeout(r, 200));
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const hasEmptyCta = Boolean(surface?.querySelector('.pdf-primary-btn'));
+    const hasTabFav = Boolean(document.querySelector('.tab-item[data-id="' + tab.id + '"] .tab-fav .aero-app-fav'));
+    return { pdfUrl, lecteurAlias, mounted: Boolean(surface), hasEmptyCta, hasTabFav, pdfTabId: tab.id };
+  })()`);
+  assert.deepEqual(
+    {
+      pdfUrl: pdfEmptyCheck.pdfUrl,
+      lecteurAlias: pdfEmptyCheck.lecteurAlias,
+      mounted: pdfEmptyCheck.mounted,
+      hasEmptyCta: pdfEmptyCheck.hasEmptyCta,
+      hasTabFav: pdfEmptyCheck.hasTabFav
+    },
+    {
+      pdfUrl: 'aero:pdf',
+      lecteurAlias: 'aero:pdf',
+      mounted: true,
+      hasEmptyCta: true,
+      hasTabFav: true
+    }
+  );
+  if (process.env.AERO_PDF_EMPTY_PREVIEW) {
+    await run(`(() => {
+      try {
+        localStorage.setItem('aero_pdf_recent_v1', JSON.stringify([
+          { path: 'C:/Users/demo/Downloads/2526-SM503M-DE.pdf', name: '2526-SM503M-DE.pdf', size: 144384, pages: 3, openedAt: Date.now() },
+          { path: 'C:/Users/demo/Documents/Road_Map.pdf', name: 'Road_Map.pdf', size: 421888, pages: 2, openedAt: Date.now() - 60000 }
+        ]));
+        const tab = createNewTab('aero:pdf', false, state.activeSpace, 'PDF');
+        const prev = state.activeTabId.left;
+        selectTab(tab.id, 'left');
+        closeTab(tab.id);
+        selectTab(prev, 'left');
+      } catch {}
+    })()`);
+    // Reload empty surface cleanly so recents appear in preview
+    await run(`(() => {
+      const tab = createNewTab('aero:pdf', false, state.activeSpace, 'PDF');
+      selectTab(tab.id, 'left');
+      window.__aeroPdfPreviewTmpTab = tab.id;
+      document.getElementById('toast-container')?.replaceChildren();
+    })()`);
+    // Wait briefly for real page 1 cover hydration
+    for (let i = 0; i < 16; i++) {
+      if (await run("Boolean(document.querySelector('#left-panel .aerologie-surface[data-app-id=\"pdf\"] .pdf-recent-thumb-img'))")) break;
+      await wait(100);
+    }
+    await wait(240);
+    const pdfHomeTypography = await run(`(() => {
+      const nameEl = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"] .pdf-recent-name');
+      const metaEl = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"] .pdf-recent-meta');
+      const hasThumb = Boolean(document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"] .pdf-recent-thumb-img'));
+      return {
+        nameFont: nameEl ? getComputedStyle(nameEl).fontFamily : '',
+        metaFont: metaEl ? getComputedStyle(metaEl).fontFamily : '',
+        hasThumb
+      };
+    })()`);
+    assert.ok(pdfHomeTypography.nameFont.includes('Red Hat Display'), 'Expected Red Hat Display on .pdf-recent-name, got ' + pdfHomeTypography.nameFont);
+    assert.ok(!/DM Mono|monospace/i.test(pdfHomeTypography.nameFont), 'Unexpected mono font on .pdf-recent-name: ' + pdfHomeTypography.nameFont);
+    assert.ok(!/DM Mono|monospace/i.test(pdfHomeTypography.metaFont), 'Unexpected mono font on .pdf-recent-meta: ' + pdfHomeTypography.metaFont);
+    assert.equal(pdfHomeTypography.hasThumb, true);
+    fs.mkdirSync(path.dirname(process.env.AERO_PDF_EMPTY_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_PDF_EMPTY_PREVIEW, (await wc.capturePage()).toPNG());
+    await run(`(() => {
+      if (window.__aeroPdfPreviewTmpTab) { closeTab(window.__aeroPdfPreviewTmpTab); delete window.__aeroPdfPreviewTmpTab; }
+      localStorage.removeItem('aero_pdf_recent_v1');
+      selectTab(${JSON.stringify(pdfEmptyCheck.pdfTabId)}, 'left');
+    })()`);
+  }
+
+  const samplePdfB64 = buildSamplePdfBytes().toString('base64');
+  const pdfLoadedCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const bin = atob(${JSON.stringify(samplePdfB64)});
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const loaded = await surface._aeroPdfLoadBytes(bytes, 'Guide Aero.pdf');
+    await new Promise(r => setTimeout(r, 450));
+    const pageTotal = surface.querySelector('.pdf-page-total')?.textContent?.trim();
+    const canvas = surface.querySelector('.pdf-page-canvas');
+    const canvasOk = Boolean(canvas && canvas.width > 100 && canvas.height > 100);
+    const textSpans = surface.querySelectorAll('.pdf-text-span').length;
+    surface.querySelector('[aria-label="Sommaire et miniatures"]')?.click();
+    await new Promise(r => setTimeout(r, 180));
+    const thumbCount = surface.querySelectorAll('.pdf-thumb-item').length;
+    surface.querySelector('[aria-label="Rechercher (Ctrl+F)"]')?.click();
+    const searchInput = surface.querySelector('.pdf-search-input');
+    searchInput.value = 'Aerologie';
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 250));
+    const matchCount = surface.querySelector('.pdf-search-count')?.textContent?.trim();
+    const aiText = await getActivePdfTextForAi(${JSON.stringify(pdfEmptyCheck.pdfTabId)});
+    surface.querySelector('[data-val="oled"]')?.click();
+    const themeAttr = surface.querySelector('.aero-pdf-shell')?.dataset.readingTheme;
+    return { loaded, pageTotal, canvasOk, textSpans, thumbCount, matchCount, aiHasTitle: aiText.includes('Guide Aero PDF'), themeAttr };
+  })()`);
+  assert.equal(pdfLoadedCheck.loaded, true);
+  assert.equal(pdfLoadedCheck.pageTotal, '/ 2');
+  assert.equal(pdfLoadedCheck.canvasOk, true);
+  assert.ok(pdfLoadedCheck.textSpans > 0, 'Expected selectable text spans in PDF');
+  assert.equal(pdfLoadedCheck.thumbCount, 2);
+  assert.equal(pdfLoadedCheck.matchCount, '1 / 2');
+  assert.equal(pdfLoadedCheck.aiHasTitle, true);
+  assert.equal(pdfLoadedCheck.themeAttr, 'oled');
+
+  // Verify the 7 polish fixes: % only zoom & no title, text search input, no rail horiz overflow, right-click menus, instant print modal
+  const pdfPolishCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const zoomBtn = surface.querySelector('.pdf-zoom-btn');
+    const zoomText = zoomBtn?.textContent?.trim() || '';
+    const zoomHasTitle = Boolean(zoomBtn?.getAttribute('title'));
+    const searchType = surface.querySelector('.pdf-search-input')?.type || '';
+    const thumbs = surface.querySelector('.pdf-rail-thumbs');
+    const noHorizScroll = thumbs ? (thumbs.scrollWidth <= thumbs.clientWidth + 1) : false;
+
+    // Right-click on PDF page
+    const page1 = surface.querySelector('.pdf-page[data-page-num="1"]');
+    const pr = page1.getBoundingClientRect();
+    page1.dispatchEvent(new MouseEvent('contextmenu', { clientX: pr.left + 80, clientY: pr.top + 80, bubbles: true, cancelable: true }));
+    const ctxPageItems = [...surface.querySelectorAll('.pdf-ctx-menu .pdf-pop-item')].map(el => el.textContent.trim());
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    surface.querySelector('.aero-pdf-shell').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    // Right-click on sidebar thumbnail
+    const t1 = surface.querySelector('.pdf-thumb-item[data-page-num="1"]');
+    const tr = t1.getBoundingClientRect();
+    t1.dispatchEvent(new MouseEvent('contextmenu', { clientX: tr.left + 40, clientY: tr.top + 40, bubbles: true, cancelable: true }));
+    const ctxThumbItems = [...surface.querySelectorAll('.pdf-ctx-menu .pdf-pop-item')].map(el => el.textContent.trim());
+    surface.querySelector('.aero-pdf-shell').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+    return {
+      zoomPctOnly: /^\\d+%$/.test(zoomText),
+      zoomHasTitle,
+      searchType,
+      noHorizScroll,
+      hasPageCtxEdit: ctxPageItems.includes('Modifier ce PDF') && ctxPageItems.includes('Imprimer…'),
+      hasThumbCtxMove: ctxThumbItems.includes('Déplacer vers un numéro…') && ctxThumbItems.includes('Pivoter de 90°')
+    };
+  })()`);
+  assert.deepEqual(pdfPolishCheck, {
+    zoomPctOnly: true,
+    zoomHasTitle: false,
+    searchType: 'text',
+    noHorizScroll: true,
+    hasPageCtxEdit: true,
+    hasThumbCtxMove: true
+  });
+
+  // Verify global keyboard navigation (Tab / Shift+Tab page jump, ArrowDown / ArrowUp scroll) without focusing shell
+  const pdfKeysCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const stage = surface.querySelector('.pdf-stage');
+    const pageInput = surface.querySelector('.pdf-page-input');
+    document.body.focus();
+    stage.scrollTop = 0;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 120));
+    const pageAfterTab = pageInput.value;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 120));
+    const pageAfterShiftTab = pageInput.value;
+    stage.scrollTop = 0;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 260));
+    const scrollAfterDown = stage.scrollTop;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 260));
+    const scrollAfterUp = stage.scrollTop;
+    return { pageAfterTab, pageAfterShiftTab, scrolledDown: scrollAfterDown > 0, scrolledUp: scrollAfterUp < scrollAfterDown };
+  })()`);
+  assert.deepEqual(pdfKeysCheck, {
+    pageAfterTab: '2',
+    pageAfterShiftTab: '1',
+    scrolledDown: true,
+    scrolledUp: true
+  });
+
+  if (process.env.AERO_PDF_PREVIEW) {
+    // Switch back to original paper theme for a crisp preview shot
+    await run("document.querySelector('#left-panel .aerologie-surface[data-app-id=\"pdf\"] [data-val=\"original\"]')?.click(); document.getElementById('toast-container')?.replaceChildren();");
+    await wait(220);
+    fs.mkdirSync(path.dirname(process.env.AERO_PDF_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_PDF_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+
+  // Test instant Jamal OLED Print modal (zero freeze / zero Windows waiting dialog)
+  const pdfPrintModalCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    surface.querySelector('[aria-label="Imprimer (Ctrl+P)"]')?.click();
+    await new Promise(r => setTimeout(r, 120));
+    const modalTitle = surface.querySelector('.pdf-modal-title')?.textContent?.trim() || '';
+    const hasSelect = Boolean(surface.querySelector('.pdf-modal-select'));
+    const hasPrintBtn = Boolean(surface.querySelector('.pdf-modal-actions .pdf-primary-btn'));
+    return { modalTitle, hasSelect, hasPrintBtn };
+  })()`);
+  assert.deepEqual(pdfPrintModalCheck, { modalTitle: 'Imprimer', hasSelect: true, hasPrintBtn: true });
+  if (process.env.AERO_PDF_PRINT_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren();");
+    await wait(120);
+    fs.mkdirSync(path.dirname(process.env.AERO_PDF_PRINT_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_PDF_PRINT_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run("document.querySelector('#left-panel .aerologie-surface[data-app-id=\"pdf\"] .pdf-modal-head .pdf-icon-btn')?.click();");
+
+  // Test minimalist Edit Mode button & full pdf-lib studio editing flow
+  const pdfEditCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const editBtn = surface.querySelector('.pdf-edit-toggle-btn');
+    if (!editBtn) return { hasEditBtn: false };
+    editBtn.click();
+    await new Promise(r => setTimeout(r, 180));
+    const studioVisible = !surface.querySelector('.pdf-studio-dock')?.classList.contains('hidden');
+    const api = surface._aeroPdfEditorApi;
+    api.addAnnotation(1, { type: 'text', x: 64, y: 540, w: 300, h: 42, text: 'Annotation Aero Studio', color: '#111111', fontSize: 18, bold: true });
+    api.addAnnotation(1, { type: 'highlight', x: 64, y: 500, w: 220, h: 22, color: '#facc15' });
+    api.addAnnotation(1, { type: 'redact', x: 64, y: 455, w: 160, h: 20 });
+    api.setWatermark({ text: 'BROUILLON', opacity: 0.14, size: 52 });
+    api.setPageNumbers({ enabled: true, position: 'bottom-center', format: 'n-of-total' });
+    // Select text tool to display contextual micro-pill for the preview
+    surface.querySelector('.pdf-tool-btn[data-tool="text"]')?.click();
+    await new Promise(r => setTimeout(r, 220));
+    return {
+      hasEditBtn: true,
+      studioVisible,
+      isDirty: api.getState().isDirty,
+      annotCount: (api.getState().annotationsByPage[1] || []).length,
+      optsVisible: !surface.querySelector('.pdf-tool-opts')?.classList.contains('hidden')
+    };
+  })()`);
+  assert.deepEqual(pdfEditCheck, {
+    hasEditBtn: true,
+    studioVisible: true,
+    isDirty: true,
+    annotCount: 3,
+    optsVisible: true
+  });
+  if (process.env.AERO_PDF_EDIT_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren();");
+    await wait(180);
+    fs.mkdirSync(path.dirname(process.env.AERO_PDF_EDIT_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_PDF_EDIT_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+
+  // Insert blank page (2 -> 3), compile with pdf-lib, reload & confirm baked text exists in PDF.js
+  const pdfCompileCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const api = surface._aeroPdfEditorApi;
+    await api.insertBlankPage(1);
+    const compiled = await api.compileBytes();
+    await surface._aeroPdfLoadBytes(compiled, 'Guide Aero Modifie.pdf');
+    await new Promise(r => setTimeout(r, 380));
+    const pageTotal = surface.querySelector('.pdf-page-total')?.textContent?.trim();
+    const aiText = await getActivePdfTextForAi(${JSON.stringify(pdfEmptyCheck.pdfTabId)});
+    return {
+      pageTotal,
+      hasCompiledBytes: Boolean(compiled && compiled.byteLength > 200),
+      hasBakedText: aiText.includes('Annotation Aero Studio'),
+      hasWatermarkText: aiText.includes('BROUILLON')
+    };
+  })()`);
+  assert.deepEqual(pdfCompileCheck, {
+    pageTotal: '/ 3',
+    hasCompiledBytes: true,
+    hasBakedText: true,
+    hasWatermarkText: true
+  });
+
+  // Test double-click inline page number reorder + dynamic pointer-based slide drag
+  const pdfReorderCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const editBtn = surface.querySelector('.pdf-edit-toggle-btn');
+    if (editBtn && !surface.querySelector('.aero-pdf-shell').classList.contains('is-editing')) {
+      editBtn.click();
+      await new Promise(r => setTimeout(r, 180));
+    }
+    const lbl1 = surface.querySelector('.pdf-thumb-item[data-page-num="1"] .pdf-thumb-label');
+    lbl1.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    const numInput = surface.querySelector('.pdf-thumb-num-input');
+    const hadInput = Boolean(numInput);
+    if (numInput) {
+      numInput.value = '3';
+      numInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    }
+    await new Promise(r => setTimeout(r, 380));
+    // After moving page 1 ('Guide Aero PDF') to position 3, page 3 text should contain 'Guide Aero PDF'
+    const aiAfterMove = await getActivePdfTextForAi(${JSON.stringify(pdfEmptyCheck.pdfTabId)});
+    const p3Block = aiAfterMove.split('[Page 3]')[1] || '';
+    const movedToPage3 = p3Block.includes('Guide Aero PDF');
+
+    // Now test dynamic pointer slide drag from thumbnail 1 down across thumbnail 2
+    const thumb1 = surface.querySelector('.pdf-thumb-item[data-page-num="1"]');
+    const thumb2 = surface.querySelector('.pdf-thumb-item[data-page-num="2"]');
+    const r1 = thumb1.getBoundingClientRect();
+    const r2 = thumb2.getBoundingClientRect();
+    thumb1.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: r1.left + r1.width / 2, clientY: r1.top + 30, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: r2.left + r2.width / 2, clientY: r2.top + r2.height / 2 + 24, bubbles: true, cancelable: true }));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const ghostShown = Boolean(document.querySelector('.pdf-thumb-ghost'));
+    const siblingShifted = Boolean(thumb2.style.transform && thumb2.style.transform.includes('translate3d'));
+    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
+    await new Promise(r => setTimeout(r, 320));
+    const ghostRemoved = !document.querySelector('.pdf-thumb-ghost');
+    return { hadInput, movedToPage3, ghostShown, siblingShifted, ghostRemoved };
+  })()`);
+  assert.deepEqual(pdfReorderCheck, {
+    hadInput: true,
+    movedToPage3: true,
+    ghostShown: true,
+    siblingShifted: true,
+    ghostRemoved: true
+  });
+
+  // Verify BOTH global bottom-dock rotate button AND per-page thumbnail rotate button visibly swap portrait -> landscape
+  const pdfRotateCheck = await run(`(async () => {
+    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+    const c1 = () => surface.querySelector('.pdf-page[data-page-num="1"] .pdf-page-canvas');
+    const c2 = () => surface.querySelector('.pdf-page[data-page-num="2"] .pdf-page-canvas');
+    const t1 = () => surface.querySelector('.pdf-thumb-item[data-page-num="1"] .pdf-thumb-canvas');
+
+    // Per-page rotate via sidebar thumbnail button (Edit Mode)
+    const p1BeforeLandscape = c1().width > c1().height;
+    surface.querySelector('.pdf-thumb-item[data-page-num="1"] .pdf-thumb-act')?.click();
+    await new Promise(r => setTimeout(r, 420));
+    const p1AfterLandscape = c1().width > c1().height;
+    const t1AfterLandscape = t1().width > t1().height;
+    const p2StillPortrait = c2().height > c2().width;
+
+    // Exit edit mode and test global bottom-dock rotate button on page 2 (portrait -> landscape -> portrait)
+    surface.querySelector('.pdf-done-btn')?.click();
+    await new Promise(r => setTimeout(r, 180));
+    const dockRotBtn = surface.querySelector('.pdf-bottom-dock [aria-label="Pivoter de 90°"]');
+    dockRotBtn?.click();
+    await new Promise(r => setTimeout(r, 260));
+    const p2GlobalRotatedLandscape = c2().width > c2().height;
+    const p1GlobalRotatedPortrait = c1().height > c1().width;
+    return { p1BeforeLandscape, p1AfterLandscape, t1AfterLandscape, p2StillPortrait, p2GlobalRotatedLandscape, p1GlobalRotatedPortrait };
+  })()`);
+  assert.deepEqual(pdfRotateCheck, {
+    p1BeforeLandscape: false,
+    p1AfterLandscape: true,
+    t1AfterLandscape: true,
+    p2StillPortrait: true,
+    p2GlobalRotatedLandscape: true,
+    p1GlobalRotatedPortrait: true
+  });
+
+  await run(`closeTab(${JSON.stringify(pdfEmptyCheck.pdfTabId)});`);
+
+  if (process.env.AERO_AEROLOGIE_PREVIEW) {
+    await run("openNewTabPage(); document.getElementById('toast-container')?.replaceChildren(); const sc = document.getElementById('ntp-scroll'); sc.scrollTo({ top: sc.scrollHeight, behavior: 'instant' });");
+    await wait(220);
+    fs.mkdirSync(path.dirname(process.env.AERO_AEROLOGIE_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_AEROLOGIE_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+
+  // L'Aérologie Windows shortcut menu (Start Menu / Desktop / Standalone window)
+  const shortcutMenuCheck = await run(`(async () => {
+    openNewTabPage();
+    const sc = document.getElementById('ntp-scroll');
+    sc.scrollTo({ top: sc.scrollHeight, behavior: 'instant' });
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const calcWrap = document.querySelector('#ntp-aerologie-grid .aerologie-card[data-app-id="calculatrice"]').closest('.aerologie-card-wrap');
+    const menuBtn = calcWrap.querySelector('.aerologie-card-menu-btn');
+    menuBtn.click();
+    const labelsBefore = [...document.querySelectorAll('#page-context-menu .ctx-item')].map(el => el.textContent.trim());
+    document.querySelector('#page-context-menu [data-aero-action="toggle-start-menu"]').click();
+    await new Promise(r => setTimeout(r, 120));
+    const hasDotAfter = document.querySelector('#ntp-aerologie-grid .aerologie-card[data-app-id="calculatrice"]').classList.contains('has-win-shortcut');
+    menuBtn.click();
+    const labelsAfter = [...document.querySelectorAll('#page-context-menu .ctx-item')].map(el => el.textContent.trim());
+    return {
+      hasOpenWin: labelsBefore.some(t => t.includes('fenêtre dédiée')),
+      hasAddStart: labelsBefore.some(t => t.includes('Ajouter au Menu Démarrer')),
+      hasAddDesktop: labelsBefore.some(t => t.includes('Ajouter au Bureau')),
+      hasDotAfter,
+      hasRemoveStart: labelsAfter.some(t => t.includes('Retirer du Menu Démarrer'))
+    };
+  })()`);
+  assert.deepEqual(shortcutMenuCheck, {
+    hasOpenWin: true,
+    hasAddStart: true,
+    hasAddDesktop: true,
+    hasDotAfter: true,
+    hasRemoveStart: true
+  });
+  if (process.env.AERO_SHORTCUT_MENU_PREVIEW) {
+    await run("document.getElementById('toast-container')?.replaceChildren();");
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_SHORTCUT_MENU_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_SHORTCUT_MENU_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run("hidePageContextMenu();");
+
+  // Custom in-app Aero page context menu (with "Copier l'image")
+  const pageCtxCheck = await run(`(() => {
+    showPageContextMenu({
+      guestId: 999,
+      winX: 480,
+      winY: 160,
+      x: 120,
+      y: 80,
+      pageURL: 'https://example.org/galerie',
+      linkURL: 'https://example.org/article',
+      mediaType: 'image',
+      srcURL: 'https://example.org/photo.png',
+      srcIsWeb: true,
+      isEditable: false,
+      editFlags: {},
+      selectionText: '',
+      canGoBack: true,
+      canGoForward: false
+    });
+    const menu = document.getElementById('page-context-menu');
+    const style = getComputedStyle(menu);
+    const actions = Array.from(menu.querySelectorAll('[data-page-action]')).map(b => b.dataset.pageAction);
+    const copyImgLabel = menu.querySelector('[data-page-action="copy-image"]')?.textContent?.trim() || '';
+    const hasNavStrip = Boolean(menu.querySelector('.page-ctx-nav-row'));
+    const navDisabled = menu.querySelectorAll('.page-ctx-nav-btn')[1]?.disabled === true;
+    return {
+      shown: menu.classList.contains('show'),
+      borderRadius: style.borderRadius,
+      actions,
+      copyImgLabel,
+      hasNavStrip,
+      navDisabled
+    };
+  })()`);
+  assert.deepEqual(pageCtxCheck, {
+    shown: true,
+    borderRadius: '13px',
+    actions: ['copy-image', 'download-image', 'open-image', 'copy-image-url', 'reader-mode', 'translate-page', 'print-page'],
+    copyImgLabel: 'Copier l’image',
+    hasNavStrip: true,
+    navDisabled: true
+  });
+  if (process.env.AERO_PAGE_CTX_PREVIEW) {
+    await wait(160);
+    fs.mkdirSync(path.dirname(process.env.AERO_PAGE_CTX_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_PAGE_CTX_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+  await run("document.getElementById('page-ctx-backdrop').click();");
+  assert.equal(await run("!document.getElementById('page-context-menu').classList.contains('show')"), true);
+
+  // Region capture automatically opens Easel with the captured image card
+  const captureEaselCheck = await run(`(async () => {
+    const savedNotes = state.notes.slice();
+    state.notes = [];
+    activeStudioId = null;
+    startRegionCapture();
+    const overlay = document.getElementById('capture-overlay');
+    const overlayShown = overlay.classList.contains('show');
+    overlay.dispatchEvent(new PointerEvent('pointerdown', { button: 0, clientX: 260, clientY: 120, pointerId: 1, bubbles: true }));
+    overlay.dispatchEvent(new PointerEvent('pointermove', { button: 0, clientX: 380, clientY: 220, pointerId: 1, bubbles: true }));
+    overlay.dispatchEvent(new PointerEvent('pointerup', { button: 0, clientX: 380, clientY: 220, pointerId: 1, bubbles: true }));
+    await new Promise(r => setTimeout(r, 380));
+    const studioOpen = document.getElementById('studio-overlay').classList.contains('show');
+    const easelVisible = !document.getElementById('studio-easel-wrap').classList.contains('hidden');
+    const imgSrc = document.querySelector('#studio-easel-canvas .easel-card-capture .easel-card-img')?.getAttribute('src') || '';
+    const hasValidPng = /^data:image\\/png;base64,/.test(imgSrc);
+    closeStudio();
+    state.notes = savedNotes;
+    activeStudioId = savedNotes[0]?.id || null;
+    saveNotes();
+    return { overlayShown, studioOpen, easelVisible, hasValidPng };
+  })()`);
+  assert.deepEqual(captureEaselCheck, {
+    overlayShown: true,
+    studioOpen: true,
+    easelVisible: true,
+    hasValidPng: true
+  });
+
+  // Nested subfolder creation, recursive render, and safe deletion promoting child
+  const subfolderCheck = await run(`(() => {
+    const startLen = state.folders.length;
+    const p = createFolder('ParentTest', state.activeSpace);
+    const c = createFolder('ChildTest', state.activeSpace, p.id);
+    renderTabs();
+    const hasNestedDom = Boolean(document.querySelector('#pinned-tabs-list .folder-group.is-subfolder [data-folder-id="' + c.id + '"]'));
+    // Delete parent through context menu handler -> promotes child to root
+    contextFolderId = p.id;
+    handleContextAction('delete-folder');
+    const promoted = state.folders.find(f => f.id === c.id);
+    const promotedToRoot = Boolean(promoted && !promoted.parentId);
+    // Cleanup
+    state.folders = state.folders.filter(f => f.id !== c.id);
+    renderTabs();
+    return { hasNestedDom, promotedToRoot, restoredCount: state.folders.length === startLen };
+  })()`);
+  assert.deepEqual(subfolderCheck, { hasNestedDom: true, promotedToRoot: true, restoredCount: true });
+
+  // Browser Data Importer (Settings > Importer) with Arc Spaces, Favorites, Folders & Subfolders
+  await run("openSettingsModal('import');");
+  await wait(450);
+  const importerReady = await run(`(() => ({
+    rows: document.querySelectorAll('#import-sources-list .import-source-row').length,
+    logos: document.querySelectorAll('#import-sources-list .import-source-logo').length,
+    chips: document.querySelectorAll('#import-spaces-preview .import-space-chip').length,
+    runDisabled: Boolean(document.getElementById('btn-import-run')?.disabled),
+    font: getComputedStyle(document.querySelector('#import-sources-list .import-source-row strong')).fontFamily
+  }))()`);
+  assert.ok(importerReady.rows >= 2, 'Expected at least 2 detected browsers, got ' + importerReady.rows);
+  assert.ok(importerReady.logos >= 2, 'Expected real browser logo <img> elements, got ' + importerReady.logos);
+  assert.ok(importerReady.chips >= 1, 'Expected space preview chips, got ' + importerReady.chips);
+  assert.equal(importerReady.runDisabled, false);
+  assert.ok(importerReady.font.includes('Red Hat Display'), 'Expected Red Hat Display in Importer UI, got ' + importerReady.font);
+
+  if (process.env.AERO_IMPORTER_PREVIEW) {
+    fs.mkdirSync(path.dirname(process.env.AERO_IMPORTER_PREVIEW), { recursive: true });
+    fs.writeFileSync(process.env.AERO_IMPORTER_PREVIEW, (await wc.capturePage()).toPNG());
+  }
+
+  await run("document.getElementById('btn-import-run').click();");
+  await wait(250);
+  const importResult = await run(`(() => {
+    const spIdx = SPACES.findIndex(s => s.name === 'Arc Perso');
+    const parentFld = state.folders.find(f => f.space === spIdx && f.name === 'Études' && !f.parentId);
+    const subFld = parentFld ? state.folders.find(f => f.space === spIdx && f.name === 'Crypto' && f.parentId === parentFld.id) : null;
+    const fav = state.tabs.find(t => t.space === spIdx && t.favorite && t.url === 'https://github.com/arc-import-test');
+    const subTab = subFld ? state.tabs.find(t => t.space === spIdx && t.pinned && t.folderId === subFld.id && t.url === 'https://example.org/crypto-arc') : null;
+    const hist = state.history.find(h => h.url === 'https://example.org/history-arc');
+    const banner = document.getElementById('import-result-banner')?.textContent || '';
+    const subDom = subFld ? Boolean(document.querySelector('#pinned-tabs-list .folder-group.is-subfolder [data-folder-id="' + subFld.id + '"]')) : false;
+    return {
+      hasSpace: spIdx >= 0,
+      hasParentFld: Boolean(parentFld),
+      hasSubFld: Boolean(subFld),
+      hasFav: Boolean(fav),
+      hasSubTab: Boolean(subTab),
+      hasHist: Boolean(hist),
+      subDom,
+      bannerOk: banner.includes('Importation terminée')
+    };
+  })()`);
+  assert.deepEqual(importResult, {
+    hasSpace: true,
+    hasParentFld: true,
+    hasSubFld: true,
+    hasFav: true,
+    hasSubTab: true,
+    hasHist: true,
+    subDom: true,
+    bannerOk: true
+  });
+
+  await run("document.getElementById('close-settings-btn').click();");
+
+  // Keep-active (foreground emulation + bypass sleep/archive)
+  const kaOn = await run(`(async () => {
+    const saved = {
+      suspend: state.settings.tabSuspendEnabled,
+      suspendMin: state.settings.suspendTimeMinutes,
+      archive: state.settings.archiveEnabled,
+      archiveHrs: state.settings.archiveTimeHours,
+      activeLeft: state.activeTabId.left
+    };
+    const tKeep = createNewTab('about:blank', false, state.activeSpace, 'KeepAlive');
+    const tOld = createNewTab('about:blank', false, state.activeSpace, 'StaleTab');
+    // Activate keep-active via context menu
+    showContextMenu({ clientX: 80, clientY: 80 }, tKeep.id);
+    const menuElOn = document.querySelector('[data-action="toggle-keep-active"]');
+    const menuLabelOn = menuElOn?.querySelector('.ctx-item-label')?.textContent?.trim() || '';
+    const hasMiniSwitch = Boolean(menuElOn?.querySelector('.ctx-mini-switch'));
+    const menuCheckedOn = Boolean(menuElOn?.classList.contains('is-checked'));
+    handleContextAction('toggle-keep-active');
+    hideContextMenu();
+    const hasBadge = Boolean(document.querySelector('#sidebar [data-id="' + tKeep.id + '"] .tab-keep-active-btn'));
+    const hasClass = Boolean(document.querySelector('#sidebar [data-id="' + tKeep.id + '"]')?.classList.contains('is-keep-active'));
+    // Force both tabs very stale & run maintenance
+    const staleTs = Date.now() - 48 * 3600000;
+    tKeep.lastAccessed = staleTs;
+    tOld.lastAccessed = staleTs;
+    state.settings.tabSuspendEnabled = true;
+    state.settings.suspendTimeMinutes = 5;
+    state.settings.archiveEnabled = true;
+    state.settings.archiveTimeHours = 1;
+    await runMaintenance();
+    const keepStillAlive = state.tabs.some(t => t.id === tKeep.id && !t.sleeping);
+    const oldArchived = !state.tabs.some(t => t.id === tOld.id);
+    // Toggle OFF via context menu
+    showContextMenu({ clientX: 80, clientY: 80 }, tKeep.id);
+    const menuElActive = document.querySelector('[data-action="toggle-keep-active"]');
+    const menuLabelActive = menuElActive?.querySelector('.ctx-item-label')?.textContent?.trim() || '';
+    const menuCheckedActive = Boolean(menuElActive?.classList.contains('is-checked'));
+    handleContextAction('toggle-keep-active');
+    hideContextMenu();
+    const flagAfterOff = Boolean(state.tabs.find(t => t.id === tKeep.id)?.keepActive);
+    // Cleanup
+    state.settings.tabSuspendEnabled = saved.suspend;
+    state.settings.suspendTimeMinutes = saved.suspendMin;
+    state.settings.archiveEnabled = saved.archive;
+    state.settings.archiveTimeHours = saved.archiveHrs;
+    state.tabs = state.tabs.filter(t => t.id !== tKeep.id && t.id !== tOld.id);
+    renderTabs();
+    return { menuLabelOn, menuLabelActive, hasMiniSwitch, menuCheckedOn, menuCheckedActive, hasBadge, hasClass, keepStillAlive, oldArchived, flagAfterOff };
+  })()`);
+  assert.deepEqual(kaOn, {
+    menuLabelOn: 'Garder actif en arrière-plan',
+    menuLabelActive: 'Garder actif en arrière-plan',
+    hasMiniSwitch: true,
+    menuCheckedOn: false,
+    menuCheckedActive: true,
+    hasBadge: true,
+    hasClass: true,
+    keepStillAlive: true,
+    oldArchived: true,
+    flagAfterOff: false
+  });
+
+  // Top-tabs mode: right-clicking #top-chrome or #top-nav-row must open Aero's space context menu
+  const topCtxCheck = await run(`(() => {
+    const prevAlign = state.settings.sidebarAlignment || 'left';
+    applySidebarAlignment('top');
+    const menu = document.getElementById('context-menu');
+    const spaceActions = document.getElementById('space-actions');
+    const tabActions = document.getElementById('tab-actions');
+
+    const topChrome = document.getElementById('top-chrome');
+    topChrome.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 20 }));
+    const onTopChrome = {
+      shown: menu.classList.contains('show'),
+      spaceVisible: !spaceActions.hidden,
+      tabHidden: tabActions.hidden
+    };
+    hideContextMenu();
+
+    const topNavRow = document.getElementById('top-nav-row');
+    topNavRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 220, clientY: 56 }));
+    const onTopNavRow = {
+      shown: menu.classList.contains('show'),
+      spaceVisible: !spaceActions.hidden,
+      tabHidden: tabActions.hidden
+    };
+    hideContextMenu();
+
+    applySidebarAlignment(prevAlign);
+    return { onTopChrome, onTopNavRow };
+  })()`);
+  assert.deepEqual(topCtxCheck, {
+    onTopChrome: { shown: true, spaceVisible: true, tabHidden: true },
+    onTopNavRow: { shown: true, spaceVisible: true, tabHidden: true }
+  });
+
+  // Daily-driver pack: middle-click close, Ctrl+H/J/D/1, fullscreen toggle, spellcheck, top folders, reader mode, autofill
+  const dailyCheck = await run(`(async () => {
+    // 1. Middle-click closes tab
+    const tMid = createNewTab('about:blank', false, state.activeSpace, 'MidClose');
+    renderTabs();
+    const midEl = document.querySelector('#today-tabs-list .tab-item[data-id="' + tMid.id + '"]');
+    midEl?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }));
+    const midClosed = !state.tabs.some(t => t.id === tMid.id);
+
+    // 2. Ctrl+H / Ctrl+J / Ctrl+D
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', ctrlKey: true, bubbles: true }));
+    const histOpen = document.getElementById('history-panel')?.classList.contains('show');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true }));
+    const dlOpen = document.getElementById('downloads-panel')?.classList.contains('show');
+    closeAllPopovers();
+
+    const tPin = createNewTab('https://example.org/pin-me', false, state.activeSpace, 'PinMe');
+    selectTab(tPin.id);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }));
+    const pinnedOn = Boolean(state.tabs.find(t => t.id === tPin.id)?.pinned);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }));
+    const pinnedOff = !state.tabs.find(t => t.id === tPin.id)?.pinned;
+    closeTab(tPin.id);
+
+    // 3. Spellcheck suggestions in page context menu
+    showPageContextMenu({
+      guestId: 1, winX: 120, winY: 120, x: 40, y: 40,
+      pageURL: 'https://example.org/', isEditable: true,
+      misspelledWord: 'bonjoru', dictionarySuggestions: ['bonjour'],
+      editFlags: { canCut: false, canCopy: false, canPaste: true, canSelectAll: true },
+      canGoBack: false, canGoForward: false
+    });
+    const spellHasWord = Boolean(document.querySelector('[data-page-action="spell-suggestion"]')?.textContent?.includes('bonjour'));
+    const spellHasAdd = Boolean(document.querySelector('[data-page-action="add-to-dictionary"]'));
+    const hasReaderItem = Boolean(document.querySelector('[data-page-action="reader-mode"]'));
+    const hasTranslateItem = Boolean(document.querySelector('[data-page-action="translate-page"]'));
+    const hasPrintItem = Boolean(document.querySelector('[data-page-action="print-page"]'));
+    hidePageContextMenu();
+
+    // 4. Top-bar pinned folders popover
+    const f = createFolder('Cours Top', state.activeSpace);
+    const ft = createNewTab('https://example.org/cours', true, state.activeSpace, 'Cours PDF', false, { folderId: f.id });
+    renderTabs();
+    renderTopFoldersPopover();
+    const topFolderText = document.getElementById('top-folders-list')?.textContent || '';
+    const topFolderOk = topFolderText.includes('Cours Top') && topFolderText.includes('Cours PDF');
+    closeTab(ft.id);
+    state.folders = state.folders.filter(x => x.id !== f.id);
+    renderTabs();
+
+    // 5. Reader Mode overlay open/theme/close
+    const rOv = document.getElementById('reader-mode-overlay');
+    rOv.classList.remove('hidden');
+    rOv.querySelector('[data-reader-theme="sepia"]')?.click();
+    const readerSepia = rOv.dataset.readerTheme === 'sepia';
+    document.getElementById('reader-close-btn')?.click();
+    const readerClosed = rOv.classList.contains('hidden');
+
+    // 6. HTML5 fullscreen CSS toggle
+    document.body.classList.add('is-html-fullscreen');
+    const fsHiddenSidebar = getComputedStyle(document.getElementById('sidebar')).display === 'none';
+    document.body.classList.remove('is-html-fullscreen');
+
+    // 7. Daily features UI elements present
+    const hasDefaultBrowserBtn = Boolean(document.getElementById('btn-set-default-browser'));
+    const hasBackupBtns = Boolean(document.getElementById('btn-export-aero-backup') && document.getElementById('btn-import-aero-backup'));
+    const hasWebStoreInput = Boolean(document.getElementById('input-ext-webstore') && document.getElementById('btn-install-ext-webstore'));
+    const hasAutofillForm = Boolean(document.getElementById('autofill-email') && document.getElementById('autofill-name'));
+    const hasShieldSiteSection = Boolean(document.getElementById('shield-site-section'));
+
+    return {
+      midClosed, histOpen, dlOpen, pinnedOn, pinnedOff,
+      spellHasWord, spellHasAdd, hasReaderItem, hasTranslateItem, hasPrintItem,
+      topFolderOk, readerSepia, readerClosed, fsHiddenSidebar,
+      hasDefaultBrowserBtn, hasBackupBtns, hasWebStoreInput, hasAutofillForm, hasShieldSiteSection
+    };
+  })()`);
+  assert.deepEqual(dailyCheck, {
+    midClosed: true, histOpen: true, dlOpen: true, pinnedOn: true, pinnedOff: true,
+    spellHasWord: true, spellHasAdd: true, hasReaderItem: true, hasTranslateItem: true, hasPrintItem: true,
+    topFolderOk: true, readerSepia: true, readerClosed: true, fsHiddenSidebar: true,
+    hasDefaultBrowserBtn: true, hasBackupBtns: true, hasWebStoreInput: true, hasAutofillForm: true, hasShieldSiteSection: true
+  });
+
+  // Extension controls removed from sidebar footer and shown in tab context menu only for matching URLs
+  const extCtxCheck = await run(`(() => {
+    const noSidebarBar = !document.getElementById('sidebar-extensions-bar');
+    const prevCache = installedExtensionsCache;
+    installedExtensionsCache = [{
+      id: 'moodleextabcdefg',
+      name: 'Moodle Plus',
+      version: '1.0',
+      popupPath: 'popup.html',
+      optionsPath: 'options.html',
+      matches: ['*://moodle.efrei.fr/*']
+    }];
+    const tMoodle = createNewTab('https://moodle.efrei.fr/my/', false, state.activeSpace, 'Moodle');
+    const tYt = createNewTab('https://www.youtube.com/', false, state.activeSpace, 'YouTube');
+    const extGroup = document.getElementById('tab-ext-actions');
+
+    showContextMenu({ clientX: 80, clientY: 80 }, tMoodle.id);
+    const onMoodle = {
+      visible: !extGroup.classList.contains('hidden'),
+      rows: extGroup.querySelectorAll('.ctx-ext-row').length,
+      hasName: Boolean(extGroup.textContent?.includes('Moodle Plus')),
+      hasOptionsBtn: Boolean(extGroup.querySelector('.ctx-ext-opt-btn'))
+    };
+    hideContextMenu();
+
+    showContextMenu({ clientX: 80, clientY: 80 }, tYt.id);
+    const onYoutube = {
+      hidden: extGroup.classList.contains('hidden'),
+      rows: extGroup.querySelectorAll('.ctx-ext-row').length
+    };
+    hideContextMenu();
+
+    closeTab(tMoodle.id);
+    closeTab(tYt.id);
+    installedExtensionsCache = prevCache;
+    return { noSidebarBar, onMoodle, onYoutube };
+  })()`);
+  assert.deepEqual(extCtxCheck, {
+    noSidebarBar: true,
+    onMoodle: { visible: true, rows: 1, hasName: true, hasOptionsBtn: true },
+    onYoutube: { hidden: true, rows: 0 }
+  });
+
+  // Calculator Equation Solver UI (free quadratic + 2x2 linear system)
+  const eqCheck = await run(`(async () => {
+    const tCalc = createNewTab('aero:calculatrice', false, state.activeSpace, 'Calculatrice');
+    selectTab(tCalc.id);
+    await new Promise(r => setTimeout(r, 150));
+    const host = document.querySelector('#left-panel .aerologie-surface[data-app-id="calculatrice"]');
+    host?.querySelector('[data-mode-btn="eq"]')?.click();
+    await new Promise(r => setTimeout(r, 60));
+
+    const freeInp = host?.querySelector('.fx-eq-input');
+    freeInp.value = 'x^2 - 5x + 6 = 0';
+    freeInp.dispatchEvent(new Event('input', { bubbles: true }));
+    host?.querySelector('.fx-eq-free .fx-eq-solve-btn')?.click();
+    const quadCards = Array.from(host?.querySelectorAll('.fx-eq-card-val') || []).map(el => el.textContent.trim());
+    const quadMeta = host?.querySelector('.fx-eq-meta')?.textContent || '';
+
+    host?.querySelector('[data-eq-sub-btn="sys"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const sysInputs = Array.from(host?.querySelectorAll('.fx-eq-sys-input') || []);
+    const vals = ['1', '1', '5', '1', '-1', '1'];
+    sysInputs.forEach((inp, i) => {
+      inp.value = vals[i];
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    host?.querySelector('.fx-eq-sys .fx-eq-solve-btn')?.click();
+    const sysCards = Array.from(host?.querySelectorAll('.fx-eq-card-val') || []).map(el => el.textContent.trim());
+
+    closeTab(tCalc.id);
+    return {
+      quadCards,
+      hasDelta1: quadMeta.includes('Δ = 1'),
+      sysCards
+    };
+  })()`);
+  assert.deepEqual(eqCheck, {
+    quadCards: ['2', '3'],
+    hasDelta1: true,
+    sysCards: ['3', '2']
+  });
+
   assert.deepEqual(errors,[]);
   console.log('Smoke tests passed');
   app.exit(0);

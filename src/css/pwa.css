@@ -1,0 +1,177 @@
+/* =============================================
+   AERO BROWSER — Standalone PWA App Window
+   ============================================= */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #000000;
+  color: #ffffff;
+  overflow: hidden;
+  font-family: var(--font);
+}
+
+body.pwa-body-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.pwa-titlebar {
+  height: 34px;
+  min-height: 34px;
+  background: #000000;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 0 var(--fib-13);
+  gap: var(--fib-8);
+  -webkit-app-region: drag;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.pwa-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--fib-8);
+  min-width: 0;
+}
+
+.pwa-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.9);
+  flex-shrink: 0;
+}
+.pwa-icon svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.pwa-title {
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pwa-actions {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  -webkit-app-region: no-drag;
+  flex-shrink: 0;
+}
+
+.pwa-open-aero-btn {
+  height: 22px;
+  padding: 0 var(--fib-8);
+  margin-right: var(--fib-5);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.78);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.pwa-open-aero-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.pwa-open-aero-btn svg {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+
+.pwa-wc-btn {
+  width: 42px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.75);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.pwa-wc-btn:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: #ffffff;
+}
+.pwa-wc-close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.pwa-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+  overflow: hidden;
+}
+
+.pwa-body > .aerologie-surface {
+  position: relative;
+  inset: auto;
+  top: auto;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.pwa-body > webview {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #000000;
+}
+
+.pwa-toast-container {
+  position: fixed;
+  right: var(--fib-13);
+  bottom: var(--fib-13);
+  display: flex;
+  flex-direction: column;
+  gap: var(--fib-8);
+  z-index: 9999;
+  pointer-events: none;
+}
+.pwa-toast-container .toast {
+  background: #17171a;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: var(--fib-8) var(--fib-13);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fib-8);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; media-src mediastream: blob:; img-src 'none';">
+  <title>Aero Picture-in-Picture</title>
+  <link rel="stylesheet" href="css/pip.css">
+</head>
+<body>
+  <div id="pip-stage">
+    <video id="pip-video" autoplay muted playsinline></video>
+  </div>
+  <div class="pip-chrome" aria-label="Contrôles Picture-in-Picture">
+    <div class="pip-top">
+      <span id="pip-title">Picture-in-Picture</span>
+      <div class="pip-top-actions">
+        <button type="button" class="pip-btn" id="pip-return" title="Revenir à l’onglet" aria-label="Revenir à l’onglet">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><line x1="21" y1="3" x2="14" y2="10"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+        </button>
+        <button type="button" class="pip-btn" id="pip-close" title="Fermer le Picture-in-Picture" aria-label="Fermer le Picture-in-Picture">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="pip-bottom">
+      <div class="pip-controls">
+        <button type="button" class="pip-btn" id="pip-prev" title="Reculer 10 s" aria-label="Reculer 10 s">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+        </button>
+        <button type="button" class="pip-btn is-play" id="pip-play" title="Pause" aria-label="Lecture / Pause">
+          <svg id="pip-icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          <svg id="pip-icon-play" class="icon-hidden" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>
+        </button>
+        <button type="button" class="pip-btn" id="pip-next" title="Avancer 10 s" aria-label="Avancer 10 s">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+        </button>
+        <button type="button" class="pip-btn" id="pip-mute" title="Couper le son" aria-label="Couper / activer le son">
+          <svg id="pip-icon-vol-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <svg id="pip-icon-vol-off" class="icon-hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <script src="pip-window.js"></script>
+</body>
+</html>

@@ -3,6 +3,13 @@
 // =============================================
 
 let activeStudioId = null;
+let studioFilter = 'all';
+let studioSearch = '';
+let studioFilterSelector = null;
+
+function notifyNotesChanged() {
+  if (typeof refreshAerologieNotesSurfaces === 'function') refreshAerologieNotesSurfaces();
+}
 
 function createStudioItem(kind = 'note', title = '', initialContent = '') {
   const item = {
@@ -16,6 +23,7 @@ function createStudioItem(kind = 'note', title = '', initialContent = '') {
   state.notes.unshift(item);
   activeStudioId = item.id;
   saveNotes();
+  notifyNotesChanged();
   return item;
 }
 
@@ -24,9 +32,12 @@ function openStudio(preferredKind = null) {
   if (!overlay) return;
   if (!state.notes.length) {
     createStudioItem(preferredKind || 'note');
-  } else if (preferredKind && !activeStudioId) {
-    const match = state.notes.find(n => n.kind === preferredKind);
-    activeStudioId = match ? match.id : state.notes[0].id;
+  } else if (preferredKind) {
+    const currentMatches = state.notes.find(n => n.id === activeStudioId && n.kind === preferredKind);
+    if (!currentMatches) {
+      const match = state.notes.find(n => n.kind === preferredKind);
+      activeStudioId = match ? match.id : createStudioItem(preferredKind).id;
+    }
   } else if (!activeStudioId || !state.notes.some(n => n.id === activeStudioId)) {
     activeStudioId = state.notes[0].id;
   }
@@ -52,6 +63,7 @@ function appendSelectionToNote(text, sourceUrl = '') {
     activeStudioId = note.id;
     saveNotes();
   }
+  notifyNotesChanged();
   showToast('Extrait ajouté à vos Notes Aero');
 }
 
@@ -72,27 +84,60 @@ function addCardToEasel(card) {
   easel.updatedAt = Date.now();
   activeStudioId = easel.id;
   saveNotes();
+  notifyNotesChanged();
   return easel;
+}
+
+function formatStudioMeta(item) {
+  if (!item) return '';
+  if (item.kind === 'easel') {
+    const c = (item.items || []).length;
+    return c <= 1 ? `${c} carte` : `${c} cartes`;
+  }
+  const t = (item.content || '').trim();
+  const w = t ? t.split(/\s+/).filter(Boolean).length : 0;
+  return w <= 1 ? `${w} mot` : `${w} mots`;
 }
 
 function renderStudio() {
   const listEl = document.getElementById('studio-list');
   const titleInput = document.getElementById('studio-title-input');
+  const metaEl = document.getElementById('studio-meta');
   const noteEditor = document.getElementById('studio-note-editor');
   const easelWrap = document.getElementById('studio-easel-wrap');
   const easelCanvas = document.getElementById('studio-easel-canvas');
   if (!listEl || !titleInput || !noteEditor || !easelWrap || !easelCanvas) return;
 
-  listEl.innerHTML = '';
-  state.notes.forEach(item => {
+  const q = studioSearch.trim().toLowerCase();
+  const filtered = state.notes.filter(item => {
+    if (studioFilter !== 'all' && item.kind !== studioFilter) return false;
+    if (!q) return true;
+    return (item.title || '').toLowerCase().includes(q) || (item.content || '').toLowerCase().includes(q);
+  });
+
+  listEl.replaceChildren();
+  filtered.forEach(item => {
     const row = document.createElement('div');
     row.className = `studio-list-item ${item.id === activeStudioId ? 'active' : ''}`;
+    row.dataset.studioId = item.id;
+
+    const textWrap = document.createElement('div');
+    textWrap.className = 'studio-item-text';
     const label = document.createElement('span');
     label.className = 'studio-item-label';
-    label.textContent = (item.kind === 'easel' ? 'Easel · ' : 'Note · ') + item.title;
-    row.appendChild(label);
+    label.textContent = item.title || 'Sans titre';
+    const sub = document.createElement('span');
+    sub.className = 'studio-item-sub';
+    const kindLbl = item.kind === 'easel' ? 'Easel' : 'Note';
+    const snippet = item.kind === 'easel'
+      ? formatStudioMeta(item)
+      : ((item.content || '').replace(/\s+/g, ' ').trim().slice(0, 32) || 'Vide');
+    sub.textContent = `${kindLbl} · ${snippet}`;
+    textWrap.append(label, sub);
+    row.appendChild(textWrap);
 
     const del = document.createElement('button');
+    del.type = 'button';
     del.className = 'studio-item-del';
     del.title = 'Supprimer';
     del.textContent = '×';
@@ -101,6 +146,7 @@ function renderStudio() {
       state.notes = state.notes.filter(n => n.id !== item.id);
       if (activeStudioId === item.id) activeStudioId = state.notes[0]?.id || null;
       saveNotes();
+      notifyNotesChanged();
       if (!state.notes.length) closeStudio();
       else renderStudio();
     });
@@ -113,14 +159,18 @@ function renderStudio() {
     listEl.appendChild(row);
   });
 
-  const current = state.notes.find(n => n.id === activeStudioId);
-  if (!current) return;
+  const current = state.notes.find(n => n.id === activeStudioId) || filtered[0] || null;
+  if (!current) {
+    if (metaEl) metaEl.textContent = '';
+    return;
+  }
 
-  titleInput.value = current.title;
+  if (document.activeElement !== titleInput) titleInput.value = current.title;
+  if (metaEl) metaEl.textContent = formatStudioMeta(current);
   if (current.kind === 'note') {
     noteEditor.classList.remove('hidden');
     easelWrap.classList.add('hidden');
-    noteEditor.value = current.content || '';
+    if (document.activeElement !== noteEditor) noteEditor.value = current.content || '';
   } else {
     noteEditor.classList.add('hidden');
     easelWrap.classList.remove('hidden');
@@ -167,7 +217,7 @@ function renderEaselCards(easel, canvas) {
         if (card.url) {
           closeStudio();
           const t = createNewTab(card.url, false, state.activeSpace, card.text || 'Lien Easel');
-          selectTab(t.id, getFocusedPanel());
+          selectTab(t.id);
         }
       });
       el.appendChild(linkBtn);
@@ -218,6 +268,7 @@ function startRegionCapture() {
   const box = document.getElementById('capture-selection-box');
   if (!overlay || !box) return;
 
+  const wasStudioOpen = Boolean(document.getElementById('studio-overlay')?.classList.contains('show'));
   closeStudio();
   overlay.classList.add('show');
   box.classList.add('hidden');
@@ -229,11 +280,12 @@ function startRegionCapture() {
     overlay.onpointerdown = null;
     overlay.onpointermove = null;
     overlay.onpointerup = null;
+    overlay.onpointercancel = null;
   }
 
   overlay.onpointerdown = e => {
     if (e.button !== 0) return cleanup();
-    overlay.setPointerCapture(e.pointerId);
+    try { overlay.setPointerCapture(e.pointerId); } catch {}
     origin = { x: e.clientX, y: e.clientY, id: e.pointerId };
     box.style.left = `${origin.x}px`;
     box.style.top = `${origin.y}px`;
@@ -254,6 +306,11 @@ function startRegionCapture() {
     box.style.height = `${h}px`;
   };
 
+  overlay.onpointercancel = () => {
+    cleanup();
+    if (wasStudioOpen) openStudio('easel');
+  };
+
   overlay.onpointerup = async e => {
     if (!origin || origin.id !== e.pointerId) return;
     const rect = {
@@ -263,14 +320,22 @@ function startRegionCapture() {
       height: Math.abs(e.clientY - origin.y)
     };
     cleanup();
-    if (rect.width < 12 || rect.height < 12) return;
-    // Wait one paint so selection overlay disappears before capture
+    if (rect.width < 12 || rect.height < 12) {
+      if (wasStudioOpen) openStudio('easel');
+      return;
+    }
+    // Wait two paints so selection overlay disappears before capture
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const dataUrl = await window.api.invoke('capture-rect', rect).catch(() => null);
     if (dataUrl) {
       const currentTab = state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]);
-      addCardToEasel({ type: 'capture', src: dataUrl, url: currentTab?.url });
-      showToast('Capture copiée dans le presse-papiers et ajoutée à votre Easel !');
+      const easel = addCardToEasel({ type: 'capture', src: dataUrl, url: currentTab?.url });
+      activeStudioId = easel.id;
+      openStudio('easel');
+      showToast('Capture copiée et ajoutée à votre Easel');
+    } else {
+      if (wasStudioOpen) openStudio('easel');
+      showToast('Impossible de capturer cette zone', 'error');
     }
   };
 }
@@ -289,10 +354,24 @@ function setupStudioAndCapture() {
   });
   document.getElementById('studio-new-note-btn')?.addEventListener('click', () => {
     createStudioItem('note');
+    if (studioFilter === 'easel') { studioFilter = 'all'; studioFilterSelector?.synchroniser(0); }
     renderStudio();
   });
   document.getElementById('studio-new-easel-btn')?.addEventListener('click', () => {
     createStudioItem('easel');
+    if (studioFilter === 'note') { studioFilter = 'all'; studioFilterSelector?.synchroniser(0); }
+    renderStudio();
+  });
+  const filterSel = document.getElementById('studio-filter-sel');
+  if (filterSel && typeof mountJamalSelector === 'function') {
+    const vals = ['all', 'note', 'easel'];
+    studioFilterSelector = mountJamalSelector(filterSel, 0, idx => {
+      studioFilter = vals[idx] || 'all';
+      renderStudio();
+    });
+  }
+  document.getElementById('studio-search-input')?.addEventListener('input', e => {
+    studioSearch = e.target.value;
     renderStudio();
   });
   document.getElementById('studio-title-input')?.addEventListener('input', e => {
@@ -301,7 +380,9 @@ function setupStudioAndCapture() {
       cur.title = e.target.value || 'Sans titre';
       cur.updatedAt = Date.now();
       saveNotes();
-      renderStudio();
+      const rowLabel = document.querySelector(`.studio-list-item[data-studio-id="${cur.id}"] .studio-item-label`);
+      if (rowLabel) rowLabel.textContent = cur.title;
+      notifyNotesChanged();
     }
   });
   document.getElementById('studio-note-editor')?.addEventListener('input', e => {
@@ -310,6 +391,11 @@ function setupStudioAndCapture() {
       cur.content = e.target.value;
       cur.updatedAt = Date.now();
       saveNotes();
+      const metaEl = document.getElementById('studio-meta');
+      if (metaEl) metaEl.textContent = formatStudioMeta(cur);
+      const sub = document.querySelector(`.studio-list-item[data-studio-id="${cur.id}"] .studio-item-sub`);
+      if (sub) sub.textContent = `Note · ${(cur.content || '').replace(/\s+/g, ' ').trim().slice(0, 32) || 'Vide'}`;
+      notifyNotesChanged();
     }
   });
   document.getElementById('easel-add-text-btn')?.addEventListener('click', () => {

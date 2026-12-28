@@ -62,6 +62,10 @@ async function applyBoostToWebview(wv, url) {
   if (!wv) return;
   const host = getBoostHost(url);
   const boost = findBoost(host);
+  if (!boost && !wv._boostCssKey) {
+    if (typeof getActiveWebview === 'function' && wv === getActiveWebview()) updateBoostIndicator();
+    return;
+  }
   try {
     if (wv._boostCssKey) {
       await wv.removeInsertedCSS(wv._boostCssKey).catch(() => {});
@@ -76,6 +80,11 @@ async function applyBoostToWebview(wv, url) {
     }
   } catch {}
   updateBoostIndicator();
+  if (state.splitActive) {
+    try {
+      window.api.send('request-guest-top-color', { id: wv.getWebContentsId(), force: true });
+    } catch {}
+  }
 }
 
 function refreshBoostForHost(host) {
@@ -88,29 +97,113 @@ function refreshBoostForHost(host) {
 }
 
 function updateBoostIndicator() {
-  const btn = document.getElementById('omnibox-boost-btn');
-  if (!btn) return;
   const tab = state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]);
   const host = tab ? getBoostHost(tab.url) : '';
   const boost = findBoost(host);
-  btn.classList.toggle('active', !!(boost && !isBoostEmpty(boost)));
+  const isActive = !!(boost && !isBoostEmpty(boost));
+  document.getElementById('omnibox-boost-btn')?.classList.toggle('active', isActive);
+  document.getElementById('top-boost-btn')?.classList.toggle('active', isActive);
 }
 
 let activeBoostHost = '';
 
-const BOOST_FONT_LABELS = {
-  '': 'Originale du site',
-  sans: 'Inter / Moderne',
-  serif: 'Georgia / Lecture',
-  mono: 'Monospace / Code'
-};
-
-function syncBoostFontButton(fontVal = '') {
-  const btn = document.getElementById('boost-font-btn');
-  if (btn) btn.textContent = BOOST_FONT_LABELS[fontVal] || BOOST_FONT_LABELS[''];
+function syncBoostFontPills(fontVal = '') {
+  const val = String(fontVal || '');
+  const sel = document.getElementById('boost-font-select');
+  if (sel && sel.value !== val) sel.value = val;
+  document.querySelectorAll('#boost-panel .boost-font-pill[data-font]').forEach(btn => {
+    const active = btn.dataset.font === val;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
 }
 
-function openBoostPanel() {
+function syncBoostTintSwatches(tintVal = '#6366f1', enabled = false) {
+  const hex = String(tintVal || '#6366f1').toLowerCase();
+  const picker = document.getElementById('boost-tint-color');
+  if (picker && picker.value.toLowerCase() !== hex) picker.value = hex;
+  const strip = document.querySelector('#boost-panel .boost-swatches');
+  if (strip) strip.classList.toggle('is-disabled', !enabled);
+  document.querySelectorAll('#boost-panel .boost-swatch[data-tint]').forEach(btn => {
+    const active = enabled && btn.dataset.tint.toLowerCase() === hex;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function syncBoostZapUI(count = 0) {
+  const n = Math.max(0, Number(count) || 0);
+  const label = document.getElementById('boost-zap-count');
+  if (label) {
+    label.textContent = n === 0
+      ? 'Aucun élément masqué'
+      : (n === 1 ? '1 élément masqué' : `${n} éléments masqués`);
+  }
+  const resetBtn = document.getElementById('boost-reset-zaps-btn');
+  if (resetBtn) resetBtn.classList.toggle('hidden', n === 0);
+}
+
+function syncBoostCodeSection(css = '', js = '', { autoOpen = false } = {}) {
+  const hasCode = Boolean((css && css.trim()) || (js && js.trim()));
+  const dot = document.getElementById('boost-code-dot');
+  if (dot) dot.classList.toggle('hidden', !hasCode);
+  if (autoOpen) {
+    const section = document.querySelector('#boost-panel .boost-code-section');
+    const body = document.getElementById('boost-code-body');
+    const toggle = document.getElementById('boost-code-toggle');
+    if (section) section.classList.toggle('is-open', hasCode);
+    if (body) body.classList.toggle('hidden', !hasCode);
+    if (toggle) toggle.setAttribute('aria-expanded', String(hasCode));
+  }
+}
+
+function setBoostCodeTab(tabName = 'css') {
+  const tab = tabName === 'js' ? 'js' : 'css';
+  document.querySelectorAll('#boost-panel .boost-code-tab').forEach(btn => {
+    const active = btn.dataset.codeTab === tab;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+  document.getElementById('boost-css-input')?.classList.toggle('hidden', tab !== 'css');
+  document.getElementById('boost-js-input')?.classList.toggle('hidden', tab !== 'js');
+}
+
+function positionBoostPanel(anchorEl = null) {
+  const panel = document.getElementById('boost-panel');
+  const container = panel?.offsetParent || document.getElementById('split-container');
+  if (!panel || !container) return;
+
+  const shell = document.getElementById('app-shell');
+  const isTop = shell?.classList.contains('tabs-top');
+  const isRight = shell?.classList.contains('sidebar-right');
+  const trigger = anchorEl || document.getElementById(isTop ? 'top-boost-btn' : 'omnibox-boost-btn');
+  const containerRect = container.getBoundingClientRect();
+  const w = panel.offsetWidth || 310;
+  const h = panel.offsetHeight || 360;
+
+  let left = 10;
+  let top = 10;
+  const anchorRect = trigger && trigger.offsetParent !== null ? trigger.getBoundingClientRect() : null;
+
+  if (isTop && anchorRect) {
+    left = anchorRect.right - containerRect.left - w;
+    top = anchorRect.bottom - containerRect.top + 8;
+  } else if (isRight) {
+    left = containerRect.width - w - 10;
+    top = anchorRect ? anchorRect.top - containerRect.top : 10;
+  } else {
+    left = 10;
+    top = anchorRect ? anchorRect.top - containerRect.top : 10;
+  }
+
+  left = Math.max(8, Math.min(Math.max(8, containerRect.width - w - 8), left));
+  top = Math.max(8, Math.min(Math.max(8, containerRect.height - h - 8), top));
+  panel.style.left = `${Math.round(left)}px`;
+  panel.style.top = `${Math.round(top)}px`;
+  panel.style.right = 'auto';
+}
+
+function openBoostPanel(anchorEl = null) {
   const panel = document.getElementById('boost-panel');
   const tab = state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]);
   const host = tab ? getBoostHost(tab.url) : '';
@@ -122,14 +215,23 @@ function openBoostPanel() {
   document.getElementById('boost-host-label').textContent = host;
   document.getElementById('boost-invert-toggle').checked = !!b.invert;
   document.getElementById('boost-font-select').value = b.font || '';
-  syncBoostFontButton(b.font || '');
-  document.getElementById('boost-tint-color').value = b.tint || '#6366f1';
+  syncBoostFontPills(b.font || '');
+  const tintHex = b.tint || '#6366f1';
+  document.getElementById('boost-tint-color').value = tintHex;
   document.getElementById('boost-tint-enabled').checked = !!b.tint;
-  document.getElementById('boost-css-input').value = b.css || '';
-  document.getElementById('boost-js-input').value = b.js || '';
-  document.getElementById('boost-zap-count').textContent = `${(b.zaps || []).length} élément(s) masqué(s)`;
+  syncBoostTintSwatches(tintHex, !!b.tint);
+  const cssVal = b.css || '';
+  const jsVal = b.js || '';
+  document.getElementById('boost-css-input').value = cssVal;
+  document.getElementById('boost-js-input').value = jsVal;
+  syncBoostZapUI((b.zaps || []).length);
+  syncBoostCodeSection(cssVal, jsVal, { autoOpen: true });
+  setBoostCodeTab(jsVal.trim() && !cssVal.trim() ? 'js' : 'css');
+  document.getElementById('boost-ai-bar')?.classList.toggle('hidden', typeof isAiUnlocked !== 'function' || !isAiUnlocked());
 
   panel.classList.add('show');
+  positionBoostPanel(anchorEl);
+  requestAnimationFrame(() => positionBoostPanel(anchorEl));
 }
 
 function closeBoostPanel() {
@@ -158,39 +260,132 @@ function setupBoostPanel() {
     e.stopPropagation();
     const panel = document.getElementById('boost-panel');
     if (panel?.classList.contains('show')) closeBoostPanel();
-    else openBoostPanel();
+    else openBoostPanel(e.currentTarget);
+  });
+  document.addEventListener('click', e => {
+    const panel = document.getElementById('boost-panel');
+    if (!panel?.classList.contains('show')) return;
+    if (!e.target.closest('#boost-panel') && !e.target.closest('#omnibox-boost-btn') && !e.target.closest('#top-boost-btn') && !e.target.closest('#mode-picker-overlay')) {
+      closeBoostPanel();
+    }
   });
   document.getElementById('boost-close-btn')?.addEventListener('click', closeBoostPanel);
 
-  document.getElementById('boost-font-btn')?.addEventListener('click', e => {
-    e.stopPropagation();
-    const sel = document.getElementById('boost-font-select');
-    if (!sel || typeof openModePickerPopup !== 'function') return;
-    openModePickerPopup({
-      title: 'Typographie du Boost',
-      anchorEl: e.currentTarget,
-      currentValue: sel.value || '',
-      items: [
-        { value: '', label: 'Originale du site', desc: 'Conserver la police du site' },
-        { value: 'sans', label: 'Inter / Moderne', desc: 'Sans-serif lisible et moderne' },
-        { value: 'serif', label: 'Georgia / Lecture', desc: 'Serif confortable pour longs textes' },
-        { value: 'mono', label: 'Monospace / Code', desc: 'Police à chasse fixe' }
-      ],
-      onSelect: val => {
-        sel.value = val;
-        syncBoostFontButton(val);
-        persistCurrentBoostFromUI();
-      }
+  document.querySelectorAll('#boost-panel .boost-font-pill[data-font]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const val = btn.dataset.font || '';
+      syncBoostFontPills(val);
+      persistCurrentBoostFromUI();
     });
   });
 
-  for (const id of ['boost-invert-toggle', 'boost-font-select', 'boost-tint-color', 'boost-tint-enabled']) {
-    document.getElementById(id)?.addEventListener('change', persistCurrentBoostFromUI);
-  }
-  document.getElementById('boost-css-input')?.addEventListener('input', persistCurrentBoostFromUI);
+  document.querySelectorAll('#boost-panel .boost-swatch[data-tint]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const hex = btn.dataset.tint;
+      const enabledEl = document.getElementById('boost-tint-enabled');
+      if (enabledEl) enabledEl.checked = true;
+      syncBoostTintSwatches(hex, true);
+      persistCurrentBoostFromUI();
+    });
+  });
+
+  const tintColorEl = document.getElementById('boost-tint-color');
+  const handleTintColorChange = () => {
+    const enabledEl = document.getElementById('boost-tint-enabled');
+    if (enabledEl) enabledEl.checked = true;
+    syncBoostTintSwatches(tintColorEl?.value || '#6366f1', true);
+    persistCurrentBoostFromUI();
+  };
+  tintColorEl?.addEventListener('input', handleTintColorChange);
+  tintColorEl?.addEventListener('change', handleTintColorChange);
+
+  document.getElementById('boost-tint-enabled')?.addEventListener('change', e => {
+    syncBoostTintSwatches(tintColorEl?.value || '#6366f1', e.target.checked);
+    persistCurrentBoostFromUI();
+  });
+
+  document.getElementById('boost-code-toggle')?.addEventListener('click', () => {
+    const section = document.querySelector('#boost-panel .boost-code-section');
+    const body = document.getElementById('boost-code-body');
+    const toggle = document.getElementById('boost-code-toggle');
+    if (!section || !body) return;
+    const nextOpen = body.classList.contains('hidden');
+    body.classList.toggle('hidden', !nextOpen);
+    section.classList.toggle('is-open', nextOpen);
+    if (toggle) toggle.setAttribute('aria-expanded', String(nextOpen));
+    requestAnimationFrame(() => positionBoostPanel());
+  });
+
+  document.querySelectorAll('#boost-panel .boost-code-tab').forEach(btn => {
+    btn.addEventListener('click', () => setBoostCodeTab(btn.dataset.codeTab));
+  });
+
+  document.getElementById('boost-invert-toggle')?.addEventListener('change', persistCurrentBoostFromUI);
+  document.getElementById('boost-font-select')?.addEventListener('change', e => {
+    syncBoostFontPills(e.target.value);
+    persistCurrentBoostFromUI();
+  });
+  document.getElementById('boost-css-input')?.addEventListener('input', () => {
+    syncBoostCodeSection(
+      document.getElementById('boost-css-input')?.value || '',
+      document.getElementById('boost-js-input')?.value || ''
+    );
+    persistCurrentBoostFromUI();
+  });
+  document.getElementById('boost-js-input')?.addEventListener('input', () => {
+    syncBoostCodeSection(
+      document.getElementById('boost-css-input')?.value || '',
+      document.getElementById('boost-js-input')?.value || ''
+    );
+  });
   document.getElementById('boost-apply-js-btn')?.addEventListener('click', () => {
     persistCurrentBoostFromUI();
     showToast('Boost appliqué sur ' + activeBoostHost);
+  });
+
+  const runBoostAiGenerate = async () => {
+    const promptInp = document.getElementById('boost-ai-prompt');
+    const genBtn = document.getElementById('boost-ai-generate');
+    const req = (promptInp?.value || '').trim();
+    if (!req || !activeBoostHost) return;
+    if (genBtn) { genBtn.disabled = true; genBtn.textContent = '…'; }
+    try {
+      let snippet = '';
+      const wv = getActiveWebview(getFocusedPanel());
+      if (wv) {
+        try {
+          snippet = await window.api.invoke('query-page-text', wv.getWebContentsId());
+        } catch {}
+      }
+      const res = await window.api.invoke('ask-ai', {
+        mode: 'boost-css',
+        prompt: `Génère du CSS propre pour le site ${activeBoostHost} : ${req}`,
+        context: String(snippet || '').slice(0, 6000),
+        pageTitle: activeBoostHost
+      });
+      if (res?.answer) {
+        const css = res.answer.replace(/^```(?:css)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        const cssInp = document.getElementById('boost-css-input');
+        if (cssInp) {
+          cssInp.value = cssInp.value.trim() ? `${cssInp.value.trim()}\n\n${css}` : css;
+        }
+        setBoostCodeTab('css');
+        syncBoostCodeSection(cssInp?.value || '', document.getElementById('boost-js-input')?.value || '', { autoOpen: true });
+        persistCurrentBoostFromUI();
+        if (promptInp) promptInp.value = '';
+        showToast('CSS IA généré et appliqué !');
+      } else {
+        showToast(res?.error || 'Impossible de générer le CSS.');
+      }
+    } catch {
+      showToast('Erreur lors de la génération CSS.');
+    } finally {
+      if (genBtn) { genBtn.disabled = false; genBtn.textContent = 'Générer'; }
+    }
+  };
+  document.getElementById('boost-ai-generate')?.addEventListener('click', runBoostAiGenerate);
+  document.getElementById('boost-ai-prompt')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); runBoostAiGenerate(); }
   });
 
   document.getElementById('boost-zap-btn')?.addEventListener('click', async () => {
@@ -217,7 +412,7 @@ function setupBoostPanel() {
     const b = findBoost(activeBoostHost);
     if (!b) return;
     b.zaps = [];
-    document.getElementById('boost-zap-count').textContent = '0 élément(s) masqué(s)';
+    syncBoostZapUI(0);
     if (isBoostEmpty(b)) state.boosts = state.boosts.filter(item => item.host !== activeBoostHost);
     saveBoosts();
     refreshBoostForHost(activeBoostHost);
