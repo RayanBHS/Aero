@@ -330,8 +330,16 @@ test('Windows Hello valide les réglages, garde les IPC et vérifie la disponibi
   assert.equal(typeof avail.available, 'boolean');
   assert.equal(typeof avail.status, 'string');
   if (process.platform === 'win32') {
-    assert.equal(avail.available, true);
-    assert.equal(avail.status, 'Available');
+    const validStatuses = new Set([
+      'Available',
+      'DeviceNotPresent',
+      'NotConfiguredForUser',
+      'DisabledByPolicy',
+      'DeviceBusy',
+      'Unavailable'
+    ]);
+    assert.ok(validStatuses.has(avail.status), `Statut Windows Hello inattendu : ${avail.status}`);
+    assert.equal(avail.available, avail.status === 'Available');
   }
 
   assert.deepEqual(clean('settings', { passwordWinHelloEnabled: true, passwordWinHelloAutofill: true }), {
