@@ -90,6 +90,11 @@ button, input, textarea, select, kbd {
   font-family: inherit;
 }
 
+input, textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .hidden { display: none !important; }
 
 /* Unified ultra-thin zero-track Space-colored scrollbars across the whole UI */

@@ -15,7 +15,8 @@
   z-index: 210;
   opacity: 0;
   pointer-events: none;
-  transition: opacity .2s var(--ease);
+  will-change: opacity;
+  transition: opacity .07s ease-out;
 }
 html.theme-light .command-overlay {
   background: rgba(18, 20, 28, 0.18);
@@ -23,7 +24,7 @@ html.theme-light .command-overlay {
 .command-overlay.show { opacity: 1; pointer-events: auto; }
 
 .command-modal {
-  width: min(580px, calc(100% - 32px));
+  width: min(760px, calc(100% - 40px));
   background: var(--popup-bg);
   color: var(--popup-text);
   border: none;
@@ -33,22 +34,43 @@ html.theme-light .command-overlay {
   padding: var(--fib-8);
   display: flex; flex-direction: column;
   overflow: hidden;
-  transform: scale(.97) translateY(-6px);
-  transition: transform .2s cubic-bezier(0.16, 1, 0.3, 1);
+  transform: scale(.985) translateY(-4px);
+  will-change: transform;
+  transition: transform .07s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .command-overlay.show .command-modal { transform: scale(1) translateY(0); }
 
 .command-search-row {
   display: flex; align-items: center; gap: var(--fib-13);
-  padding: var(--fib-13);
+  padding: var(--fib-13) var(--fib-16, 16px);
   border-bottom: none;
   color: var(--popup-text-dim);
 }
+.command-search-row > svg {
+  flex-shrink: 0;
+}
 .command-search-row input {
-  flex-grow: 1; background: transparent; border: none; outline: none;
-  font-family: var(--font); font-size: 16px; font-weight: 600;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  background: transparent;
+  border: none;
+  outline: none;
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 2px 2px;
   color: var(--popup-text);
   letter-spacing: -0.01em;
+  direction: ltr;
+  text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.command-search-row input::selection {
+  background: rgba(99, 102, 241, 0.36);
+  color: var(--popup-text);
 }
 .command-search-row input::placeholder { color: var(--popup-text-dim); }
 .engine-badge {
@@ -121,6 +143,7 @@ html.theme-light .command-overlay {
 }
 .result-text {
   flex-grow: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

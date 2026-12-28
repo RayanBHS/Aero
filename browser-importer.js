@@ -820,6 +820,167 @@ function readChromiumHistorySqlite(historyPath, { security, limit = DEFAULT_HIST
   return Array.isArray(result) ? result : [];
 }
 
+function unwrapWindowsDpapiKey(dpapiBlob) {
+  if (process.platform !== 'win32' || !dpapiBlob || !dpapiBlob.length) return null;
+  try {
+    const psScript = [
+      'Add-Type -AssemblyName System.Security',
+      '$b64 = [Console]::In.ReadToEnd().Trim()',
+      'if (-not $b64) { exit 1 }',
+      '$enc = [Convert]::FromBase64String($b64)',
+      '$plain = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)',
+      '[Convert]::ToBase64String($plain)'
+    ].join('\n');
+    const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+    const stdout = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      input: Buffer.from(dpapiBlob).toString('base64'),
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+      maxBuffer: 1024 * 1024
+    }).trim();
+    if (!stdout) return null;
+    const key = Buffer.from(stdout, 'base64');
+    return key.length === 32 ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+function decryptChromiumPasswordValue(blob, masterKey) {
+  if (!blob || !masterKey || masterKey.length !== 32) return '';
+  try {
+    const buf = Buffer.isBuffer(blob) ? blob : Buffer.from(blob);
+    if (buf.length <= 31) return '';
+    const prefix = buf.subarray(0, 3).toString('latin1');
+    if (prefix !== 'v10' && prefix !== 'v11') return '';
+    const nonce = buf.subarray(3, 15);
+    const ciphertext = buf.subarray(15, buf.length - 16);
+    const tag = buf.subarray(buf.length - 16);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', masterKey, nonce);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    const text = plain.toString('utf8');
+    plain.fill(0);
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+function hasDpapiEncryptedKey(localStatePath) {
+  const ls = readJsonSafe(localStatePath);
+  const encB64 = ls?.os_crypt?.encrypted_key;
+  if (typeof encB64 !== 'string' || !encB64) return false;
+  try {
+    const raw = Buffer.from(encB64, 'base64');
+    return raw.length > 5 && raw.subarray(0, 5).toString('latin1') === 'DPAPI';
+  } catch {
+    return false;
+  }
+}
+
+function loadChromiumMasterKey(localStatePath, unwrapKeyFn) {
+  const ls = readJsonSafe(localStatePath);
+  const encB64 = ls?.os_crypt?.encrypted_key;
+  if (typeof encB64 !== 'string' || !encB64) return null;
+  let raw = null;
+  try {
+    raw = Buffer.from(encB64, 'base64');
+  } catch {
+    return null;
+  }
+  if (!raw || raw.length <= 5 || raw.subarray(0, 5).toString('latin1') !== 'DPAPI') return null;
+  const unwrapper = typeof unwrapKeyFn === 'function' ? unwrapKeyFn : unwrapWindowsDpapiKey;
+  const key = unwrapper(raw.subarray(5));
+  if (!key || key.length !== 32) return null;
+  return Buffer.isBuffer(key) ? key : Buffer.from(key);
+}
+
+function normalizeLoginUrlAndHost(rawUrl, security) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return null;
+  const candidate = /^https?:\/\//i.test(s) ? s : '';
+  if (!candidate) return null;
+  const valid = cleanUrl(candidate, security);
+  if (!valid) return null;
+  try {
+    const u = new URL(valid);
+    const host = u.hostname.replace(/^www\./i, '').toLowerCase().slice(0, 253);
+    if (!host || !/^[a-z0-9.-]+$/i.test(host)) return null;
+    return { url: valid, host };
+  } catch {
+    return null;
+  }
+}
+
+function readChromiumPasswordsSqlite(loginDataPaths, localStatePath, { security, countOnly = false, unwrapKeyFn } = {}) {
+  const paths = (Array.isArray(loginDataPaths) ? loginDataPaths : [loginDataPaths])
+    .filter(p => typeof p === 'string' && p && fs.existsSync(p));
+  if (!paths.length || !localStatePath) return { passwords: [], count: 0 };
+  if (!hasDpapiEncryptedKey(localStatePath)) return { passwords: [], count: 0 };
+
+  let masterKey = null;
+  if (!countOnly) {
+    masterKey = loadChromiumMasterKey(localStatePath, unwrapKeyFn);
+    if (!masterKey) return { passwords: [], count: 0 };
+  }
+
+  const passwords = [];
+  const seen = new Set();
+  let count = 0;
+
+  try {
+    for (const dbPath of paths) {
+      if (passwords.length >= 5000 || count >= 5000) break;
+      withSqliteCopy(dbPath, db => {
+        let rows = [];
+        try {
+          rows = db.prepare("SELECT COALESCE(NULLIF(origin_url, ''), signon_realm) AS url, username_value, password_value FROM logins WHERE blacklisted_by_user = 0").all();
+        } catch {
+          return;
+        }
+        for (const row of rows) {
+          if (passwords.length >= 5000 || count >= 5000) break;
+          const parsedUrl = normalizeLoginUrlAndHost(row.url, security);
+          if (!parsedUrl) continue;
+          const username = String(row.username_value || '').trim().slice(0, 320);
+          const dedupeKey = `${parsedUrl.host}\0${username}`;
+          if (seen.has(dedupeKey)) continue;
+
+          const rawBlob = row.password_value;
+          if (!rawBlob) continue;
+          const blob = Buffer.isBuffer(rawBlob) ? rawBlob : Buffer.from(rawBlob);
+          if (blob.length <= 31) continue;
+          const prefix = blob.subarray(0, 3).toString('latin1');
+          if (prefix !== 'v10' && prefix !== 'v11') continue;
+
+          if (countOnly) {
+            seen.add(dedupeKey);
+            count++;
+          } else {
+            const password = decryptChromiumPasswordValue(blob, masterKey).slice(0, 1024);
+            if (!password) continue;
+            seen.add(dedupeKey);
+            passwords.push({
+              host: parsedUrl.host,
+              url: parsedUrl.url,
+              username,
+              password,
+              note: ''
+            });
+            count++;
+          }
+        }
+      });
+    }
+  } finally {
+    if (masterKey) masterKey.fill(0);
+  }
+
+  return { passwords, count };
+}
+
 function readFirefoxPlacesSqlite(placesPath, options = {}) {
   const {
     security,
@@ -1171,7 +1332,8 @@ function findAppxLogoPath(pkgRoot) {
 function scanChromiumProfiles(userDataDir) {
   const profiles = [];
   if (!userDataDir || !fs.existsSync(userDataDir)) return profiles;
-  const localState = readJsonSafe(path.join(userDataDir, 'Local State'));
+  const localStatePath = path.join(userDataDir, 'Local State');
+  const localState = readJsonSafe(localStatePath);
   const infoCache = localState?.profile?.info_cache && typeof localState.profile.info_cache === 'object'
     ? localState.profile.info_cache
     : {};
@@ -1183,7 +1345,9 @@ function scanChromiumProfiles(userDataDir) {
       .filter(e => {
         if (/^(Default|Profile \d+)$/i.test(e.name)) return true;
         const pDir = path.join(userDataDir, e.name);
-        return fs.existsSync(path.join(pDir, 'Bookmarks')) || fs.existsSync(path.join(pDir, 'History'));
+        return fs.existsSync(path.join(pDir, 'Bookmarks'))
+          || fs.existsSync(path.join(pDir, 'History'))
+          || fs.existsSync(path.join(pDir, 'Login Data'));
       })
       .map(e => e.name);
   } catch {}
@@ -1198,6 +1362,9 @@ function scanChromiumProfiles(userDataDir) {
     const highlightHex = argbIntToHex(meta.profile_highlight_color);
     const bookmarksPath = path.join(profileDir, 'Bookmarks');
     const historyPath = path.join(profileDir, 'History');
+    const loginDataPath = path.join(profileDir, 'Login Data');
+    const accountLoginDataPath = path.join(profileDir, 'Login Data For Account');
+    const loginDataPaths = [loginDataPath, accountLoginDataPath].filter(p => fs.existsSync(p));
     const encryptedBookmarksPath = path.join(profileDir, 'EncryptedBookmarks2');
     const tabsDbPath = path.join(profileDir, 'tabs.db');
     profiles.push({
@@ -1207,9 +1374,12 @@ function scanChromiumProfiles(userDataDir) {
       color: highlightHex || '#6366f1',
       hasBookmarks: fs.existsSync(bookmarksPath),
       hasHistory: fs.existsSync(historyPath),
+      hasPasswords: loginDataPaths.length > 0 && fs.existsSync(localStatePath),
       hasEncryptedDia: fs.existsSync(encryptedBookmarksPath) || fs.existsSync(tabsDbPath),
       bookmarksPath,
-      historyPath
+      historyPath,
+      loginDataPaths,
+      localStatePath
     });
   }
   return profiles;
@@ -1320,10 +1490,16 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
     const sidebarPath = path.join(arcRoot, 'StorableSidebar.json');
     if (!fs.existsSync(sidebarPath)) continue;
     const udDir = path.join(arcRoot, 'User Data');
+    const arcLocalStatePath = path.join(udDir, 'Local State');
     const historyCandidates = [];
+    const loginDataCandidates = [];
     for (const p of scanChromiumProfiles(udDir)) {
       if (p.hasHistory) historyCandidates.push(p.historyPath);
+      if (Array.isArray(p.loginDataPaths) && p.loginDataPaths.length) {
+        loginDataCandidates.push(...p.loginDataPaths);
+      }
     }
+    const canArcPasswords = loginDataCandidates.length > 0 && fs.existsSync(arcLocalStatePath);
     const sbJson = readJsonSafe(sidebarPath);
     const preview = sbJson ? parseArcSidebar(sbJson) : null;
     pushSource({
@@ -1340,9 +1516,16 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
         folders: Boolean(preview?.stats?.folders || preview?.stats?.pinnedTabs),
         openTabs: Boolean(preview?.stats?.openTabs),
         history: historyCandidates.length > 0,
-        passwords: false
+        passwords: canArcPasswords
       },
-      _internalPaths: { sidebarPath, historyPaths: historyCandidates, iconPath: arcIconPath, exePath: '' }
+      _internalPaths: {
+        sidebarPath,
+        historyPaths: historyCandidates,
+        loginDataPaths: canArcPasswords ? loginDataCandidates : [],
+        localStatePath: canArcPasswords ? arcLocalStatePath : '',
+        iconPath: arcIconPath,
+        exePath: ''
+      }
     }, `arc:${sidebarPath}`);
     break;
   }
@@ -1379,11 +1562,13 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
           folders: Boolean(bmParsed?.stats?.folders || bmParsed?.stats?.pinnedTabs),
           openTabs: false,
           history: prof.hasHistory,
-          passwords: false
+          passwords: Boolean(prof.hasPasswords)
         },
         _internalPaths: {
           bookmarksPath: prof.hasBookmarks ? prof.bookmarksPath : '',
           historyPath: prof.hasHistory ? prof.historyPath : '',
+          loginDataPaths: prof.hasPasswords ? prof.loginDataPaths : [],
+          localStatePath: prof.hasPasswords ? prof.localStatePath : '',
           color: prof.color,
           diaEncryptedNotice,
           iconPath: diaIconPath,
@@ -1442,7 +1627,12 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
     if (def.flat) {
       const bm = path.join(dir, 'Bookmarks');
       const hi = path.join(dir, 'History');
-      if (fs.existsSync(bm) || fs.existsSync(hi)) {
+      const ld = path.join(dir, 'Login Data');
+      const lda = path.join(dir, 'Login Data For Account');
+      const ls = path.join(dir, 'Local State');
+      const loginDataPaths = [ld, lda].filter(p => fs.existsSync(p));
+      const hasPasswords = loginDataPaths.length > 0 && fs.existsSync(ls);
+      if (fs.existsSync(bm) || fs.existsSync(hi) || hasPasswords) {
         pushSource({
           id: opaqueId(def.browserId),
           browserId: def.browserId,
@@ -1451,15 +1641,23 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
           kind: 'chromium',
           priority: def.priority,
           diaEncryptedNotice: false,
-          capabilities: { spaces: fs.existsSync(bm), favorites: fs.existsSync(bm), folders: fs.existsSync(bm), openTabs: false, history: fs.existsSync(hi), passwords: false },
-          _internalPaths: { bookmarksPath: fs.existsSync(bm) ? bm : '', historyPath: fs.existsSync(hi) ? hi : '', color: def.color, iconPath: '', exePath }
+          capabilities: { spaces: fs.existsSync(bm), favorites: fs.existsSync(bm), folders: fs.existsSync(bm), openTabs: false, history: fs.existsSync(hi), passwords: hasPasswords },
+          _internalPaths: {
+            bookmarksPath: fs.existsSync(bm) ? bm : '',
+            historyPath: fs.existsSync(hi) ? hi : '',
+            loginDataPaths: hasPasswords ? loginDataPaths : [],
+            localStatePath: hasPasswords ? ls : '',
+            color: def.color,
+            iconPath: '',
+            exePath
+          }
         }, `${def.browserId}:${dir}`);
       }
       return;
     }
 
     for (const prof of scanChromiumProfiles(dir)) {
-      if (!prof.hasBookmarks && !prof.hasHistory) continue;
+      if (!prof.hasBookmarks && !prof.hasHistory && !prof.hasPasswords) continue;
       pushSource({
         id: opaqueId(def.browserId),
         browserId: def.browserId,
@@ -1468,8 +1666,16 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
         kind: 'chromium',
         priority: def.priority,
         diaEncryptedNotice: false,
-        capabilities: { spaces: prof.hasBookmarks, favorites: prof.hasBookmarks, folders: prof.hasBookmarks, openTabs: false, history: prof.hasHistory, passwords: false },
-        _internalPaths: { bookmarksPath: prof.hasBookmarks ? prof.bookmarksPath : '', historyPath: prof.hasHistory ? prof.historyPath : '', color: def.color, iconPath: '', exePath }
+        capabilities: { spaces: prof.hasBookmarks, favorites: prof.hasBookmarks, folders: prof.hasBookmarks, openTabs: false, history: prof.hasHistory, passwords: Boolean(prof.hasPasswords) },
+        _internalPaths: {
+          bookmarksPath: prof.hasBookmarks ? prof.bookmarksPath : '',
+          historyPath: prof.hasHistory ? prof.historyPath : '',
+          loginDataPaths: prof.hasPasswords ? prof.loginDataPaths : [],
+          localStatePath: prof.hasPasswords ? prof.localStatePath : '',
+          color: def.color,
+          iconPath: '',
+          exePath
+        }
       }, `${def.browserId}:${prof.profileDir}`);
     }
   };
@@ -1518,7 +1724,7 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
 // =============================================
 // 7. UNIFIED SOURCE & FILE LOADERS
 // =============================================
-function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, includeHistory = true } = {}) {
+function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, includeHistory = true, passwordMode = 'none', unwrapKeyFn } = {}) {
   if (!source || !source._internalPaths) {
     const empty = emptyBundle();
     return { ...empty, stats: computeStats(empty), spaceList: [], diaEncryptedNotice: false };
@@ -1539,7 +1745,18 @@ function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, inclu
       hist.sort((a, b) => b.timestamp - a.timestamp);
       parsed.history = hist.slice(0, DEFAULT_HISTORY_LIMIT);
     }
+    let passwordCount = 0;
+    if ((passwordMode === 'count' || passwordMode === 'decrypt') && Array.isArray(p.loginDataPaths) && p.loginDataPaths.length && p.localStatePath) {
+      const pwdRes = readChromiumPasswordsSqlite(p.loginDataPaths, p.localStatePath, {
+        security,
+        countOnly: passwordMode === 'count',
+        unwrapKeyFn
+      });
+      if (passwordMode === 'decrypt') parsed.passwords = pwdRes.passwords;
+      passwordCount = pwdRes.count;
+    }
     parsed.stats = computeStats(parsed);
+    if (passwordMode === 'count') parsed.stats.passwords = passwordCount;
     parsed.spaceList = summarizeSpaces(parsed);
     parsed.diaEncryptedNotice = false;
     return parsed;
@@ -1559,7 +1776,18 @@ function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, inclu
     if (includeHistory && p.historyPath) {
       parsed.history = readChromiumHistorySqlite(p.historyPath, { security, limit: DEFAULT_HISTORY_LIMIT });
     }
+    let passwordCount = 0;
+    if ((passwordMode === 'count' || passwordMode === 'decrypt') && Array.isArray(p.loginDataPaths) && p.loginDataPaths.length && p.localStatePath) {
+      const pwdRes = readChromiumPasswordsSqlite(p.loginDataPaths, p.localStatePath, {
+        security,
+        countOnly: passwordMode === 'count',
+        unwrapKeyFn
+      });
+      if (passwordMode === 'decrypt') parsed.passwords = pwdRes.passwords;
+      passwordCount = pwdRes.count;
+    }
     parsed.stats = computeStats(parsed);
+    if (passwordMode === 'count') parsed.stats.passwords = passwordCount;
     parsed.spaceList = summarizeSpaces(parsed);
     parsed.diaEncryptedNotice = Boolean(p.diaEncryptedNotice && (parsed.stats.favorites + parsed.stats.pinnedTabs) === 0);
     return parsed;
@@ -1688,6 +1916,8 @@ module.exports = {
   parseNetscapeBookmarksHtml,
   parsePasswordsCsv,
   readChromiumHistorySqlite,
+  readChromiumPasswordsSqlite,
+  decryptChromiumPasswordValue,
   readFirefoxPlacesSqlite,
   readNorlBundle,
   detectInstalledBrowsers,

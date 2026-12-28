@@ -445,7 +445,16 @@ function initEventListeners() {
   // Command bar inputs
   const cmdOverlay = document.getElementById('command-bar-overlay');
   const cmdInput = document.getElementById('command-input');
-  if (cmdOverlay) cmdOverlay.addEventListener('click', e => { if (e.target === cmdOverlay) closeCommandBar(); });
+  if (cmdOverlay) {
+    let cmdBackdropDown = false;
+    cmdOverlay.addEventListener('mousedown', e => {
+      cmdBackdropDown = e.target === cmdOverlay;
+    });
+    cmdOverlay.addEventListener('click', e => {
+      if (cmdBackdropDown && e.target === cmdOverlay) closeCommandBar();
+      cmdBackdropDown = false;
+    });
+  }
   if (cmdInput) {
     cmdInput.addEventListener('keydown', handleCommandBarKeydown);
     cmdInput.addEventListener('input', handleCommandBarInput);
@@ -1201,11 +1210,28 @@ function initTopChromeListeners() {
 
   const topChrome = document.getElementById('top-chrome');
   if (topChrome) {
+    topChrome.addEventListener('pointerenter', () => { pointerInTopChrome = true; });
+    topChrome.addEventListener('pointermove', () => { pointerInTopChrome = true; });
+    topChrome.addEventListener('pointerleave', () => { pointerInTopChrome = false; });
     topChrome.addEventListener('mousedown', e => {
       if (e.button === 3 || e.button === 4) {
         e.preventDefault();
         e.stopPropagation();
+        lastMouseNavAt = performance.now();
         stepActiveSpace(e.button === 3 ? -1 : 1);
+      }
+    });
+    topChrome.addEventListener('mouseup', e => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+        lastMouseNavAt = performance.now();
+      }
+    });
+    topChrome.addEventListener('auxclick', e => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
       }
     });
     topChrome.addEventListener('contextmenu', e => {
@@ -1385,12 +1411,97 @@ function stepActiveSpace(delta) {
   return true;
 }
 
+let pointerInSidebar = false;
+let pointerInTopChrome = false;
+let hoveredSplitPanel = 'left';
+let lastMouseNavAt = 0;
+
+function handleMouseNavCommand(dir) {
+  const now = performance.now();
+  if (now - lastMouseNavAt <= 150) return;
+  lastMouseNavAt = now;
+
+  if (dir === 'back' || dir === 'forward') {
+    const align = state.settings?.sidebarAlignment || 'left';
+    if (align === 'top' ? pointerInTopChrome : (pointerInSidebar && !state.sidebarCollapsed)) {
+      stepActiveSpace(dir === 'back' ? -1 : 1);
+      return;
+    }
+    const peek = document.getElementById('peek-overlay');
+    if (peek && peek.classList.contains('show')) {
+      const pwv = document.getElementById('peek-webview');
+      if (pwv) {
+        try {
+          if (dir === 'back' && pwv.canGoBack()) pwv.goBack();
+          else if (dir === 'forward' && pwv.canGoForward()) pwv.goForward();
+        } catch {}
+      }
+      return;
+    }
+    const panel = state.splitMode ? hoveredSplitPanel : getFocusedPanel();
+    const wv = getActiveWebview(panel) || getActiveWebview(getFocusedPanel());
+    if (wv) {
+      try {
+        if (dir === 'back' && wv.canGoBack()) wv.goBack();
+        else if (dir === 'forward' && wv.canGoForward()) wv.goForward();
+      } catch {}
+    }
+    return;
+  }
+
+  if (dir === 'reload') {
+    const peek = document.getElementById('peek-overlay');
+    if (peek && peek.classList.contains('show')) {
+      const pwv = document.getElementById('peek-webview');
+      if (pwv) { try { pwv.reload(); } catch {} }
+      return;
+    }
+    const panel = state.splitMode ? hoveredSplitPanel : getFocusedPanel();
+    const wv = getActiveWebview(panel) || getActiveWebview(getFocusedPanel());
+    if (wv) { try { wv.reload(); } catch {} }
+  }
+}
+
 function setupSidebarSpaceNavigation() {
   const sidebar = document.getElementById('sidebar');
-  if (!sidebar) return;
+  const leftPanel = document.getElementById('left-panel');
+  const rightPanel = document.getElementById('right-panel');
+  if (leftPanel) {
+    leftPanel.addEventListener('pointerenter', () => { hoveredSplitPanel = 'left'; });
+    leftPanel.addEventListener('pointermove', () => { hoveredSplitPanel = 'left'; });
+  }
+  if (rightPanel) {
+    rightPanel.addEventListener('pointerenter', () => { hoveredSplitPanel = 'right'; });
+    rightPanel.addEventListener('pointermove', () => { hoveredSplitPanel = 'right'; });
+  }
 
-  let pointerInSidebar = false;
-  let lastSidebarMouseNavAt = 0;
+  // Global Mouse4/Mouse5 fallback outside sidebar / top-chrome (e.g. NTP, internal apps, modals)
+  window.addEventListener('mousedown', e => {
+    if (e.button === 3 || e.button === 4) {
+      if (e.target.closest?.('#sidebar, #top-chrome')) return;
+      e.preventDefault();
+    }
+  });
+  window.addEventListener('mouseup', e => {
+    if (e.button === 3 || e.button === 4) {
+      if (e.target.closest?.('#sidebar, #top-chrome')) return;
+      e.preventDefault();
+      handleMouseNavCommand(e.button === 3 ? 'back' : 'forward');
+    }
+  });
+  window.addEventListener('auxclick', e => {
+    if (e.button === 3 || e.button === 4) {
+      if (e.target.closest?.('#sidebar, #top-chrome')) return;
+      e.preventDefault();
+    }
+  });
+
+  // Windows WM_APPCOMMAND + guest BrowserBack/BrowserForward/before-mouse-event
+  window.api.receive('mouse-nav-command', dir => {
+    handleMouseNavCommand(dir);
+  });
+
+  if (!sidebar) return;
 
   sidebar.addEventListener('pointerenter', () => { pointerInSidebar = true; });
   sidebar.addEventListener('pointermove', () => { pointerInSidebar = true; });
@@ -1401,7 +1512,7 @@ function setupSidebarSpaceNavigation() {
     if (e.button === 3 || e.button === 4) {
       e.preventDefault();
       e.stopPropagation();
-      lastSidebarMouseNavAt = performance.now();
+      lastMouseNavAt = performance.now();
       stepActiveSpace(e.button === 3 ? -1 : 1);
     }
   });
@@ -1409,6 +1520,7 @@ function setupSidebarSpaceNavigation() {
     if (e.button === 3 || e.button === 4) {
       e.preventDefault();
       e.stopPropagation();
+      lastMouseNavAt = performance.now();
     }
   });
   sidebar.addEventListener('auxclick', e => {
@@ -1416,14 +1528,6 @@ function setupSidebarSpaceNavigation() {
       e.preventDefault();
       e.stopPropagation();
     }
-  });
-
-  // Windows WM_APPCOMMAND fallback when driver sends app-command instead of MouseEvent button 3/4
-  window.api.receive('mouse-nav-command', dir => {
-    if (!pointerInSidebar || state.sidebarCollapsed) return;
-    if (performance.now() - lastSidebarMouseNavAt <= 120) return;
-    lastSidebarMouseNavAt = performance.now();
-    stepActiveSpace(dir === 'back' ? -1 : 1);
   });
 
   // Touchpad 2-finger horizontal swipe with inertia lock (1 gesture = 1 space step)

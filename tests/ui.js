@@ -4043,6 +4043,93 @@ app.whenReady().then(async () => {
     topbarHasDownload: true, topbarHasOpenFolder: false
   });
 
+  // Mouse extra buttons (Mouse4/Mouse5 / WM_APPCOMMAND) navigate active webview and dedupe within 150ms
+  const mouseNavCheck = await run(`(async () => {
+    const t = createNewTab('https://example.org/', false, state.activeSpace, 'Nav');
+    selectTab(t.id);
+    await new Promise(r => setTimeout(r, 40));
+    const wv = getActiveWebview('left');
+    const calls = [];
+    const origCanBack = wv.canGoBack;
+    const origCanFwd = wv.canGoForward;
+    const origBack = wv.goBack;
+    const origFwd = wv.goForward;
+    const origReload = wv.reload;
+    wv.canGoBack = () => true;
+    wv.canGoForward = () => true;
+    wv.goBack = () => calls.push('back');
+    wv.goForward = () => calls.push('forward');
+    wv.reload = () => calls.push('reload');
+    pointerInSidebar = false;
+    pointerInTopChrome = false;
+    lastMouseNavAt = 0;
+    handleMouseNavCommand('back');
+    handleMouseNavCommand('back'); // deduped
+    await new Promise(r => setTimeout(r, 175));
+    handleMouseNavCommand('forward');
+    await new Promise(r => setTimeout(r, 175));
+    handleMouseNavCommand('reload');
+    wv.canGoBack = origCanBack;
+    wv.canGoForward = origCanFwd;
+    wv.goBack = origBack;
+    wv.goForward = origFwd;
+    wv.reload = origReload;
+    closeTab(t.id);
+    return calls;
+  })()`);
+  assert.deepEqual(mouseNavCheck, ['back', 'forward', 'reload']);
+
+  // Command bar: instant open, left-anchored long URL, native text selection, smart engine badge, drag-out safety
+  const cmdBarUxCheck = await run(`(async () => {
+    const longUrl = 'https://example.org/very/long/path/edit/new?fromDefault=Zfd3qheQrOFr2FTao7ABCDEF1234567890';
+    const t = createNewTab(longUrl, false, state.activeSpace, 'Long URL');
+    selectTab(t.id);
+    await new Promise(r => setTimeout(r, 40));
+    openCommandBar(true);
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const ov = document.getElementById('command-bar-overlay');
+    const inp = document.getElementById('command-input');
+    const badge = document.getElementById('engine-badge');
+
+    const userSelect = getComputedStyle(inp).userSelect;
+    const selStart = inp.selectionStart;
+    const selEnd = inp.selectionEnd;
+    const scrollLeft = inp.scrollLeft;
+    const badgeHiddenForUrl = badge.classList.contains('hidden');
+    const resultCount = document.querySelectorAll('#command-results .result-item').length;
+
+    // Drag selection starting inside input and releasing on overlay must NOT close command bar
+    inp.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    ov.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const stayedOpenOnDragOut = ov.classList.contains('show');
+
+    // Switching to search query brings back engine badge
+    inp.value = 'meteo paris';
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    const badgeShownForSearch = !badge.classList.contains('hidden');
+
+    closeCommandBar();
+    closeTab(t.id);
+    return {
+      userSelect,
+      allSelected: selStart === 0 && selEnd === longUrl.length,
+      scrollLeft,
+      badgeHiddenForUrl,
+      resultCountOk: resultCount <= 9,
+      stayedOpenOnDragOut,
+      badgeShownForSearch
+    };
+  })()`);
+  assert.deepEqual(cmdBarUxCheck, {
+    userSelect: 'text',
+    allSelected: true,
+    scrollLeft: 0,
+    badgeHiddenForUrl: true,
+    resultCountOk: true,
+    stayedOpenOnDragOut: true,
+    badgeShownForSearch: true
+  });
+
   assert.deepEqual(errors,[]);
   console.log('Smoke tests passed');
   app.exit(0);

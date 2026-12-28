@@ -102,6 +102,7 @@ function renderImportSourcesList() {
     if (src.diaEncryptedNotice) caps.push('Favoris chiffrés');
     else if (src.capabilities?.spaces && src.browserId === 'arc') caps.push('Espaces');
     else if (src.capabilities?.history) caps.push('Historique');
+    if (src.capabilities?.passwords) caps.push('Mots de passe');
     sub.textContent = caps.join(' · ') || 'Profil détecté';
     text.append(titleRow, sub);
 

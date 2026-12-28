@@ -1704,6 +1704,24 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
         return;
       }
 
+      if (!input.control && !input.alt && !input.meta && !input.isAutoRepeat) {
+        if (rawKey === 'BrowserBack') {
+          event.preventDefault();
+          host.send('mouse-nav-command', 'back');
+          return;
+        }
+        if (rawKey === 'BrowserForward') {
+          event.preventDefault();
+          host.send('mouse-nav-command', 'forward');
+          return;
+        }
+        if (rawKey === 'BrowserRefresh') {
+          event.preventDefault();
+          host.send('mouse-nav-command', 'reload');
+          return;
+        }
+      }
+
       if (rawKey === 'F12' && !input.control && !input.alt && !input.meta) {
         event.preventDefault();
         if (!input.isAutoRepeat) host.send('page-shortcut', {key: 'devtools', id: page.id});
@@ -1763,6 +1781,11 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
           const zoomAction = rawKey === '0' ? 'zoom-reset' : rawKey === '-' ? 'zoom-out' : 'zoom-in';
           host.send('page-shortcut', {key: zoomAction, id: page.id});
         }
+      }
+    });
+    page.on('before-mouse-event', (_event, mouse) => {
+      if (mouse && mouse.type === 'mouseUp' && (mouse.button === 'back' || mouse.button === 'forward')) {
+        host.send('mouse-nav-command', mouse.button);
       }
     });
   });

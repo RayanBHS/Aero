@@ -1456,9 +1456,10 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 
   mainWindow.on('app-command', (_e, cmd) => {
-    if ((cmd === 'browser-backward' || cmd === 'browser-forward') && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('mouse-nav-command', cmd === 'browser-backward' ? 'back' : 'forward');
-    }
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (cmd === 'browser-backward') mainWindow.webContents.send('mouse-nav-command', 'back');
+    else if (cmd === 'browser-forward') mainWindow.webContents.send('mouse-nav-command', 'forward');
+    else if (cmd === 'browser-refresh') mainWindow.webContents.send('mouse-nav-command', 'reload');
   });
 
   mainWindow.on('system-context-menu', event => {
@@ -1575,9 +1576,10 @@ function createSecondaryBrowserWindow(initialUrl = '') {
     });
   });
   win.on('app-command', (_e, cmd) => {
-    if ((cmd === 'browser-backward' || cmd === 'browser-forward') && !win.isDestroyed()) {
-      win.webContents.send('mouse-nav-command', cmd === 'browser-backward' ? 'back' : 'forward');
-    }
+    if (win.isDestroyed()) return;
+    if (cmd === 'browser-backward') win.webContents.send('mouse-nav-command', 'back');
+    else if (cmd === 'browser-forward') win.webContents.send('mouse-nav-command', 'forward');
+    else if (cmd === 'browser-refresh') win.webContents.send('mouse-nav-command', 'reload');
   });
   const query = { secondary: '1' };
   if (typeof initialUrl === 'string' && security.webURL(initialUrl)) query.url = initialUrl;
@@ -1653,6 +1655,19 @@ function createLittleArcWindow(targetUrl = 'https://www.google.com') {
       mainWindow.focus();
     }
     return { action: 'deny' };
+  });
+  littleArcWindow.on('app-command', (_e, cmd) => {
+    if (!littleArcWindow || littleArcWindow.isDestroyed()) return;
+    const wc = littleArcWindow.webContents;
+    try {
+      if (cmd === 'browser-backward') {
+        if (wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack()) wc.goBack();
+      } else if (cmd === 'browser-forward') {
+        if (wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward()) wc.goForward();
+      } else if (cmd === 'browser-refresh') {
+        wc.reload();
+      }
+    } catch {}
   });
   const menu = Menu.buildFromTemplate([
     {
@@ -5147,7 +5162,8 @@ ipcMain.handle('import-preview-source', (_event, data) => {
     const bundle = browserImporter.loadSourceBundle(src, {
       security,
       rootFoldersAsSpaces: Boolean(data.rootFoldersAsSpaces),
-      includeHistory: true
+      includeHistory: true,
+      passwordMode: 'count'
     });
     return buildImportPreviewResponse({
       sourceId: src.id,
@@ -5211,7 +5227,8 @@ ipcMain.handle('import-execute', (_event, data) => {
     bundle = browserImporter.loadSourceBundle(src, {
       security,
       rootFoldersAsSpaces: Boolean(opts.rootFoldersAsSpaces),
-      includeHistory: opts.history !== false
+      includeHistory: opts.history !== false,
+      passwordMode: opts.passwords ? 'decrypt' : 'none'
     });
   } else if (data.fileToken) {
     const rec = pickedImportFiles.get(data.fileToken);

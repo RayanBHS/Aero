@@ -1624,3 +1624,105 @@ test('L’installateur NSIS lance le splash PowerShell sans fenêtre console ni 
   assert.ok(ps1.includes('ShowInTaskbar="False"'), 'installer-splash.ps1 doit masquer le splash dans la barre des tâches');
   assert.ok(ps1.includes('$window.Icon'), 'installer-splash.ps1 doit définir $window.Icon');
 });
+
+test('browser-importer lit et déchiffre Login Data Chromium/Arc (v10 AES-256-GCM, ignore v20 et blacklistés)', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const crypto = require('node:crypto');
+  const { DatabaseSync } = require('node:sqlite');
+  const importer = require('../browser-importer');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-pwd-test-'));
+  try {
+    const masterKey = crypto.randomBytes(32);
+    const localStatePath = path.join(tmpDir, 'Local State');
+    const dpapiFake = Buffer.concat([Buffer.from('DPAPI', 'latin1'), Buffer.from('fake-dpapi-blob')]);
+    fs.writeFileSync(localStatePath, JSON.stringify({
+      os_crypt: { encrypted_key: dpapiFake.toString('base64') }
+    }));
+
+    const encV10 = plain => {
+      const nonce = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', masterKey, nonce);
+      const ct = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      return Buffer.concat([Buffer.from('v10', 'latin1'), nonce, ct, tag]);
+    };
+
+    const dbPath = path.join(tmpDir, 'Login Data');
+    const db = new DatabaseSync(dbPath);
+    db.exec('CREATE TABLE logins (origin_url TEXT, signon_realm TEXT, username_value TEXT, password_value BLOB, blacklisted_by_user INTEGER)');
+    const ins = db.prepare('INSERT INTO logins VALUES (?, ?, ?, ?, ?)');
+    ins.run('https://example.org/login', 'https://example.org/', 'alice@example.org', encV10('Secret!1'), 0);
+    ins.run('', 'https://www.github.com/', 'bob', encV10('GitPass!2'), 0);
+    ins.run('https://example.org/other', 'https://example.org/', 'alice@example.org', encV10('DupPass!3'), 0);
+    ins.run('https://blocked.test/', 'https://blocked.test/', 'nope', encV10('SkipMe!4'), 1);
+    ins.run('https://appbound.test/', 'https://appbound.test/', 'eve', Buffer.concat([Buffer.from('v20', 'latin1'), crypto.randomBytes(40)]), 0);
+    db.close();
+
+    let unwrapCalled = 0;
+    const unwrapKeyFn = () => { unwrapCalled++; return Buffer.from(masterKey); };
+
+    const countRes = importer.readChromiumPasswordsSqlite([dbPath], localStatePath, {
+      security: { webURL: u => /^https?:\/\//i.test(u) },
+      countOnly: true,
+      unwrapKeyFn
+    });
+    assert.equal(countRes.count, 2);
+    assert.deepEqual(countRes.passwords, []);
+    assert.equal(unwrapCalled, 0);
+
+    const decRes = importer.readChromiumPasswordsSqlite([dbPath], localStatePath, {
+      security: { webURL: u => /^https?:\/\//i.test(u) },
+      countOnly: false,
+      unwrapKeyFn
+    });
+    assert.equal(unwrapCalled, 1);
+    assert.equal(decRes.count, 2);
+    assert.deepEqual(decRes.passwords, [
+      { host: 'example.org', url: 'https://example.org/login', username: 'alice@example.org', password: 'Secret!1', note: '' },
+      { host: 'github.com', url: 'https://www.github.com/', username: 'bob', password: 'GitPass!2', note: '' }
+    ]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('page-events relaie les boutons souris supplémentaires (BrowserBack/Forward/Refresh et before-mouse-event)', () => {
+  const host = new EventEmitter();
+  host.isDestroyed = () => false;
+  host.mainFrame = { url: shellURL };
+  const sent = [];
+  host.send = (ch, payload) => sent.push([ch, payload]);
+  host.setWindowOpenHandler = () => {};
+  require('../page-events')(host, new Set(), {});
+
+  const page = new EventEmitter();
+  page.id = 88;
+  page.isDestroyed = () => false;
+  page.getURL = () => 'https://example.org/';
+  page.setWindowOpenHandler = () => {};
+  page.mainFrame = { framesInSubtree: [] };
+  host.emit('did-attach-webview', {}, page);
+
+  const mkEv = () => {
+    let prevented = false;
+    return { preventDefault: () => { prevented = true; }, get prevented() { return prevented; } };
+  };
+
+  for (const key of ['BrowserBack', 'BrowserForward', 'BrowserRefresh']) {
+    const ev = mkEv();
+    page.emit('before-input-event', ev, { type: 'keyDown', key, control: false, alt: false, meta: false, shift: false, isAutoRepeat: false });
+    assert.equal(ev.prevented, true);
+  }
+  // Ignore mouseDown (prevents double navigation), forward mouseUp back/forward
+  page.emit('before-mouse-event', mkEv(), { type: 'mouseDown', button: 'back' });
+  page.emit('before-mouse-event', mkEv(), { type: 'mouseUp', button: 'back' });
+  page.emit('before-mouse-event', mkEv(), { type: 'mouseUp', button: 'forward' });
+  page.emit('before-mouse-event', mkEv(), { type: 'mouseUp', button: 'left' });
+
+  const navCmds = sent.filter(x => x[0] === 'mouse-nav-command').map(x => x[1]);
+  assert.deepEqual(navCmds, ['back', 'forward', 'reload', 'back', 'forward']);
+  page.emit('destroyed');
+});

@@ -14,6 +14,40 @@ const ENGINE_LABELS = {
 };
 
 let cmdPreconnectTimer = null;
+const MAX_CMD_RESULTS = 9;
+const COMMAND_BAR_ACTIONS = [
+  { type: 'action', title: 'Nouvel onglet épinglé', action: 'new-pinned' },
+  { type: 'action', title: 'Nouvel onglet privé (Ctrl+Maj+N)', action: 'new-private' },
+  { type: 'action', title: 'Nouvelle fenêtre (Ctrl+N)', action: 'new-window' },
+  { type: 'action', title: 'Mode lecture', action: 'reader-mode' },
+  { type: 'action', title: 'Traduire cette page', action: 'translate-page' },
+  { type: 'action', title: 'Imprimer la page (Ctrl+P)', action: 'print-page' },
+  { type: 'action', title: 'Remplir mes coordonnées', action: 'autofill-profile' },
+  { type: 'action', title: 'Exporter une sauvegarde Aero', action: 'export-backup' },
+  { type: 'action', title: 'Ouvrir un fichier local… (Ctrl+O)', action: 'open-local-file' },
+  { type: 'action', title: 'Nouveau dossier épinglé', action: 'new-folder' },
+  { type: 'action', title: 'Nouvelle Note Aero', action: 'new-note' },
+  { type: 'action', title: 'Nouvel Easel (Tableau blanc)', action: 'new-easel' },
+  { type: 'action', title: 'Capturer une zone (Ctrl+Maj+S)', action: 'capture' },
+  { type: 'action', title: 'Ouvrir Aero IA (Ctrl+Maj+A)', action: 'open-ai' },
+  { type: 'action', title: 'Résumer cette page avec Aero IA', action: 'ai-summarize' },
+  { type: 'action', title: 'Configurer Aero IA (Clé API)', action: 'ai-settings' },
+  { type: 'action', title: 'Gestionnaire de mots de passe', action: 'passwords' },
+  { type: 'action', title: 'Personnaliser ce site (Aero Boost)', action: 'boost' },
+  { type: 'action', title: 'Ranger les onglets (Tidy Tabs)', action: 'tidy-tabs' },
+  { type: 'action', title: 'Ouvrir Little Aero (Ctrl+Alt+N)', action: 'little-arc' },
+  { type: 'action', title: 'Restaurer l’onglet fermé (Ctrl+Maj+T)', action: 'restore-tab' },
+  { type: 'action', title: 'Vider l\'historique', action: 'clear-history' },
+  { type: 'action', title: 'Paramètres', action: 'settings' }
+];
+
+function syncCommandSearchChrome(rawVal) {
+  const badge = document.getElementById('engine-badge');
+  if (!badge) return;
+  const trimmed = String(rawVal || '').trim();
+  const hideEngine = Boolean(trimmed && isInputUrl(trimmed));
+  badge.classList.toggle('hidden', hideEngine);
+}
 
 function openCommandBar(editAddress = false) {
   const ov = document.getElementById('command-bar-overlay');
@@ -21,16 +55,25 @@ function openCommandBar(editAddress = false) {
   if (!ov || !inp) return;
   editingAddress = editAddress === true;
   const current = state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]);
-  inp.value = editingAddress && current ? current.url : '';
+  const initialValue = editingAddress && current ? (current.url || '') : '';
+  inp.value = initialValue;
   ov.classList.add('show');
-  inp.focus();
-  inp.select();
+  inp.focus({ preventScroll: true });
+  try { inp.setSelectionRange(0, inp.value.length, 'backward'); } catch { inp.select(); }
+  inp.scrollLeft = 0;
+  requestAnimationFrame(() => {
+    if (document.activeElement === inp && inp.selectionStart === 0 && inp.selectionEnd === inp.value.length) {
+      inp.scrollLeft = 0;
+    }
+  });
   const badge = document.getElementById('engine-badge');
   if (badge) {
     renderEngineBadge(badge, state.settings.searchEngine || 'google');
   }
+  const trimmed = initialValue.trim();
+  syncCommandSearchChrome(trimmed);
   if (typeof preconnectSearchEngine === 'function') preconnectSearchEngine();
-  renderSuggestions(inp.value);
+  renderSuggestions(trimmed);
 }
 
 function closeCommandBar() {
@@ -39,66 +82,33 @@ function closeCommandBar() {
   editingAddress = false;
 }
 
-function handleCommandBarInput(e) { renderSuggestions(e.target.value.trim()); }
+function handleCommandBarInput(e) {
+  const q = e.target.value.trim();
+  syncCommandSearchChrome(q);
+  renderSuggestions(q);
+}
 
 function renderSuggestions(q) {
   const container = document.getElementById('command-results');
   if (!container) return;
-  container.innerHTML = '';
   selectedIndex = 0;
   filteredItems = [];
 
-  const tabs = state.tabs.map(t => ({
-    type: 'tab',
-    title: t.title,
-    url: t.url,
-    tabId: t.id,
-    space: t.space,
-    tabObj: t,
-    icon: typeof getCachedFaviconForUrl === 'function' ? getCachedFaviconForUrl(t.url, t.favicon) : t.favicon
-  }));
-  const hist = state.history.map(h => ({
-    type: 'history',
-    title: h.title,
-    url: h.url,
-    icon: typeof getCachedFaviconForUrl === 'function' ? getCachedFaviconForUrl(h.url, h.favicon) : (h.favicon || null)
-  }));
-  const actions = [
-    { type: 'action', title: 'Nouvel onglet épinglé', action: 'new-pinned' },
-    { type: 'action', title: 'Nouvel onglet privé (Ctrl+Maj+N)', action: 'new-private' },
-    { type: 'action', title: 'Nouvelle fenêtre (Ctrl+N)', action: 'new-window' },
-    { type: 'action', title: 'Mode lecture', action: 'reader-mode' },
-    { type: 'action', title: 'Traduire cette page', action: 'translate-page' },
-    { type: 'action', title: 'Imprimer la page (Ctrl+P)', action: 'print-page' },
-    { type: 'action', title: 'Remplir mes coordonnées', action: 'autofill-profile' },
-    { type: 'action', title: 'Exporter une sauvegarde Aero', action: 'export-backup' },
-    { type: 'action', title: 'Ouvrir un fichier local… (Ctrl+O)', action: 'open-local-file' },
-    { type: 'action', title: 'Nouveau dossier épinglé', action: 'new-folder' },
-    { type: 'action', title: 'Nouvelle Note Aero', action: 'new-note' },
-    { type: 'action', title: 'Nouvel Easel (Tableau blanc)', action: 'new-easel' },
-    { type: 'action', title: 'Capturer une zone (Ctrl+Maj+S)', action: 'capture' },
-    { type: 'action', title: 'Ouvrir Aero IA (Ctrl+Maj+A)', action: 'open-ai' },
-    { type: 'action', title: 'Résumer cette page avec Aero IA', action: 'ai-summarize' },
-    { type: 'action', title: 'Configurer Aero IA (Clé API)', action: 'ai-settings' },
-    { type: 'action', title: 'Gestionnaire de mots de passe', action: 'passwords' },
-    { type: 'action', title: 'Personnaliser ce site (Aero Boost)', action: 'boost' },
-    { type: 'action', title: 'Ranger les onglets (Tidy Tabs)', action: 'tidy-tabs' },
-    { type: 'action', title: 'Ouvrir Little Aero (Ctrl+Alt+N)', action: 'little-arc' },
-    { type: 'action', title: 'Restaurer l’onglet fermé (Ctrl+Maj+T)', action: 'restore-tab' },
-    { type: 'action', title: 'Vider l\'historique', action: 'clear-history' },
-    { type: 'action', title: 'Paramètres', action: 'settings' }
-  ];
-
   if (!q) {
-    filteredItems = [...tabs, ...actions, ...hist].slice(0, 9);
+    for (let i = 0; i < state.tabs.length && filteredItems.length < MAX_CMD_RESULTS; i++) {
+      const t = state.tabs[i];
+      filteredItems.push({ type: 'tab', title: t.title, url: t.url, tabId: t.id, space: t.space, tabObj: t });
+    }
+    for (let i = 0; i < COMMAND_BAR_ACTIONS.length && filteredItems.length < MAX_CMD_RESULTS; i++) {
+      filteredItems.push(COMMAND_BAR_ACTIONS[i]);
+    }
+    for (let i = 0; i < state.history.length && filteredItems.length < MAX_CMD_RESULTS; i++) {
+      const h = state.history[i];
+      filteredItems.push({ type: 'history', title: h.title, url: h.url, favicon: h.favicon || null });
+    }
   } else {
     const needle = q.toLowerCase();
-    const m = s => s.toLowerCase().includes(needle);
-    const openUrls = new Set(tabs.map(t => t.url));
-    const mt = tabs.filter(t => m(t.title) || m(t.url));
-    const ma = actions.filter(a => m(a.title));
-    const mh = hist.filter(h => (m(h.title) || m(h.url)) && !openUrls.has(h.url));
-
+    const matches = s => typeof s === 'string' && s.toLowerCase().includes(needle);
     const se = state.settings.searchEngine || 'google';
     const seName = ENGINE_LABELS[se] || se;
     let seUrl = 'https://www.google.com/search?q=';
@@ -118,34 +128,68 @@ function renderSuggestions(q) {
         }))
       : [];
 
+    for (const item of aeroMatches) {
+      if (filteredItems.length >= MAX_CMD_RESULTS) break;
+      filteredItems.push(item);
+    }
+
+    let formattedUrl = '';
     if (isInputUrl(q)) {
-      const formatted = formatUrl(q);
-      const isFile = formatted.startsWith('file://');
+      formattedUrl = formatUrl(q);
+      const isFile = formattedUrl.startsWith('file://');
       const isAeroExact = typeof resolveAerologieAddress === 'function' && Boolean(resolveAerologieAddress(q));
-      const matchingTabs = current ? mt.filter(t => !(t.tabId === current.id && t.url === formatted)) : mt;
-      filteredItems = [
-        ...aeroMatches,
-        ...(isAeroExact ? [] : [{ type: isFile ? 'file' : 'url', title: isFile ? `Ouvrir le fichier "${q}"` : (current ? `Aller à "${q}"` : `Ouvrir le lien "${q}"`), url: formatted, query: q }]),
-        ...matchingTabs,
-        ...ma,
-        ...mh
-      ];
+      if (!isAeroExact && filteredItems.length < MAX_CMD_RESULTS) {
+        filteredItems.push({
+          type: isFile ? 'file' : 'url',
+          title: isFile ? `Ouvrir le fichier "${q}"` : (current ? `Aller à "${q}"` : `Ouvrir le lien "${q}"`),
+          url: formattedUrl,
+          query: q
+        });
+      }
     } else {
-      const aiRow = (typeof isAiUnlocked === 'function' && isAiUnlocked())
-        ? [{ type: 'ai', title: `Demander à Aero IA : « ${q} »`, query: q }]
-        : [];
-      filteredItems = [
-        ...aeroMatches,
-        { type: se, title: `Rechercher "${q}" sur ${seName}`, url: seUrl + encodeURIComponent(q), query: q },
-        ...aiRow,
-        ...mt,
-        ...ma,
-        ...mh
-      ];
+      if (filteredItems.length < MAX_CMD_RESULTS) {
+        filteredItems.push({ type: se, title: `Rechercher "${q}" sur ${seName}`, url: seUrl + encodeURIComponent(q), query: q });
+      }
+      if (filteredItems.length < MAX_CMD_RESULTS && typeof isAiUnlocked === 'function' && isAiUnlocked()) {
+        filteredItems.push({ type: 'ai', title: `Demander à Aero IA : « ${q} »`, query: q });
+      }
+    }
+
+    const openUrls = new Set();
+    for (let i = 0; i < state.tabs.length; i++) {
+      const t = state.tabs[i];
+      if (t.url) openUrls.add(t.url);
+      if (filteredItems.length >= MAX_CMD_RESULTS) continue;
+      if (formattedUrl && current && t.id === current.id && t.url === formattedUrl) continue;
+      if (matches(t.title) || matches(t.url)) {
+        filteredItems.push({ type: 'tab', title: t.title, url: t.url, tabId: t.id, space: t.space, tabObj: t });
+      }
+    }
+    for (let i = 0; i < COMMAND_BAR_ACTIONS.length && filteredItems.length < MAX_CMD_RESULTS; i++) {
+      const a = COMMAND_BAR_ACTIONS[i];
+      if (matches(a.title)) filteredItems.push(a);
+    }
+    for (let i = 0; i < state.history.length && filteredItems.length < MAX_CMD_RESULTS; i++) {
+      const h = state.history[i];
+      if (!openUrls.has(h.url) && (matches(h.title) || matches(h.url))) {
+        filteredItems.push({ type: 'history', title: h.title, url: h.url, favicon: h.favicon || null });
+      }
     }
   }
 
+  // Resolve favicons ONLY for the ≤ 9 visible results
+  const frag = document.createDocumentFragment();
   filteredItems.forEach((item, i) => {
+    if (item.type === 'tab' && item.tabObj) {
+      item.icon = typeof getCachedFaviconForUrl === 'function'
+        ? getCachedFaviconForUrl(item.url, item.tabObj.favicon)
+        : item.tabObj.favicon;
+    } else if (item.type === 'history') {
+      item.icon = typeof getCachedFaviconForUrl === 'function'
+        ? getCachedFaviconForUrl(item.url, item.favicon)
+        : (item.favicon || null);
+    }
+
     const el = document.createElement('div');
     el.className = `result-item ${i === selectedIndex ? 'selected' : ''}`;
 
@@ -190,17 +234,18 @@ function renderSuggestions(q) {
 
     const text = document.createElement('div');
     text.className = 'result-text';
-    text.innerText = item.title;
+    text.textContent = item.title;
     el.appendChild(text);
 
     const badge = document.createElement('div');
     badge.className = 'result-type';
-    badge.innerText = item.type === 'tab' ? SPACES[item.space]?.name : ({history: 'Historique', action: 'Commande', url: 'Lien', file: 'Fichier', ai: 'Aero IA', aerologie: 'Aérologie'}[item.type] || item.type);
+    badge.textContent = item.type === 'tab' ? (SPACES[item.space]?.name || '') : ({history: 'Historique', action: 'Commande', url: 'Lien', file: 'Fichier', ai: 'Aero IA', aerologie: 'Aérologie'}[item.type] || item.type);
     el.appendChild(badge);
 
     el.addEventListener('click', () => execSuggestion(item));
-    container.appendChild(el);
+    frag.appendChild(el);
   });
+  container.replaceChildren(frag);
 
   if (cmdPreconnectTimer) { clearTimeout(cmdPreconnectTimer); cmdPreconnectTimer = null; }
   const topItem = filteredItems[0];
