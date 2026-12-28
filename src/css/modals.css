@@ -1393,6 +1393,121 @@ html.theme-light .ctx-danger { color: #dc2626; }
 }
 .popover-panel.show { display: flex; }
 
+/* Dedicated In-App Update Popover (Monochrome Aero × Jamal OLED) */
+.update-popover {
+  width: 300px;
+  padding: var(--fib-13);
+  gap: var(--fib-13);
+  max-height: none;
+  font-family: var(--font);
+}
+.app-shell.tabs-top .update-popover {
+  width: 300px;
+}
+.update-pop-head {
+  display: flex;
+  align-items: center;
+  gap: var(--fib-8);
+}
+.update-pop-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.update-pop-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--popup-text);
+  line-height: 1.2;
+}
+.update-pop-version {
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--popup-text-dim);
+  line-height: 1.2;
+}
+.update-pop-status {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--popup-text-muted);
+}
+.update-pop-progress,
+.settings-update-progress {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--popup-surface, rgba(255, 255, 255, 0.12));
+  overflow: hidden;
+}
+.update-pop-progress.hidden,
+.settings-update-progress.hidden {
+  display: none;
+}
+.update-pop-progress-fill,
+.settings-update-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--popup-text, #ffffff);
+  transition: width 180ms ease;
+}
+.settings-update-progress {
+  margin: 0 var(--fib-13) var(--fib-13);
+  width: calc(100% - var(--fib-13) * 2);
+  background: rgba(255, 255, 255, 0.12);
+}
+html.theme-light .settings-update-progress {
+  background: rgba(0, 0, 0, 0.1);
+}
+html.theme-light .settings-update-progress-fill {
+  background: #0b0b0e;
+}
+.update-pop-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--fib-8);
+}
+.update-pop-btn {
+  height: 30px;
+  padding: 0 var(--fib-13);
+  border: none;
+  border-radius: 999px;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: opacity 140ms ease, background 140ms ease, transform 120ms ease;
+}
+.update-pop-btn:active {
+  transform: scale(0.96);
+}
+.update-pop-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.update-pop-btn--ghost {
+  background: transparent;
+  color: var(--popup-text-muted);
+}
+.update-pop-btn--ghost:hover {
+  background: var(--popup-hover);
+  color: var(--popup-text);
+}
+.update-pop-btn--primary {
+  background: var(--popup-text);
+  color: var(--popup-bg);
+}
+.update-pop-btn--primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
 /* Unified Tools & Settings Menu Popup */
 .tools-menu-panel {
   width: 248px;

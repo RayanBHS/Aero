@@ -372,6 +372,29 @@
       </div>
     </div>
 
+    <!-- Dedicated Update Popover -->
+    <div class="popover-panel update-popover" id="update-popover" role="region" aria-label="Mise à jour Aero">
+      <div class="update-pop-head">
+        <span class="aero-mark aero-mark--sm" aria-hidden="true">
+          <img class="aero-mark__dark" src="assets/aero-logo-white.png" alt="" draggable="false">
+          <img class="aero-mark__light" src="assets/aero-logo.png" alt="" draggable="false">
+        </span>
+        <div class="update-pop-title-wrap">
+          <span class="update-pop-title">Mise à jour Aero</span>
+          <span class="update-pop-version" id="update-pop-version"></span>
+        </div>
+        <button type="button" class="popover-close" data-close="update-popover" aria-label="Fermer">&times;</button>
+      </div>
+      <p class="update-pop-status" id="update-pop-status">Aero Browser est à jour.</p>
+      <div class="update-pop-progress hidden" id="update-pop-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+        <div class="update-pop-progress-fill" id="update-pop-progress-fill"></div>
+      </div>
+      <div class="update-pop-actions">
+        <button type="button" class="update-pop-btn update-pop-btn--ghost" id="update-pop-later">Fermer</button>
+        <button type="button" class="update-pop-btn update-pop-btn--primary" id="update-pop-action">Paramètres</button>
+      </div>
+    </div>
+
     <!-- Multi-Audio Manager Popover -->
     <div class="popover-panel media-manager-panel" id="media-manager-panel" role="dialog" aria-label="Gestionnaire audio">
       <div class="media-manager-header">
@@ -2000,6 +2023,9 @@
                   <span class="reglages-ligne__valeur" id="settings-update-badge">À jour</span>
                   <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-check-updates">Vérifier</button>
                   <button type="button" class="reglages-bouton reglages-bouton--clair hidden" id="btn-install-update">Redémarrer</button>
+                </div>
+                <div class="settings-update-progress hidden" id="settings-update-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                  <div class="settings-update-progress-fill" id="settings-update-progress-fill"></div>
                 </div>
 
                 <div class="reglages-ligne setting-item">

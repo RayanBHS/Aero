@@ -3614,7 +3614,7 @@ ipcMain.handle('check-for-updates', () => checkForBrowserUpdates(true));
 ipcMain.handle('install-update', () => {
   const updater = app.isPackaged ? getAutoUpdater() : null;
   if (updater && updateState.status === 'downloaded') {
-    setImmediate(() => updater.quitAndInstall(true, true));
+    setImmediate(() => updater.quitAndInstall(false, true));
     return { installing: true };
   }
   return { installing: false };

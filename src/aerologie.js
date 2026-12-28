@@ -795,6 +795,10 @@ function mountCalculatorSurface(container, tab) {
   const inputZone = document.createElement('div');
   inputZone.className = 'fx-input-zone';
 
+  const calcFracPreview = document.createElement('div');
+  calcFracPreview.className = 'fx-natural-preview hidden';
+  calcFracPreview.setAttribute('aria-hidden', 'true');
+
   const exprInput = document.createElement('input');
   exprInput.type = 'text';
   exprInput.className = 'fx-expr-input';
@@ -809,8 +813,8 @@ function mountCalculatorSurface(container, tab) {
   resultLine.title = 'Cliquer pour insérer ou copier le résultat';
   resultLine.textContent = '';
   resultLine.addEventListener('click', () => {
-    if (!resultLine.textContent || calc.committedError) return;
-    const raw = resultLine.textContent.replace(/^=\s*/, '');
+    const raw = (resultLine.dataset.rawValue || resultLine.textContent || '').replace(/^=\s*/, '');
+    if (!raw || calc.committedError) return;
     if (exprInput.value === '') {
       insertToken(raw);
     } else if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -819,7 +823,350 @@ function mountCalculatorSurface(container, tab) {
     focusActiveInput();
   });
 
-  inputZone.append(exprInput, resultLine);
+  // --- Safe DOM vertical fraction renderer (preserves exact .textContent like "1/2") ---
+  function stripOuterParens(str) {
+    let s = str.trim();
+    while (s.length >= 2 && s[0] === '(' && s[s.length - 1] === ')') {
+      let depth = 0;
+      let wrapsAll = true;
+      for (let i = 0; i < s.length - 1; i++) {
+        if (s[i] === '(') depth++;
+        else if (s[i] === ')') depth--;
+        if (depth === 0) { wrapsAll = false; break; }
+      }
+      if (!wrapsAll) break;
+      s = s.slice(1, -1).trim();
+    }
+    return s;
+  }
+
+  function findNumStart(text, slashIdx) {
+    let i = slashIdx - 1;
+    while (i >= 0 && text[i] === ' ') i--;
+    if (i < 0) return -1;
+    if (text[i] === ')') {
+      let depth = 0;
+      for (let j = i; j >= 0; j--) {
+        if (text[j] === ')') depth++;
+        else if (text[j] === '(') {
+          depth--;
+          if (depth === 0) {
+            let k = j - 1;
+            while (k >= 0 && /[a-zA-Z√∛]/.test(text[k])) k--;
+            return k + 1;
+          }
+        }
+      }
+      return -1;
+    }
+    let j = i;
+    while (j >= 0 && /[0-9a-zA-Z.,πe√∛²³]/.test(text[j])) j--;
+    return j + 1 <= i ? j + 1 : -1;
+  }
+
+  function findDenEnd(text, slashIdx) {
+    let i = slashIdx + 1;
+    while (i < text.length && text[i] === ' ') i++;
+    if (i >= text.length) return -1;
+    if (text[i] === '(') {
+      let depth = 0;
+      for (let j = i; j < text.length; j++) {
+        if (text[j] === '(') depth++;
+        else if (text[j] === ')') {
+          depth--;
+          if (depth === 0) return j + 1;
+        }
+      }
+      return -1;
+    }
+    let j = i;
+    while (j < text.length && /[0-9a-zA-Z.,πe√∛²³]/.test(text[j])) j++;
+    if (j <= i) return -1;
+    // Keep trailing imaginary unit `i` outside denominator (e.g. √3/2i -> (√3/2)i)
+    if (j - i > 1 && text[j - 1] === 'i' && /[0-9πe²³]/.test(text[j - 2])) {
+      j--;
+    }
+    return j;
+  }
+
+  function buildMathFragment(rawText) {
+    const frag = document.createDocumentFragment();
+    const s = String(rawText ?? '');
+    if (!s.includes('/')) {
+      frag.appendChild(document.createTextNode(s));
+      return frag;
+    }
+
+    let cursor = 0;
+    let pos = 0;
+    while (pos < s.length) {
+      const slash = s.indexOf('/', pos);
+      if (slash === -1) break;
+      const numStart = findNumStart(s, slash);
+      const denEnd = findDenEnd(s, slash);
+      if (numStart >= cursor && numStart < slash && denEnd > slash + 1) {
+        if (numStart > cursor) {
+          frag.appendChild(document.createTextNode(s.slice(cursor, numStart)));
+        }
+        const numRaw = s.slice(numStart, slash).trim();
+        const denRaw = s.slice(slash + 1, denEnd).trim();
+        const fracEl = document.createElement('span');
+        fracEl.className = 'fx-frac';
+
+        const numEl = document.createElement('span');
+        numEl.className = 'fx-frac-num';
+        numEl.appendChild(buildMathFragment(stripOuterParens(numRaw)));
+
+        const barEl = document.createElement('span');
+        barEl.className = 'fx-frac-bar';
+        barEl.textContent = '/';
+
+        const denEl = document.createElement('span');
+        denEl.className = 'fx-frac-den';
+        denEl.appendChild(buildMathFragment(stripOuterParens(denRaw)));
+
+        fracEl.append(numEl, barEl, denEl);
+        frag.appendChild(fracEl);
+        cursor = denEnd;
+        pos = denEnd;
+      } else {
+        pos = slash + 1;
+      }
+    }
+    if (cursor < s.length) {
+      frag.appendChild(document.createTextNode(s.slice(cursor)));
+    }
+    return frag;
+  }
+
+  function renderMathInto(el, rawText) {
+    if (!el) return;
+    el.replaceChildren(buildMathFragment(rawText));
+  }
+
+  function updateNaturalPreview(previewEl, rawText) {
+    if (!previewEl) return;
+    const s = String(rawText || '').trim();
+    if (!s || !s.includes('/')) {
+      previewEl.classList.add('hidden');
+      previewEl.replaceChildren();
+      return;
+    }
+    previewEl.classList.remove('hidden');
+    renderMathInto(previewEl, s);
+  }
+
+  // --- Interactive Vertical Fraction Composer (shared by Calcul & Équations) ---
+  const fracComposer = document.createElement('div');
+  fracComposer.className = 'fx-frac-composer hidden';
+  fracComposer.setAttribute('role', 'group');
+  fracComposer.setAttribute('aria-label', 'Saisie de fraction');
+
+  const fracStack = document.createElement('div');
+  fracStack.className = 'fx-frac-in-stack';
+
+  const fracNumInput = document.createElement('input');
+  fracNumInput.type = 'text';
+  fracNumInput.className = 'fx-frac-in fx-frac-in-num';
+  fracNumInput.placeholder = 'Num.';
+  fracNumInput.autocomplete = 'off';
+  fracNumInput.spellcheck = false;
+  fracNumInput.setAttribute('aria-label', 'Numérateur');
+
+  const fracInBar = document.createElement('span');
+  fracInBar.className = 'fx-frac-in-bar';
+  fracInBar.setAttribute('aria-hidden', 'true');
+
+  const fracDenInput = document.createElement('input');
+  fracDenInput.type = 'text';
+  fracDenInput.className = 'fx-frac-in fx-frac-in-den';
+  fracDenInput.placeholder = 'Dén.';
+  fracDenInput.autocomplete = 'off';
+  fracDenInput.spellcheck = false;
+  fracDenInput.setAttribute('aria-label', 'Dénominateur');
+
+  fracStack.append(fracNumInput, fracInBar, fracDenInput);
+
+  const fracActions = document.createElement('div');
+  fracActions.className = 'fx-frac-composer-actions';
+
+  const fracOkBtn = document.createElement('button');
+  fracOkBtn.type = 'button';
+  fracOkBtn.className = 'fx-frac-act-btn is-ok';
+  fracOkBtn.title = 'Insérer la fraction (Entrée)';
+  fracOkBtn.setAttribute('aria-label', 'Insérer la fraction');
+  fracOkBtn.textContent = '✓';
+
+  const fracCancelBtn = document.createElement('button');
+  fracCancelBtn.type = 'button';
+  fracCancelBtn.className = 'fx-frac-act-btn is-cancel';
+  fracCancelBtn.title = 'Annuler la fraction (Échap)';
+  fracCancelBtn.setAttribute('aria-label', 'Annuler la fraction');
+  fracCancelBtn.textContent = '×';
+
+  fracActions.append(fracOkBtn, fracCancelBtn);
+  fracComposer.append(fracStack, fracActions);
+
+  let fracState = null; // { targetInput, insertPos, extractedNum, activeField }
+
+  function isFracComposerOpen() {
+    return Boolean(fracState && !fracComposer.classList.contains('hidden'));
+  }
+
+  function wrapFracOperand(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '1';
+    if (s.startsWith('(') && s.endsWith(')')) {
+      let depth = 0;
+      let wrapsAll = true;
+      for (let i = 0; i < s.length - 1; i++) {
+        if (s[i] === '(') depth++;
+        else if (s[i] === ')') depth--;
+        if (depth === 0) { wrapsAll = false; break; }
+      }
+      if (wrapsAll) return s;
+    }
+    let depth = 0;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+      else if (depth === 0 && i > 0 && /[+−\-*/^]/.test(ch)) {
+        return `(${s})`;
+      }
+    }
+    return s;
+  }
+
+  function closeFracComposerDom() {
+    fracComposer.classList.add('hidden');
+    fracNumInput.value = '';
+    fracDenInput.value = '';
+    fracState = null;
+  }
+
+  function commitFractionComposer() {
+    if (!fracState) return;
+    const { targetInput, insertPos } = fracState;
+    const rawNum = fracNumInput.value.trim();
+    const rawDen = fracDenInput.value.trim();
+    if (!rawNum && !rawDen) {
+      cancelFractionComposer();
+      return;
+    }
+    const expr = `${wrapFracOperand(rawNum || '1')}/${wrapFracOperand(rawDen || '1')}`;
+    const val = targetInput.value;
+    const pos = Math.max(0, Math.min(val.length, insertPos));
+    targetInput.value = val.slice(0, pos) + expr + val.slice(pos);
+    const nextPos = pos + expr.length;
+    closeFracComposerDom();
+    targetInput.setSelectionRange(nextPos, nextPos);
+    targetInput.focus({ preventScroll: true });
+    targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function cancelFractionComposer() {
+    if (!fracState) return;
+    const { targetInput, insertPos, extractedNum } = fracState;
+    if (extractedNum) {
+      const val = targetInput.value;
+      const pos = Math.max(0, Math.min(val.length, insertPos));
+      targetInput.value = val.slice(0, pos) + extractedNum + val.slice(pos);
+      const nextPos = pos + extractedNum.length;
+      closeFracComposerDom();
+      targetInput.setSelectionRange(nextPos, nextPos);
+    } else {
+      closeFracComposerDom();
+      const nextPos = Math.max(0, Math.min(targetInput.value.length, insertPos));
+      targetInput.setSelectionRange(nextPos, nextPos);
+    }
+    targetInput.focus({ preventScroll: true });
+    targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function openFractionComposer() {
+    if (calc.mode === 'graph') {
+      insertToken('/');
+      return;
+    }
+    if (isFracComposerOpen()) {
+      if (fracState.activeField === 'num') {
+        fracState.activeField = 'den';
+        fracDenInput.focus({ preventScroll: true });
+      } else {
+        commitFractionComposer();
+      }
+      return;
+    }
+
+    const targetInput = calc.mode === 'eq' ? eqFreeInput : exprInput;
+    const start = targetInput.selectionStart ?? targetInput.value.length;
+    const end = targetInput.selectionEnd ?? start;
+    let extractedNum = '';
+    let insertPos = start;
+
+    if (end > start) {
+      extractedNum = targetInput.value.slice(start, end);
+      targetInput.value = targetInput.value.slice(0, start) + targetInput.value.slice(end);
+      insertPos = start;
+    } else {
+      const beforeStart = findNumStart(targetInput.value, start);
+      if (beforeStart >= 0 && beforeStart < start) {
+        extractedNum = targetInput.value.slice(beforeStart, start);
+        targetInput.value = targetInput.value.slice(0, beforeStart) + targetInput.value.slice(start);
+        insertPos = beforeStart;
+      }
+    }
+
+    const host = calc.mode === 'eq' ? eqFreePane : inputZone;
+    const refNode = calc.mode === 'eq' ? eqFreeRow : exprInput;
+    host.insertBefore(fracComposer, refNode);
+    fracComposer.classList.remove('hidden');
+
+    fracNumInput.value = extractedNum;
+    fracDenInput.value = '';
+    fracState = {
+      targetInput,
+      insertPos,
+      extractedNum,
+      activeField: extractedNum ? 'den' : 'num'
+    };
+
+    const focusTarget = extractedNum ? fracDenInput : fracNumInput;
+    focusTarget.focus({ preventScroll: true });
+    focusTarget.setSelectionRange(focusTarget.value.length, focusTarget.value.length);
+    targetInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  fracNumInput.addEventListener('focus', () => { if (fracState) fracState.activeField = 'num'; });
+  fracDenInput.addEventListener('focus', () => { if (fracState) fracState.activeField = 'den'; });
+  fracNumInput.addEventListener('input', () => formatPowerNotationInput(fracNumInput));
+  fracDenInput.addEventListener('input', () => formatPowerNotationInput(fracDenInput));
+  fracNumInput.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) {
+      e.preventDefault();
+      fracDenInput.focus({ preventScroll: true });
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelFractionComposer();
+    }
+  });
+  fracDenInput.addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
+      e.preventDefault();
+      fracNumInput.focus({ preventScroll: true });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      commitFractionComposer();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelFractionComposer();
+    }
+  });
+  fracOkBtn.addEventListener('click', commitFractionComposer);
+  fracCancelBtn.addEventListener('click', cancelFractionComposer);
+
+  inputZone.append(calcFracPreview, exprInput, resultLine);
   display.append(tapeEl, inputZone);
 
   // Clicking empty display area focuses the real expression editor
@@ -976,6 +1323,10 @@ function mountCalculatorSurface(container, tab) {
   const eqFreePane = document.createElement('div');
   eqFreePane.className = 'fx-eq-pane fx-eq-free';
 
+  const eqFracPreview = document.createElement('div');
+  eqFracPreview.className = 'fx-natural-preview fx-eq-frac-preview hidden';
+  eqFracPreview.setAttribute('aria-hidden', 'true');
+
   const eqFreeRow = document.createElement('div');
   eqFreeRow.className = 'fx-eq-free-row';
 
@@ -984,7 +1335,7 @@ function mountCalculatorSurface(container, tab) {
   eqFreeInput.className = 'fx-eq-input';
   eqFreeInput.autocomplete = 'off';
   eqFreeInput.spellcheck = false;
-  eqFreeInput.placeholder = 'Ex. x^2 - 5x + 6 = 0';
+  eqFreeInput.placeholder = 'Ex. x² - 5x + 6 = 0';
   eqFreeInput.setAttribute('aria-label', 'Équation en x');
 
   const btnEqInsertEq = document.createElement('button');
@@ -1039,7 +1390,7 @@ function mountCalculatorSurface(container, tab) {
   eqFreeActions.append(btnEqPlotFree, btnEqSolveFree);
 
   eqFreeFooter.append(eqRangeWrap, eqFreeActions);
-  eqFreePane.append(eqFreeRow, eqFreeFooter);
+  eqFreePane.append(eqFracPreview, eqFreeRow, eqFreeFooter);
 
   // Polynomial pane
   const eqPolyPane = document.createElement('div');
@@ -1217,7 +1568,7 @@ function mountCalculatorSurface(container, tab) {
         ? 'Saisissez les coefficients du système puis validez avec Entrée ou Résoudre.'
         : calc.eqSubMode === 'poly'
           ? 'Saisissez les coefficients du polynôme (fractions et racines acceptées).'
-          : 'Exemples : 2x + 5 = 11 · x^2 - 5x + 6 = 0 · sin(x) = 0.5 · ln(x) = 2';
+          : 'Exemples : 2x + 5 = 11 · x² - 5x + 6 = 0 · sin(x) = 0.5 · ln(x) = 2';
       eqResultsEl.appendChild(hint);
       return;
     }
@@ -1258,7 +1609,7 @@ function mountCalculatorSurface(container, tab) {
         const val = document.createElement('span');
         val.className = 'fx-eq-card-val';
         const shown = calc.exactMode ? sol.exact : sol.decimal;
-        val.textContent = shown;
+        renderMathInto(val, shown);
         card.append(lbl, val);
         card.addEventListener('click', () => {
           if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -1315,7 +1666,7 @@ function mountCalculatorSurface(container, tab) {
     coeffs.forEach((c, i) => {
       if (Math.abs(c) < 1e-12) return;
       const p = deg - i;
-      const v = p === 0 ? '' : p === 1 ? '*x' : `*x^${p}`;
+      const v = p === 0 ? '' : p === 1 ? '*x' : p === 2 ? '*x²' : p === 3 ? '*x³' : `*x^${p}`;
       parts.push(`(${c})${v}`);
     });
     return parts.length ? parts.join(' + ') : '0';
@@ -1389,6 +1740,10 @@ function mountCalculatorSurface(container, tab) {
     scheduleGraphDraw();
   }
 
+  eqFreeInput.addEventListener('input', () => {
+    formatPowerNotationInput(eqFreeInput);
+    updateNaturalPreview(eqFracPreview, eqFreeInput.value);
+  });
   eqFreeInput.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); solveActiveEquation(); }
     if (e.key === 'Escape') { e.preventDefault(); clearAll(); }
@@ -1440,6 +1795,7 @@ function mountCalculatorSurface(container, tab) {
     btnSys2.classList.toggle('is-active', calc.eqSysSize === 2);
     btnSys3.classList.toggle('is-active', calc.eqSysSize === 3);
     btnToggleEqPad.classList.toggle('is-active', calc.eqKeypadOpen);
+    btnEqInsertEq.classList.toggle('hidden', calc.eqKeypadOpen);
   }
 
   renderPolyInputs();
@@ -1460,6 +1816,9 @@ function mountCalculatorSurface(container, tab) {
 
   // Helper: active editable input
   function getActiveInput() {
+    if (isFracComposerOpen()) {
+      return fracState.activeField === 'den' ? fracDenInput : fracNumInput;
+    }
     if (calc.mode === 'graph') {
       const inputs = graphFnList.querySelectorAll('.fx-graph-input');
       return inputs[calc.activeFnIdx] || inputs[0] || null;
@@ -1483,16 +1842,21 @@ function mountCalculatorSurface(container, tab) {
   function updateLiveResult() {
     if (calc.mode !== 'calc') return;
     const raw = exprInput.value.trim();
+    updateNaturalPreview(calcFracPreview, raw);
     if (!raw) {
       if (calc.hasCommitted) {
         if (calc.committedError) {
+          resultLine.dataset.rawValue = '';
           resultLine.textContent = calc.committedError;
           resultLine.className = 'fx-lcd-result is-error';
         } else {
-          resultLine.textContent = calc.exactMode ? calc.committedExact : calc.committedDecimal;
+          const shown = calc.exactMode ? calc.committedExact : calc.committedDecimal;
+          resultLine.dataset.rawValue = shown;
+          renderMathInto(resultLine, shown);
           resultLine.className = 'fx-lcd-result';
         }
       } else {
+        resultLine.dataset.rawValue = '';
         resultLine.textContent = '';
         resultLine.className = 'fx-lcd-result';
       }
@@ -1501,6 +1865,7 @@ function mountCalculatorSurface(container, tab) {
 
     // Bare single numeric literal -> keep result clean (no redundant "= 5" while typing "5")
     if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
+      resultLine.dataset.rawValue = '';
       resultLine.textContent = '';
       resultLine.className = 'fx-lcd-result';
       return;
@@ -1512,13 +1877,36 @@ function mountCalculatorSurface(container, tab) {
       mem: calc.mem
     });
     if (res.ok && Number.isFinite(res.value)) {
-      resultLine.textContent = `= ${calc.exactMode ? res.exact : res.decimal}`;
+      const shown = calc.exactMode ? res.exact : res.decimal;
+      resultLine.dataset.rawValue = shown;
+      renderMathInto(resultLine, `= ${shown}`);
       resultLine.className = 'fx-lcd-result is-preview';
     } else {
       // Never spam red error or bogus 0 while expression is incomplete
+      resultLine.dataset.rawValue = '';
       resultLine.textContent = '';
       resultLine.className = 'fx-lcd-result';
     }
+  }
+
+  function formatPowerText(raw) {
+    return String(raw || '')
+      .replace(/²(\d)/g, '^2$1')
+      .replace(/³(\d)/g, '^3$1')
+      .replace(/\^2(?!\d)/g, '²')
+      .replace(/\^3(?!\d)/g, '³');
+  }
+
+  function formatPowerNotationInput(inp) {
+    if (!inp) return;
+    const val = inp.value;
+    const pos = inp.selectionStart ?? val.length;
+    const nextVal = formatPowerText(val);
+    if (nextVal === val) return;
+    const nextPrefix = formatPowerText(val.slice(0, pos));
+    inp.value = nextVal;
+    const nextPos = Math.min(nextVal.length, nextPrefix.length);
+    inp.setSelectionRange(nextPos, nextPos);
   }
 
   function insertToken(str) {
@@ -1545,6 +1933,7 @@ function mountCalculatorSurface(container, tab) {
     inp.value = val.slice(0, start) + str + val.slice(end);
     const nextPos = start + str.length;
     inp.setSelectionRange(nextPos, nextPos);
+    formatPowerNotationInput(inp);
     inp.focus({ preventScroll: true });
 
     if (calc.mode === 'graph') {
@@ -1586,6 +1975,10 @@ function mountCalculatorSurface(container, tab) {
   }
 
   function clearAll() {
+    if (isFracComposerOpen()) {
+      cancelFractionComposer();
+      return;
+    }
     const inp = getActiveInput();
     if (calc.mode === 'graph') {
       if (inp) inp.value = '';
@@ -1627,6 +2020,10 @@ function mountCalculatorSurface(container, tab) {
   }
 
   function evaluateNow() {
+    if (isFracComposerOpen()) {
+      commitFractionComposer();
+      return;
+    }
     if (calc.mode === 'graph') {
       drawGraph();
       return;
@@ -1713,11 +2110,30 @@ function mountCalculatorSurface(container, tab) {
 
   // --- Key Factory (in-place label swap on 2nde — zero clutter!) ---
   const swappableKeys = [];
-  function createKey({ label, secLabel = '', cls = '', onPrimary, onSecondary = null }) {
+  function buildFracKeyGlyph() {
+    const glyph = document.createElement('span');
+    glyph.className = 'fx-key-frac-glyph';
+    glyph.setAttribute('aria-hidden', 'true');
+    const topBox = document.createElement('span');
+    topBox.className = 'fx-key-frac-box';
+    const bar = document.createElement('span');
+    bar.className = 'fx-key-frac-bar';
+    const botBox = document.createElement('span');
+    botBox.className = 'fx-key-frac-box';
+    glyph.append(topBox, bar, botBox);
+    return glyph;
+  }
+  function createKey({ label, secLabel = '', cls = '', isFracGlyph = false, onPrimary, onSecondary = null }) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `fx-key ${cls}`.trim();
-    btn.textContent = label;
+    if (isFracGlyph) {
+      btn.setAttribute('aria-label', 'Fraction (numérateur sur dénominateur)');
+      btn.title = 'Insérer une fraction verticale';
+      btn.appendChild(buildFracKeyGlyph());
+    } else {
+      btn.textContent = label;
+    }
     btn.addEventListener('click', () => {
       if (calc.shift && onSecondary) {
         calc.shift = false;
@@ -1729,7 +2145,7 @@ function mountCalculatorSurface(container, tab) {
       syncUI();
     });
     if (secLabel && onSecondary) {
-      swappableKeys.push({ btn, label, secLabel });
+      swappableKeys.push({ btn, label, secLabel, isFracGlyph });
     }
     return btn;
   }
@@ -1737,9 +2153,9 @@ function mountCalculatorSurface(container, tab) {
   // Scientific 6×4 Grid (flush with 5×4 numeric grid — zero staircase!)
   const sciKeys = [
     { label: '2nde', cls: 'is-shift', onPrimary: () => { calc.shift = !calc.shift; } },
-    { label: 'a/b', secLabel: '1/x', cls: 'is-sci', onPrimary: () => insertToken('/'), onSecondary: () => insertToken('1/(') },
+    { label: '□/□', secLabel: '1/x', cls: 'is-sci is-frac-key', isFracGlyph: true, onPrimary: openFractionComposer, onSecondary: () => insertToken('1/(') },
     { label: '√□', secLabel: '∛□', cls: 'is-sci', onPrimary: () => insertToken('√('), onSecondary: () => insertToken('∛(') },
-    { label: 'x²', secLabel: 'x³', cls: 'is-sci', onPrimary: () => insertToken('^2'), onSecondary: () => insertToken('^3') },
+    { label: 'x²', secLabel: 'x³', cls: 'is-sci', onPrimary: () => insertToken('²'), onSecondary: () => insertToken('³') },
     { label: 'x^□', secLabel: 'mod', cls: 'is-sci', onPrimary: () => insertToken('^'), onSecondary: () => insertToken('mod(') },
     { label: 'log', secLabel: '10ˣ', cls: 'is-sci', onPrimary: () => insertToken('log('), onSecondary: () => insertToken('10^(') },
 
@@ -1795,10 +2211,15 @@ function mountCalculatorSurface(container, tab) {
     { label: '0', cls: 'is-num', onPrimary: () => insertToken('0') },
     { label: '.', cls: 'is-num', onPrimary: () => insertToken('.') },
     { label: '×10ˣ', cls: 'is-num is-exp', onPrimary: () => insertToken('×10^(') },
-    { label: 'Rép', cls: 'is-op is-ans', onPrimary: () => insertToken('Ans') },
+    { label: 'Rép', cls: 'is-op is-ans', onPrimary: () => insertToken(calc.mode === 'eq' ? '=' : 'Ans') },
     { label: 'EXE', cls: 'is-exe', onPrimary: evaluateNow }
   ];
-  for (const k of numKeys) numGrid.appendChild(createKey(k));
+  let ansOrEqBtn = null;
+  for (const k of numKeys) {
+    const btn = createKey(k);
+    if (k.cls.includes('is-ans')) ansOrEqBtn = btn;
+    numGrid.appendChild(btn);
+  }
 
   keypad.append(sciGrid, numGrid);
   shell.appendChild(keypad);
@@ -1838,6 +2259,7 @@ function mountCalculatorSurface(container, tab) {
 
   // --- Expression Input Keyboard Handling ---
   exprInput.addEventListener('input', () => {
+    formatPowerNotationInput(exprInput);
     calc.committedError = null;
     calc.historyCursor = -1;
     updateLiveResult();
@@ -1869,7 +2291,7 @@ function mountCalculatorSurface(container, tab) {
 
   // If user types while shell itself is focused, redirect into the real input
   const onShellKeydown = e => {
-    if (e.target === exprInput || e.target.classList?.contains('fx-graph-input') || e.target.closest?.('.fx-eq-view')) return;
+    if (e.target === exprInput || e.target.classList?.contains('fx-graph-input') || e.target.closest?.('.fx-eq-view') || e.target.closest?.('.fx-frac-composer')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Enter' || e.key === '=') { e.preventDefault(); evaluateNow(); return; }
     if (e.key === 'Escape') { e.preventDefault(); clearAll(); return; }
@@ -1907,7 +2329,7 @@ function mountCalculatorSurface(container, tab) {
       inp.type = 'text';
       inp.className = 'fx-graph-input';
       inp.value = fnObj.expr;
-      inp.placeholder = idx === 0 ? 'sin(x)' : 'x^2';
+      inp.placeholder = idx === 0 ? 'sin(x)' : 'x²';
       inp.spellcheck = false;
       inp.setAttribute('aria-label', `Fonction f${idx + 1}(x)`);
       inp.addEventListener('focus', () => {
@@ -1915,6 +2337,7 @@ function mountCalculatorSurface(container, tab) {
         graphFnList.querySelectorAll('.fx-fn-chip').forEach((c, ci) => c.classList.toggle('is-active', ci === idx));
       });
       inp.addEventListener('input', () => {
+        formatPowerNotationInput(inp);
         fnObj.expr = inp.value;
         drawGraph();
       });
@@ -2279,7 +2702,7 @@ function mountCalculatorSurface(container, tab) {
       const exBtn = document.createElement('button');
       exBtn.type = 'button';
       exBtn.className = 'fx-tape-expr';
-      exBtn.textContent = item.expr;
+      renderMathInto(exBtn, item.expr);
       exBtn.title = 'Rappeler cette expression';
       exBtn.addEventListener('click', () => {
         exprInput.value = item.expr;
@@ -2293,7 +2716,7 @@ function mountCalculatorSurface(container, tab) {
       rsBtn.type = 'button';
       rsBtn.className = 'fx-tape-res';
       const valText = calc.exactMode ? item.exact : item.decimal;
-      rsBtn.textContent = valText;
+      renderMathInto(rsBtn, valText);
       rsBtn.title = 'Insérer ce résultat';
       rsBtn.addEventListener('click', () => {
         insertToken(valText);
@@ -2323,7 +2746,17 @@ function mountCalculatorSurface(container, tab) {
     // Swap scientific labels cleanly in place when 2nde is active
     shiftBtn.classList.toggle('is-active', calc.shift);
     for (const item of swappableKeys) {
-      item.btn.textContent = calc.shift ? item.secLabel : item.label;
+      if (item.isFracGlyph) {
+        if (calc.shift) item.btn.textContent = item.secLabel;
+        else item.btn.replaceChildren(buildFracKeyGlyph());
+      } else {
+        item.btn.textContent = calc.shift ? item.secLabel : item.label;
+      }
+    }
+    if (ansOrEqBtn) {
+      const isEqMode = calc.mode === 'eq';
+      ansOrEqBtn.textContent = isEqMode ? '=' : 'Rép';
+      ansOrEqBtn.title = isEqMode ? 'Insérer le signe égal (=)' : 'Insérer le résultat précédent (Rép)';
     }
 
     display.classList.toggle('hidden', calc.mode !== 'calc');

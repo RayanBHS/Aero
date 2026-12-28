@@ -3687,10 +3687,27 @@ app.whenReady().then(async () => {
       hasReadyClass: sbBtn.classList.contains('is-ready') && topBtn.classList.contains('is-ready')
     };
 
+    // Dedicated update popover opened from #top-update-btn
+    const pop = document.getElementById('update-popover');
+    topBtn.click();
+    const popReady = {
+      shown: Boolean(pop?.classList.contains('show')),
+      version: document.getElementById('update-pop-version')?.textContent?.trim(),
+      action: document.getElementById('update-pop-action')?.textContent?.trim()
+    };
+    applyUpdateInfoToUI({ appVersion: '2.1.0', electronVersion: '45.8.2', status: 'downloading', availableVersion: '2.2.0', progress: 47 });
+    const popDownloading = {
+      status: document.getElementById('update-pop-status')?.textContent?.trim(),
+      progVisible: !document.getElementById('update-pop-progress')?.classList.contains('hidden'),
+      fillWidth: document.getElementById('update-pop-progress-fill')?.style.width
+    };
+    document.getElementById('update-pop-later')?.click();
+    const popClosed = !pop?.classList.contains('show');
+
     applyUpdateInfoToUI({ appVersion: '2.1.0', electronVersion: '45.8.2', status: 'up-to-date', progress: 0 });
     const hiddenAgain = sbBtn.classList.contains('hidden') && topBtn.classList.contains('hidden');
 
-    return { inSidebarTopRow, beforeTopActions, hiddenWhenUpToDate, availableState, downloadingState, readyState, hiddenAgain };
+    return { inSidebarTopRow, beforeTopActions, hiddenWhenUpToDate, availableState, downloadingState, readyState, popReady, popDownloading, popClosed, hiddenAgain };
   })()`);
   assert.deepEqual(updatePillCheck, {
     inSidebarTopRow: true,
@@ -3699,6 +3716,9 @@ app.whenReady().then(async () => {
     availableState: { sbVisible: true, topVisible: true, sbText: 'MàJ', topText: 'MàJ v2.2.0' },
     downloadingState: { sbText: '47%', topText: 'MàJ 47%', hasDownloadingClass: true },
     readyState: { topText: 'Mettre à jour', hasReadyClass: true },
+    popReady: { shown: true, version: 'v2.1.0 → v2.2.0', action: 'Installer et redémarrer' },
+    popDownloading: { status: 'Téléchargement en cours… 47%', progVisible: true, fillWidth: '47%' },
+    popClosed: true,
     hiddenAgain: true
   });
 
@@ -3813,17 +3833,43 @@ app.whenReady().then(async () => {
     pillActiveAfterSelect: true
   });
 
-  // Calculator Equation Solver UI (free quadratic + 2x2 linear system)
+  // Calculator Equation Solver UI (free quadratic + 2x2 linear system + '=' key + ² notation)
   const eqCheck = await run(`(async () => {
     const tCalc = createNewTab('aero:calculatrice', false, state.activeSpace, 'Calculatrice');
     selectTab(tCalc.id);
     await new Promise(r => setTimeout(r, 150));
     const host = document.querySelector('#left-panel .aerologie-surface[data-app-id="calculatrice"]');
+    const calcHasRep = Array.from(host?.querySelectorAll('.fx-key.is-ans') || []).some(b => b.textContent === 'Rép');
+
     host?.querySelector('[data-mode-btn="eq"]')?.click();
     await new Promise(r => setTimeout(r, 60));
 
+    const eqKeyBtn = host?.querySelector('.fx-keypad .fx-key.is-ans');
+    const eqHasEqKey = eqKeyBtn?.textContent === '=';
+    const inlineEqHiddenWithPad = Boolean(host?.querySelector('.fx-eq-sym-btn')?.classList.contains('hidden'));
+
     const freeInp = host?.querySelector('.fx-eq-input');
-    freeInp.value = 'x^2 - 5x + 6 = 0';
+    freeInp.value = '2x^2=1';
+    freeInp.dispatchEvent(new Event('input', { bubbles: true }));
+    const formattedSq = freeInp.value;
+
+    // Multi-digit exponent unfolds cleanly without breaking 2^20
+    freeInp.value = '2²';
+    freeInp.setSelectionRange(2, 2);
+    freeInp.value = '2²0';
+    freeInp.setSelectionRange(3, 3);
+    freeInp.dispatchEvent(new Event('input', { bubbles: true }));
+    const unfoldedExp = freeInp.value;
+
+    // Test x² keypad button directly
+    freeInp.value = 'x';
+    freeInp.setSelectionRange(1, 1);
+    freeInp.focus();
+    Array.from(host?.querySelectorAll('.fx-key') || []).find(b => b.textContent === 'x²')?.click();
+    const afterSqKey = freeInp.value;
+
+    // Solve x² - 5x + 6 = 0
+    freeInp.value = 'x² - 5x + 6 = 0';
     freeInp.dispatchEvent(new Event('input', { bubbles: true }));
     host?.querySelector('.fx-eq-free .fx-eq-solve-btn')?.click();
     const quadCards = Array.from(host?.querySelectorAll('.fx-eq-card-val') || []).map(el => el.textContent.trim());
@@ -3840,17 +3886,84 @@ app.whenReady().then(async () => {
     host?.querySelector('.fx-eq-sys .fx-eq-solve-btn')?.click();
     const sysCards = Array.from(host?.querySelectorAll('.fx-eq-card-val') || []).map(el => el.textContent.trim());
 
+    // Test vertical fraction button + composer + stacked result & eq card rendering
+    const calcModeBtn = host?.querySelector('[data-mode-btn="calc"]');
+    calcModeBtn?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const fracBtn = host?.querySelector('.fx-key.is-frac-key');
+    const hasFracGlyph = Boolean(fracBtn?.querySelector('.fx-key-frac-glyph'));
+    const calcExprInp = host?.querySelector('.fx-expr-input');
+    calcExprInp.value = '';
+    calcExprInp.focus();
+    fracBtn?.click();
+    const composerOpened = Boolean(host?.querySelector('.fx-frac-composer:not(.hidden)'));
+    const fNum = host?.querySelector('.fx-frac-in-num');
+    const fDen = host?.querySelector('.fx-frac-in-den');
+    fNum.value = '3';
+    fDen.value = '4';
+    host?.querySelector('.fx-frac-act-btn.is-ok')?.click();
+    const insertedFrac = calcExprInp.value;
+    const previewHasFrac = Boolean(
+      host?.querySelector('.fx-natural-preview:not(.hidden) .fx-frac .fx-frac-num')?.textContent === '3' &&
+      host?.querySelector('.fx-natural-preview:not(.hidden) .fx-frac .fx-frac-den')?.textContent === '4'
+    );
+    Array.from(host?.querySelectorAll('.fx-key') || []).find(b => b.textContent === 'EXE')?.click();
+    const resLine = host?.querySelector('.fx-lcd-result');
+    const resultStacked = Boolean(
+      resLine?.querySelector('.fx-frac .fx-frac-num')?.textContent === '3' &&
+      resLine?.querySelector('.fx-frac .fx-frac-den')?.textContent === '4' &&
+      resLine?.textContent === '3/4'
+    );
+
+    // Check stacked fraction inside equation solution card (2x² = 1 -> √2/2)
+    host?.querySelector('[data-mode-btn="eq"]')?.click();
+    host?.querySelector('[data-eq-sub-btn="free"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const freeInpAgain = host?.querySelector('.fx-eq-input');
+    freeInpAgain.value = '2x² = 1';
+    freeInpAgain.dispatchEvent(new Event('input', { bubbles: true }));
+    host?.querySelector('.fx-eq-free .fx-eq-solve-btn')?.click();
+    const eqCardFrac = host?.querySelectorAll('.fx-eq-card-val .fx-frac')[1];
+    const eqStacked = Boolean(
+      eqCardFrac?.querySelector('.fx-frac-num')?.textContent === '√2' &&
+      eqCardFrac?.querySelector('.fx-frac-den')?.textContent === '2'
+    );
+
     closeTab(tCalc.id);
     return {
+      calcHasRep,
+      eqHasEqKey,
+      inlineEqHiddenWithPad,
+      formattedSq,
+      unfoldedExp,
+      afterSqKey,
       quadCards,
       hasDelta1: quadMeta.includes('Δ = 1'),
-      sysCards
+      sysCards,
+      hasFracGlyph,
+      composerOpened,
+      insertedFrac,
+      previewHasFrac,
+      resultStacked,
+      eqStacked
     };
   })()`);
   assert.deepEqual(eqCheck, {
+    calcHasRep: true,
+    eqHasEqKey: true,
+    inlineEqHiddenWithPad: true,
+    formattedSq: '2x²=1',
+    unfoldedExp: '2^20',
+    afterSqKey: 'x²',
     quadCards: ['2', '3'],
     hasDelta1: true,
-    sysCards: ['3', '2']
+    sysCards: ['3', '2'],
+    hasFracGlyph: true,
+    composerOpened: true,
+    insertedFrac: '3/4',
+    previewHasFrac: true,
+    resultStacked: true,
+    eqStacked: true
   });
 
   assert.deepEqual(errors,[]);

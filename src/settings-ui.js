@@ -165,6 +165,64 @@ function applyUpdateInfoToUI(info) {
         ? `MàJ ${pct}%`
         : (info.availableVersion ? `MàJ v${info.availableVersion}` : 'Mise à jour')
   );
+
+  // Sync Settings progress bar
+  const settingsProg = document.getElementById('settings-update-progress');
+  const settingsFill = document.getElementById('settings-update-progress-fill');
+  if (settingsProg) settingsProg.classList.toggle('hidden', !isDownloading);
+  if (settingsFill) settingsFill.style.width = `${isDownloading ? Math.max(4, pct) : 0}%`;
+
+  // Sync dedicated Update Popover
+  const popVer = document.getElementById('update-pop-version');
+  const popStatus = document.getElementById('update-pop-status');
+  const popProg = document.getElementById('update-pop-progress');
+  const popFill = document.getElementById('update-pop-progress-fill');
+  const popAction = document.getElementById('update-pop-action');
+  const popLater = document.getElementById('update-pop-later');
+
+  if (popVer) {
+    if (info.appVersion && info.availableVersion) {
+      popVer.textContent = `v${info.appVersion} → v${info.availableVersion}`;
+    } else if (info.availableVersion) {
+      popVer.textContent = `v${info.availableVersion}`;
+    } else if (info.latestElectron) {
+      popVer.textContent = `Electron ${info.latestElectron}`;
+    } else if (info.appVersion) {
+      popVer.textContent = `v${info.appVersion}`;
+    } else {
+      popVer.textContent = '';
+    }
+  }
+  if (popStatus) {
+    if (isReady) {
+      popStatus.textContent = 'Prête à être installée. Aero redémarrera pour appliquer la mise à jour.';
+    } else if (isDownloading) {
+      popStatus.textContent = `Téléchargement en cours… ${pct}%`;
+    } else if (info.status === 'available') {
+      popStatus.textContent = info.isPackaged
+        ? 'Une nouvelle version d’Aero Browser est prête à être téléchargée.'
+        : 'Une nouvelle version est disponible sur GitHub Releases.';
+    } else if (info.status === 'checking') {
+      popStatus.textContent = 'Vérification des mises à jour…';
+    } else if (info.status === 'error') {
+      popStatus.textContent = info.message || 'Serveur de mise à jour injoignable.';
+    } else {
+      popStatus.textContent = 'Aero Browser est à jour.';
+    }
+  }
+  if (popProg) popProg.classList.toggle('hidden', !(isDownloading || isReady));
+  if (popFill) popFill.style.width = `${isReady ? 100 : (isDownloading ? Math.max(4, pct) : 0)}%`;
+  if (popAction) {
+    popAction.disabled = isDownloading || info.status === 'checking';
+    if (isReady) popAction.textContent = 'Installer et redémarrer';
+    else if (isDownloading) popAction.textContent = `Téléchargement ${pct}%`;
+    else if (info.status === 'available' && info.isPackaged) popAction.textContent = 'Télécharger';
+    else if (info.status === 'available') popAction.textContent = 'Voir les détails';
+    else popAction.textContent = 'Paramètres';
+  }
+  if (popLater) {
+    popLater.textContent = isReady ? 'Plus tard' : 'Fermer';
+  }
 }
 
 function renderSettingsSpacesList() {

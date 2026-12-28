@@ -391,6 +391,198 @@ html.theme-light .aerologie-surface {
 }
 
 /* =============================================
+   STACKED VERTICAL FRACTIONS & COMPOSER
+   ============================================= */
+.fx-frac {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  line-height: 1.05;
+  margin: 0 2px;
+  padding: 0 2px;
+}
+.fx-frac-num,
+.fx-frac-den {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.62em;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+.fx-frac-num {
+  padding: 0 3px 2px;
+}
+.fx-frac-den {
+  padding: 2px 3px 0;
+}
+.fx-frac-bar {
+  display: block;
+  width: 100%;
+  min-width: 12px;
+  height: 1.6px;
+  border-radius: 1px;
+  background: currentColor;
+  font-size: 0;
+  line-height: 0;
+  color: transparent;
+  overflow: hidden;
+  user-select: all;
+}
+.fx-lcd-result .fx-frac-bar {
+  height: 2.2px;
+}
+.fx-eq-card-val .fx-frac-num,
+.fx-eq-card-val .fx-frac-den {
+  font-size: 0.72em;
+}
+.fx-tape-res .fx-frac-num,
+.fx-tape-res .fx-frac-den,
+.fx-tape-expr .fx-frac-num,
+.fx-tape-expr .fx-frac-den {
+  font-size: 0.76em;
+}
+
+/* Live stacked fraction preview above input */
+.fx-natural-preview {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-height: 28px;
+  padding: 2px var(--fib-5);
+  color: var(--jam-texte-2);
+  font-family: var(--jam-police);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+}
+.fx-natural-preview.hidden {
+  display: none;
+}
+.fx-eq-frac-preview {
+  justify-content: flex-start;
+  padding: 0 var(--fib-8);
+}
+
+/* Interactive vertical fraction composer */
+.fx-frac-composer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fib-13);
+  align-self: flex-end;
+  padding: var(--fib-8) var(--fib-13);
+  border-radius: var(--jam-rayon-m);
+  background: var(--jam-surface-2);
+  flex-shrink: 0;
+}
+.fx-eq-free .fx-frac-composer {
+  align-self: flex-start;
+}
+.fx-frac-composer.hidden {
+  display: none;
+}
+.fx-frac-in-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 112px;
+}
+.fx-frac-in {
+  width: 120px;
+  height: 28px;
+  padding: 0 var(--fib-8);
+  border: 0;
+  outline: none;
+  border-radius: var(--fib-5);
+  background: var(--jam-surface-0);
+  color: var(--jam-texte);
+  font-family: var(--jam-police);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.fx-frac-in:focus {
+  background: rgb(var(--jam-encre) / 0.14);
+}
+.fx-frac-in::placeholder {
+  color: rgb(var(--jam-encre) / 0.32);
+  font-weight: 500;
+}
+.fx-frac-in-bar {
+  display: block;
+  width: 100%;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--jam-texte);
+}
+.fx-frac-composer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fib-5);
+}
+.fx-frac-act-btn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 999px;
+  font-family: var(--jam-police);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: transform var(--jam-duree-courte) ease, background var(--jam-duree-courte) ease;
+}
+.fx-frac-act-btn:active {
+  transform: scale(0.92);
+}
+.fx-frac-act-btn.is-ok {
+  background: rgb(var(--jam-encre));
+  color: rgb(var(--jam-papier));
+}
+.fx-frac-act-btn.is-cancel {
+  background: var(--jam-surface-0);
+  color: var(--jam-texte-2);
+}
+.fx-frac-act-btn.is-cancel:hover {
+  background: var(--jam-surface-3);
+  color: var(--jam-texte);
+}
+
+/* Keypad vertical fraction icon */
+.fx-key-frac-glyph {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  pointer-events: none;
+}
+.fx-key-frac-box {
+  width: 11px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  border-radius: 1.5px;
+  opacity: 0.92;
+}
+.fx-key-frac-bar {
+  width: 17px;
+  height: 1.8px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+/* =============================================
    FULL-VIEWPORT INTERACTIVE GRAPH VIEW
    ============================================= */
 .fx-lcd-graph {
