@@ -195,7 +195,28 @@ function writeAppIco(appId, iconPngDataUrl, { iconsDir, nativeImage, fallbackIco
   if (targetPath && fs.existsSync(targetPath)) {
     return targetPath;
   }
-  return fallbackIcoPath || '';
+  if (fallbackIcoPath) {
+    const unpackedPath = fallbackIcoPath.includes('app.asar' + path.sep)
+      ? fallbackIcoPath.replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep)
+      : fallbackIcoPath;
+    if (fs.existsSync(unpackedPath)) {
+      if (iconsDir) {
+        try {
+          const copied = path.join(iconsDir, 'aero-fallback.ico');
+          if (path.resolve(unpackedPath) !== path.resolve(copied)) {
+            fs.mkdirSync(iconsDir, { recursive: true });
+            fs.copyFileSync(unpackedPath, copied);
+          }
+          return copied;
+        } catch {}
+      }
+      return unpackedPath;
+    }
+    if (fs.existsSync(fallbackIcoPath)) {
+      return fallbackIcoPath;
+    }
+  }
+  return '';
 }
 
 function getShortcutPaths(appId, { appDataDir, desktopDir } = {}) {

@@ -5,10 +5,11 @@
 let activeSettingsPane = 'general';
 
 function hexToRgbString(hex) {
-  const clean = (hex || '#6366f1').replace('#', '');
-  const r = parseInt(clean.slice(0, 2), 16) || 99;
-  const g = parseInt(clean.slice(2, 4), 16) || 102;
-  const b = parseInt(clean.slice(4, 6), 16) || 241;
+  const clean = String(hex || '#6366f1').replace('#', '');
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return '99,102,241';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
   return `${r},${g},${b}`;
 }
 
@@ -36,21 +37,7 @@ function buildPillSelectors() {
   });
 }
 
-function syncSettingsVisualControls() {
-  // 1. Sync capsule pill selectors (.selecteur-pilule) with hidden <select> elements
-  document.querySelectorAll('#settings-modal .selecteur-pilule[data-pills-for]').forEach(container => {
-    const select = document.getElementById(container.dataset.pillsFor);
-    if (!select) return;
-    container.classList.toggle('is-disabled', select.disabled);
-    container.querySelectorAll('.selecteur-pilule__choix').forEach(btn => {
-      const active = btn.dataset.value === select.value;
-      btn.classList.toggle('is-actif', active);
-      btn.setAttribute('aria-pressed', String(active));
-      btn.disabled = select.disabled;
-    });
-  });
-
-  // 2. Sidebar frame color swatches & live hex readout (per active space)
+function syncThemeColorPreviewUI() {
   const activeSpace = SPACES[state.activeSpace];
   const currentHex = (activeSpace?.bgColor || state.settings.sidebarColor || '#44415a').toLowerCase();
   const hexLabel = document.getElementById('setting-sidebar-hex');
@@ -66,6 +53,24 @@ function syncSettingsVisualControls() {
     btn.classList.toggle('est-choisie', active);
     btn.classList.toggle('active', active);
   });
+}
+
+function syncSettingsVisualControls() {
+  // 1. Sync capsule pill selectors (.selecteur-pilule) with hidden <select> elements
+  document.querySelectorAll('#settings-modal .selecteur-pilule[data-pills-for]').forEach(container => {
+    const select = document.getElementById(container.dataset.pillsFor);
+    if (!select) return;
+    container.classList.toggle('is-disabled', select.disabled);
+    container.querySelectorAll('.selecteur-pilule__choix').forEach(btn => {
+      const active = btn.dataset.value === select.value;
+      btn.classList.toggle('is-actif', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.disabled = select.disabled;
+    });
+  });
+
+  // 2. Sidebar frame color swatches & live hex readout (per active space)
+  syncThemeColorPreviewUI();
 
   // 3. Aero Shield live summary line
   const shieldSummary = document.getElementById('settings-shield-summary');
@@ -291,7 +296,7 @@ function renderSettingsSpacesList() {
         state.settings.sidebarColor = space.bgColor;
         applySidebarTheme(space.bgColor);
         saveSettings();
-        syncSettingsVisualControls();
+        syncThemeColorPreviewUI();
       }
       saveSpaces();
     });
@@ -303,14 +308,23 @@ function renderSettingsSpacesList() {
     colorInput.value = space.color || '#6366f1';
     colorInput.title = 'Couleur d’accent de l’espace';
     colorInput.setAttribute('aria-label', `Couleur d’accent de ${space.name}`);
+    let spaceColorRaf = 0;
     colorInput.addEventListener('input', e => {
       space.color = e.target.value;
       space.rgb = hexToRgbString(space.color);
       const fallbackDot = emojiBtn.querySelector('.space-emoji-fallback-dot');
       if (fallbackDot) fallbackDot.style.background = space.color;
+      if (idx === state.activeSpace && !spaceColorRaf) {
+        spaceColorRaf = requestAnimationFrame(() => {
+          spaceColorRaf = 0;
+          applySpaceColor(idx);
+        });
+      }
+      saveSpaces();
+    });
+    colorInput.addEventListener('change', () => {
       renderSpaceDots();
       if (idx === state.activeSpace) applySpaceColor(idx);
-      saveSpaces();
     });
     row.appendChild(colorInput);
 
@@ -499,7 +513,7 @@ function setupSettingsUI() {
       syncSettingsVisualControls();
     });
   });
-  colorInput?.addEventListener('input', syncSettingsVisualControls);
+  colorInput?.addEventListener('input', syncThemeColorPreviewUI);
 
   // Sync toggles with dependent rows
   ['setting-tab-suspend', 'setting-archive-toggle', 'shield-toggle-input'].forEach(id => {

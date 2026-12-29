@@ -5,6 +5,10 @@ const https = require('node:https');
 const { execFile } = require('node:child_process');
 
 const MAX_CRX_BYTES = 40 * 1024 * 1024;
+const MAX_EXTRACT_ENTRIES = 4096;
+const MAX_EXTRACT_BYTES = 150 * 1024 * 1024;
+const ALLOWED_WEBSTORE_HOST_RE = /^(?:clients2\.google\.com|(?:[a-z0-9-]+\.)*(?:googleusercontent\.com|gvt1\.com|google\.com))$/i;
+const POWERSHELL_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const EXT_ID_RE = /^[a-p]{32}$/;
 
 function parseChromeWebStoreId(input) {
@@ -68,6 +72,7 @@ function downloadUrlWithRedirects(urlStr, redirectsLeft = 5) {
     let parsed;
     try { parsed = new URL(urlStr); } catch { return reject(new Error('URL invalide')); }
     if (parsed.protocol !== 'https:') return reject(new Error('Seul HTTPS est autorisé'));
+    if (!ALLOWED_WEBSTORE_HOST_RE.test(parsed.hostname)) return reject(new Error('Hôte de redirection non autorisé'));
     const req = https.get(parsed, {
       timeout: 20000,
       headers: {
@@ -129,7 +134,14 @@ function runPowerShellExtract(zipPath, destDir) {
       'New-Item -ItemType Directory -Force -Path $destRoot | Out-Null',
       '$zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)',
       'try {',
+      `  $maxEntries = ${MAX_EXTRACT_ENTRIES}`,
+      `  $maxBytes = [int64]${MAX_EXTRACT_BYTES}`,
+      '  $entryCount = 0',
+      '  $totalBytes = [int64]0',
+      '  $buffer = New-Object byte[] 65536',
       '  foreach ($entry in $zip.Entries) {',
+      '    $entryCount++',
+      '    if ($entryCount -gt $maxEntries) { throw "Trop de fichiers dans l’archive ($maxEntries max)" }',
       '    $raw = $entry.FullName',
       '    if ([string]::IsNullOrEmpty($raw)) { continue }',
       '    if ($raw.StartsWith("/") -or $raw.StartsWith("\\") -or $raw -match "^[a-zA-Z]:") { throw "Chemin ZIP interdit: $raw" }',
@@ -142,7 +154,18 @@ function runPowerShellExtract(zipPath, destDir) {
       '    }',
       '    $parent = [System.IO.Path]::GetDirectoryName($target)',
       '    if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }',
-      '    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)',
+      '    $inStream = $entry.Open()',
+      '    $outStream = [System.IO.File]::Create($target)',
+      '    try {',
+      '      while (($read = $inStream.Read($buffer, 0, $buffer.Length)) -gt 0) {',
+      '        $totalBytes += $read',
+      '        if ($totalBytes -gt $maxBytes) { throw "Archive décompressée trop volumineuse (> 150 Mo)" }',
+      '        $outStream.Write($buffer, 0, $read)',
+      '      }',
+      '    } finally {',
+      '      $outStream.Dispose()',
+      '      $inStream.Dispose()',
+      '    }',
       '  }',
       '} finally {',
       '  $zip.Dispose()',
@@ -151,7 +174,7 @@ function runPowerShellExtract(zipPath, destDir) {
 
     const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
     execFile(
-      'powershell.exe',
+      POWERSHELL_EXE,
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
       {
         env: { ...process.env, AERO_EXT_ZIP: zipPath, AERO_EXT_DEST: destDir },

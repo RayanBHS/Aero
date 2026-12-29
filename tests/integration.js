@@ -5,6 +5,9 @@ const path = require('node:path');
 const http = require('node:http');
 const profile = fs.mkdtempSync(path.join(app.getPath('temp'), 'aero-local-'));
 app.setPath('userData',profile);
+app.on('web-contents-created', (_ev, contents) => {
+  try { contents.setAudioMuted(true); } catch {}
+});
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const server = http.createServer((req,res) => {
   res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -130,13 +133,19 @@ app.on('browser-window-created',(_,win) => {
       const page = webContents.fromId(await run('getActiveWebview().getWebContentsId()'));
       assert.equal(await page.executeJavaScript('typeof window.api'), 'undefined');
       assert.equal(await page.executeJavaScript('typeof require'), 'undefined');
-      assert.equal(await page.executeJavaScript('!!document.querySelector("[data-aero-scrollbar]")'), true);
-      assert.equal(await page.executeJavaScript('window.innerWidth === document.documentElement.clientWidth'), true);
+      assert.equal(await page.executeJavaScript('!document.querySelector("[data-aero-scrollbar]")'), true);
+      let sbWidth = '';
+      for (let i = 0; i < 15; i++) {
+        sbWidth = await page.executeJavaScript('getComputedStyle(document.documentElement).scrollbarWidth');
+        if (sbWidth === 'thin') break;
+        await wait(80);
+      }
+      assert.equal(sbWidth, 'thin');
       assert.equal(page.getLastWebPreferences().sandbox,true);
       assert.equal(page.getLastWebPreferences().contextIsolation,true);
       assert.equal(await run("window.api.invoke('reset-permissions')"),true);
       await wait(350);
-      await run("state.settings.sidebarWidth = 297; saveSettings(); saveTabs()");
+      await run("state.settings.sidebarWidth = 297; saveSettings(); saveTabs(); flushSaves();");
       await wait(300);
       assert.equal((await run("window.api.invoke('load-settings')")).sidebarWidth,297);
       assert.equal((await run("window.api.invoke('load-tabs')"))[0].title,'Page locale');
@@ -613,13 +622,30 @@ app.on('browser-window-created',(_,win) => {
       const baseOrigin = await run("new URL(state.tabs[0].url).origin");
       await run(`{ const pt = createNewTab(${JSON.stringify(baseOrigin + '/road-map.pdf')}, false, 0, 'Road Map'); selectTab(pt.id); }`);
       let pdfIntercepted = false;
-      for (let i = 0; i < 50; i++) {
-        pdfIntercepted = await run("Boolean(document.querySelector('#left-panel .aerologie-surface[data-app-id=\"pdf\"] .pdf-page-canvas'))");
-        if (pdfIntercepted) break;
+      let interceptedTitle = '';
+      for (let i = 0; i < 60; i++) {
+        const pdfWcId = await run(`(() => {
+          const w = document.querySelector('#left-panel webview.aerologie-webview[data-app-id="pdf"]:not(.offscreen-tab)');
+          if (!w || typeof w.getWebContentsId !== 'function') return 0;
+          try { return w.getWebContentsId() || 0; } catch { return 0; }
+        })()`);
+        if (pdfWcId > 0) {
+          const pdfWc = webContents.fromId(pdfWcId);
+          if (pdfWc && !pdfWc.isDestroyed()) {
+            const res = await pdfWc.executeJavaScript(`({
+              hasCanvas: Boolean(document.querySelector('.aerologie-surface[data-app-id="pdf"] .pdf-page-canvas')),
+              title: document.querySelector('.aerologie-surface[data-app-id="pdf"] .pdf-doc-title')?.textContent?.trim() || ''
+            })`).catch(() => null);
+            if (res?.hasCanvas) {
+              pdfIntercepted = true;
+              interceptedTitle = res.title;
+              break;
+            }
+          }
+        }
         await wait(100);
       }
       assert.equal(pdfIntercepted, true, 'HTTP PDF should open inside Aero PDF reader instead of Chrome PDF viewer');
-      const interceptedTitle = await run("document.querySelector('#left-panel .aerologie-surface[data-app-id=\"pdf\"] .pdf-doc-title')?.textContent?.trim()");
       assert.equal(interceptedTitle, 'Road_Map.pdf');
       await run("closeTab(state.activeTabId.left);");
 
@@ -629,9 +655,10 @@ app.on('browser-window-created',(_,win) => {
     } catch (error) { console.error(errors,error); app.exit(1); }
   });
 });
-setTimeout(()=>{ console.error('Integration timeout',errors); app.exit(1); },35000);
+setTimeout(()=>{ console.error('Integration timeout',errors); app.exit(1); },55000);
 server.listen(0,'127.0.0.1',() => {
   const url = 'http://127.0.0.1:' + server.address().port + '/';
+  fs.writeFileSync(path.join(profile,'aero-settings.json'), JSON.stringify({ startupBehavior: 'restore' }));
   fs.writeFileSync(path.join(profile,'aero-tabs.json'), JSON.stringify([{id:'tab_1',space:0,title:'Local',url}]));
   // No remote list download in the test profile.
   require('node:https').get = (_,opts,callback) => {

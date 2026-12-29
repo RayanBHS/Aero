@@ -5,6 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const http = require('http');
 const https = require('https');
+const dns = require('node:dns');
+const net = require('node:net');
 
 // Performance Switches (Read settings synchronously on startup to toggle Hardware Acceleration)
 let hardwareAcceleration = true;
@@ -40,6 +42,7 @@ if (typeof app.userAgentFallback === 'string' && app.userAgentFallback) {
 
 let mainWindow;
 let littleArcWindow = null;
+let updateCheckInterval = null;
 let onMainWindowRendererReady = null;
 let pipWindow = null;
 let activePipGuestId = null;
@@ -49,6 +52,9 @@ let pipDestroyingListener = null;
 const pipHTMLPath = path.join(__dirname, 'src', 'pip.html');
 const pipHTMLUrl = pathToFileURL(pipHTMLPath).href;
 const security = require('./security');
+if (initialSettings && typeof initialSettings === 'object') {
+  initialSettings = security.clean('settings', initialSettings) || {};
+}
 const aiService = require('./ai-service');
 const winHello = require('./win-hello');
 const attachPageEvents = require('./page-events');
@@ -284,6 +290,10 @@ async function writeStoredAiKey(rawKey) {
       const enc = await safeStorageEncrypt(key);
       fs.writeFileSync(aiKeyPath, enc);
       return true;
+    }
+    if (fs.existsSync(aiKeyPath)) {
+      const existing = fs.readFileSync(aiKeyPath, 'utf8');
+      if (existing && !existing.startsWith('plain:')) return false;
     }
     fs.writeFileSync(aiKeyPath, `plain:${Buffer.from(key, 'utf8').toString('base64')}`, 'utf8');
     return true;
@@ -804,7 +814,7 @@ function syncAdBlockerForSession(ses) {
         types: ['mainFrame']
       };
   ses.webRequest.onBeforeRequest(filter, (details, callback) => {
-    if (blockActive && isBlocked(details.url)) {
+    if (blockActive && details.resourceType !== 'mainFrame' && isBlocked(details.url)) {
       let whitelisted = false;
       if (adBlockWhitelist.size > 0) {
         let pageUrl = '';
@@ -1055,13 +1065,24 @@ function attachDownloadTrackerToSession(ses) {
         url: item.getURL(),
         totalBytes: item.getTotalBytes(),
         decided: false,
-        doneState: null
+        doneState: null,
+        expireTimer: null
       };
+      entry.expireTimer = setTimeout(() => {
+        if (entry.decided) return;
+        entry.decided = true;
+        pendingPdfDownloads.delete(promptId);
+        if (!entry.doneState) {
+          try { item.cancel(); } catch {}
+        }
+        try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
+      }, 2 * 60 * 1000);
       pendingPdfDownloads.set(promptId, entry);
 
       item.once('done', (_ev, st) => {
         entry.doneState = st;
-        if (!entry.decided) {
+        if (!entry.decided && st !== 'completed') {
+          if (entry.expireTimer) clearTimeout(entry.expireTimer);
           pendingPdfDownloads.delete(promptId);
           try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
         }
@@ -1487,7 +1508,9 @@ function createWindow() {
     }
     if (app.isPackaged) {
       setTimeout(() => { if (autoUpdateEnabled) checkForBrowserUpdates(false); }, 4500);
-      setInterval(() => { if (autoUpdateEnabled) checkForBrowserUpdates(false); }, 4 * 3600 * 1000);
+      if (!updateCheckInterval) {
+        updateCheckInterval = setInterval(() => { if (autoUpdateEnabled) checkForBrowserUpdates(false); }, 4 * 3600 * 1000);
+      }
     }
   });
 
@@ -1500,6 +1523,15 @@ function createWindow() {
     }
     onMainWindowRendererReady = null;
     resolveAllPendingPermissions('deny');
+    for (const [, entry] of pendingPdfDownloads) {
+      entry.decided = true;
+      if (entry.expireTimer) clearTimeout(entry.expireTimer);
+      if (!entry.doneState) {
+        try { entry.item.cancel(); } catch {}
+      }
+      try { if (fs.existsSync(entry.tempPath)) fs.unlinkSync(entry.tempPath); } catch {}
+    }
+    pendingPdfDownloads.clear();
     destroyDevToolsView();
     closePipWindow({ notifyRenderer: false, clearGuestCss: false });
     mainWindow = null;
@@ -1540,6 +1572,7 @@ function createSecondaryBrowserWindow(options = {}) {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      webSecurity: true,
       partition: 'persist:aero-interface',
       webviewTag: true,
       preload: path.join(__dirname, 'preload.js')
@@ -1618,10 +1651,6 @@ function createSecondaryBrowserWindow(options = {}) {
 ipcMain.on('open-new-window', (_event, payload) => {
   createSecondaryBrowserWindow(payload || {});
 });
-ipcMain.handle('open-new-window', (_event, payload) => {
-  createSecondaryBrowserWindow(payload || {});
-  return { ok: true };
-});
 ipcMain.handle('search-suggestions', (_event, data) => {
   return searchSuggestions.fetchSearchSuggestions(data.query, data.engine);
 });
@@ -1673,7 +1702,16 @@ function createLittleArcWindow(targetUrl = 'https://www.google.com') {
   });
   const ses = littleArcWindow.webContents.session;
   configureGuestSession(ses);
-  littleArcWindow.webContents.setWindowOpenHandler(({url}) => {
+  const laWc = littleArcWindow.webContents;
+  guests.add(laWc);
+  laWc.once('destroyed', () => guests.delete(laWc));
+  laWc.on('will-navigate', (ev, navUrl) => {
+    if (!security.webURL(navUrl)) ev.preventDefault();
+  });
+  laWc.on('will-redirect', (ev, navUrl) => {
+    if (!security.webURL(navUrl)) ev.preventDefault();
+  });
+  laWc.setWindowOpenHandler(({url}) => {
     if (security.webURL(url) && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('open-tab', url);
       mainWindow.focus();
@@ -1813,10 +1851,19 @@ ipcMain.on('save-settings', (_event, data) => {
     if (typeof data.downloadDir === 'string') {
       customDownloadDir = (data.downloadDir && path.win32.isAbsolute(data.downloadDir)) ? data.downloadDir : '';
     }
+    const prevAiProvider = aiConfig.provider;
+    const prevAiEndpoint = String(aiConfig.endpoint || '').trim();
+    const nextAiProvider = typeof data.aiProvider === 'string' ? data.aiProvider : prevAiProvider;
+    const nextAiEndpoint = typeof data.aiEndpoint === 'string' ? data.aiEndpoint.trim() : prevAiEndpoint;
+    const hasNewAiKey = typeof data.aiApiKey === 'string' && Boolean(data.aiApiKey.trim());
+    if (!hasNewAiKey && ((nextAiEndpoint && nextAiEndpoint !== prevAiEndpoint) || (nextAiProvider === 'custom' && prevAiProvider !== 'custom'))) {
+      aiConfig.apiKey = '';
+      writeStoredAiKey('').catch(() => {});
+    }
     if (typeof data.aiProvider === 'string') aiConfig.provider = data.aiProvider;
     if (typeof data.aiEndpoint !== 'undefined') aiConfig.endpoint = data.aiEndpoint;
     if (typeof data.aiModel !== 'undefined') aiConfig.model = data.aiModel;
-    if (typeof data.aiApiKey === 'string' && data.aiApiKey.trim()) {
+    if (hasNewAiKey) {
       aiConfig.apiKey = data.aiApiKey.trim();
       writeStoredAiKey(aiConfig.apiKey).catch(() => {});
     }
@@ -1826,8 +1873,15 @@ ipcMain.on('save-settings', (_event, data) => {
     }
     if (typeof data.updateRepo === 'string') updateRepo = data.updateRepo;
     if (typeof data.passwordWinHelloEnabled === 'boolean') {
-      passwordWinHelloEnabled = data.passwordWinHelloEnabled;
-      if (!passwordWinHelloEnabled) vaultUnlockedUntil = 0;
+      const tryingToDisable = passwordWinHelloEnabled === true && data.passwordWinHelloEnabled === false;
+      const helloActive = cachedWinHelloAvailable === true;
+      if (tryingToDisable && helloActive && !isVaultUnlocked()) {
+        // Require vault unlock before disabling Windows Hello protection
+        data.passwordWinHelloEnabled = true;
+      } else {
+        passwordWinHelloEnabled = data.passwordWinHelloEnabled;
+        if (!passwordWinHelloEnabled) vaultUnlockedUntil = 0;
+      }
     }
     if (typeof data.passwordWinHelloAutofill === 'boolean') {
       passwordWinHelloAutofill = data.passwordWinHelloAutofill;
@@ -2030,6 +2084,10 @@ ipcMain.on('pdf-download-decision', (_event, data) => {
   const entry = pendingPdfDownloads.get(promptId);
   if (!entry || entry.decided) return;
   entry.decided = true;
+  if (entry.expireTimer) {
+    clearTimeout(entry.expireTimer);
+    entry.expireTimer = null;
+  }
   pendingPdfDownloads.delete(promptId);
 
   const { item, tempPath, filename, url, webContents } = entry;
@@ -2279,6 +2337,7 @@ ipcMain.handle('load-notes', async () => {
 // =============================================
 let passwordVault = [];
 let passwordVaultLoaded = false;
+let passwordVaultCorruptOrLocked = false;
 let passwordVaultLoadPromise = null;
 
 function normalizeVaultHost(raw) {
@@ -2288,13 +2347,23 @@ function normalizeVaultHost(raw) {
 const SHARED_HOST_SUFFIXES = new Set([
   'github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'pages.dev',
   'herokuapp.com', 'onrender.com', 'web.app', 'firebaseapp.com',
-  'appspot.com', 'azurewebsites.net', 'cloudfront.net', 's3.amazonaws.com'
+  'appspot.com', 'azurewebsites.net', 'cloudfront.net', 's3.amazonaws.com',
+  'workers.dev', 'fly.dev', 'railway.app', 'up.railway.app', 'supabase.co',
+  'replit.app', 'glitch.me', 'pythonanywhere.com', 'deno.dev'
 ]);
 const TWO_PART_TLDS = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'com.au', 'com.br', 'co.jp', 'co.kr',
   'com.cn', 'com.mx', 'com.tr', 'co.in', 'com.ar', 'co.za',
-  'gouv.fr', 'asso.fr', 'edu.fr', 'tm.fr'
+  'gouv.fr', 'asso.fr', 'edu.fr', 'tm.fr',
+  'co.nz', 'com.sg', 'com.hk', 'co.id', 'com.tw', 'com.my',
+  'org.au', 'net.au', 'co.il', 'com.ua'
 ]);
+
+function isPublicOrSharedSuffix(h) {
+  if (!h) return true;
+  if (SHARED_HOST_SUFFIXES.has(h) || TWO_PART_TLDS.has(h)) return true;
+  return h !== 'localhost' && !h.includes('.');
+}
 
 function registrableDomain(rawHost) {
   const h = normalizeVaultHost(rawHost);
@@ -2311,19 +2380,22 @@ function registrableDomain(rawHost) {
   return last2;
 }
 
-function hostMatchesEntry(pageUrl, entryHost) {
+function hostMatchesEntry(pageUrl, entryHost, entryUrl = '') {
   try {
     const u = new URL(pageUrl);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
     const pHost = normalizeVaultHost(u.hostname);
     const eHost = normalizeVaultHost(entryHost);
     if (!pHost || !eHost) return false;
+    // Prevent HTTPS -> HTTP downgrade autofill except for localhost or explicitly HTTP entries
+    if (u.protocol === 'http:' && pHost !== 'localhost' && pHost !== '127.0.0.1' && !/^http:\/\//i.test(entryUrl || '')) {
+      return false;
+    }
     if (pHost === eHost) return true;
     const pIsIp = /^\d+\.\d+\.\d+\.\d+$/.test(pHost);
     const eIsIp = /^\d+\.\d+\.\d+\.\d+$/.test(eHost);
     if (pIsIp || eIsIp) return false;
-    if (eHost.includes('.') && pHost.endsWith('.' + eHost)) return true;
-    if (pHost.includes('.') && eHost.endsWith('.' + pHost)) return true;
+    if (isPublicOrSharedSuffix(eHost) || isPublicOrSharedSuffix(pHost)) return false;
     const pParts = pHost.split('.').filter(Boolean);
     const eParts = eHost.split('.').filter(Boolean);
     if (pParts.length >= 2 && eParts.length >= 2) {
@@ -2345,12 +2417,18 @@ async function loadPasswordVault() {
     try {
       if (!fs.existsSync(passwordsPath)) {
         passwordVault = [];
+        passwordVaultCorruptOrLocked = false;
         passwordVaultLoaded = true;
         return passwordVault;
       }
       const raw = JSON.parse(fs.readFileSync(passwordsPath, 'utf8'));
       let jsonStr = '';
-      if (raw && raw.encrypted && typeof raw.data === 'string' && (await isSafeStorageAvailable())) {
+      if (raw && raw.encrypted === true) {
+        if (typeof raw.data !== 'string' || !(await isSafeStorageAvailable())) {
+          passwordVaultCorruptOrLocked = true;
+          console.error('Encrypted password vault cannot be unlocked: OS safeStorage unavailable');
+          return [];
+        }
         const dec = await safeStorageDecrypt(Buffer.from(raw.data, 'base64'));
         jsonStr = dec.text;
         needsReEncrypt = dec.shouldReEncrypt;
@@ -2358,13 +2436,14 @@ async function loadPasswordVault() {
         jsonStr = Buffer.from(raw.data, 'base64').toString('utf8');
       } else {
         passwordVault = [];
+        passwordVaultCorruptOrLocked = false;
         passwordVaultLoaded = true;
         return passwordVault;
       }
       const parsed = JSON.parse(jsonStr);
       if (!Array.isArray(parsed)) {
         passwordVault = [];
-        passwordVaultLoaded = true;
+        passwordVaultCorruptOrLocked = true;
         return passwordVault;
       }
       passwordVault = parsed.filter(item =>
@@ -2382,14 +2461,15 @@ async function loadPasswordVault() {
         note: typeof item.note === 'string' ? item.note.slice(0, 500) : '',
         updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : Date.now()
       }));
+      passwordVaultCorruptOrLocked = false;
       passwordVaultLoaded = true;
       if (needsReEncrypt) {
         savePasswordVault().catch(() => {});
       }
     } catch (err) {
-      console.error('Failed to load password vault:', err);
-      passwordVault = [];
-      passwordVaultLoaded = true;
+      console.error('Failed to load password vault (preserving file):', err);
+      passwordVaultCorruptOrLocked = true;
+      return [];
     } finally {
       passwordVaultLoadPromise = null;
     }
@@ -2399,6 +2479,10 @@ async function loadPasswordVault() {
 }
 
 async function savePasswordVault() {
+  if (passwordVaultCorruptOrLocked) {
+    console.error('Refusing to overwrite locked/corrupt password vault');
+    return false;
+  }
   try {
     const json = JSON.stringify(passwordVault);
     let payload;
@@ -2406,11 +2490,24 @@ async function savePasswordVault() {
       const enc = await safeStorageEncrypt(json);
       payload = { encrypted: true, data: enc.toString('base64') };
     } else {
+      if (fs.existsSync(passwordsPath)) {
+        try {
+          const existing = JSON.parse(fs.readFileSync(passwordsPath, 'utf8'));
+          if (existing && existing.encrypted === true) {
+            console.error('Refusing plaintext downgrade of encrypted password vault');
+            return false;
+          }
+        } catch {
+          return false;
+        }
+      }
       payload = { encrypted: false, data: Buffer.from(json, 'utf8').toString('base64') };
     }
     saveSnapshot(passwordsPath, payload);
+    return true;
   } catch (err) {
     console.error('Failed to save password vault:', err);
+    return false;
   }
 }
 
@@ -2446,6 +2543,9 @@ async function ensureVaultUnlocked(reason) {
   const avail = await winHello.checkWindowsHelloAvailability();
   cachedWinHelloAvailable = avail.available;
   if (!avail.available) {
+    if (avail.transientError === true) {
+      return { ok: false, status: avail.status, unlockedUntil: 0 };
+    }
     return { ok: true, status: avail.status, unavailable: true, unlockedUntil: 0 };
   }
   if (isVaultUnlocked()) {
@@ -2505,6 +2605,7 @@ ipcMain.handle('load-passwords', async () => {
 
 ipcMain.handle('save-password', async (_event, input) => {
   const vault = await loadPasswordVault();
+  if (passwordVaultCorruptOrLocked) return { ok: false, error: 'vault-unavailable', list: [] };
   const host = normalizeVaultHost(input.host);
   const username = String(input.username || '').trim().slice(0, 320);
   const password = String(input.password || '').slice(0, 1024);
@@ -2544,6 +2645,7 @@ ipcMain.handle('save-password', async (_event, input) => {
 
 ipcMain.handle('delete-password', async (_event, entryId) => {
   const vault = await loadPasswordVault();
+  if (passwordVaultCorruptOrLocked) return { ok: false, error: 'vault-unavailable', list: [] };
   passwordVault = vault.filter(item => item.id !== entryId);
   await savePasswordVault();
   return { ok: true, list: serializeVaultForRenderer(passwordVault) };
@@ -2555,12 +2657,15 @@ ipcMain.handle('fill-guest-password', async (_event, { guestId, id: entryId }) =
   if (!entry) return { ok: false, reason: 'not-found' };
   const page = findGuest(guestId);
   if (!page) return { ok: false, reason: 'no-guest' };
-  if (!hostMatchesEntry(page.getURL(), entry.host)) {
+  if (!hostMatchesEntry(page.getURL(), entry.host, entry.url)) {
     return { ok: false, reason: 'origin-mismatch' };
   }
   if (passwordWinHelloEnabled && passwordWinHelloAutofill) {
     const auth = await ensureVaultUnlocked(`Remplir le mot de passe pour ${entry.host}`);
     if (!auth.ok) return { ok: false, reason: 'win-hello-denied', status: auth.status };
+  }
+  if (page.isDestroyed() || !hostMatchesEntry(page.getURL(), entry.host, entry.url)) {
+    return { ok: false, reason: 'origin-mismatch' };
   }
   try {
     const code = `(() => {
@@ -2616,11 +2721,23 @@ ipcMain.handle('fill-guest-password', async (_event, { guestId, id: entryId }) =
     })()`;
     let filled = await page.executeJavaScriptInIsolatedWorld(1006, [{ code }]);
     if (!filled?.password && !filled?.username && page.mainFrame?.framesInSubtree) {
+      let mainOrigin = '';
+      try { mainOrigin = new URL(page.getURL()).origin; } catch {}
       for (const frame of page.mainFrame.framesInSubtree) {
         if (!frame || frame === page.mainFrame) continue;
-        if (!security.webURL(frame.url || '')) continue;
+        const fUrl = frame.url || '';
+        if (!security.webURL(fUrl) || !hostMatchesEntry(fUrl, entry.host, entry.url)) continue;
+        let sameOrigin = false;
+        try { sameOrigin = Boolean(mainOrigin && new URL(fUrl).origin === mainOrigin); } catch {}
         try {
-          const subRes = await frame.executeJavaScript(code);
+          let subRes = null;
+          if (typeof frame.executeJavaScriptInIsolatedWorld === 'function') {
+            subRes = await frame.executeJavaScriptInIsolatedWorld(1006, [{ code }]);
+          } else if (sameOrigin) {
+            subRes = await frame.executeJavaScript(code);
+          } else {
+            continue;
+          }
           if (subRes?.password || subRes?.username) {
             filled = subRes;
             break;
@@ -3371,9 +3488,60 @@ ipcMain.handle('start-zap', async (_event, id) => {
   }
 });
 
-// 5-Second Preview lightweight HTML metadata extractor
-ipcMain.handle('preview-url', (_event, targetUrl) => {
+// 5-Second Preview lightweight HTML metadata extractor (with SSRF guard)
+function isBlockedPrivateIpOrHost(rawHost) {
+  const h = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0') return true;
+  if (h.startsWith('::ffff:')) {
+    return isBlockedPrivateIpOrHost(h.slice(7));
+  }
+  const ipVer = net.isIP(h);
+  if (ipVer === 4) {
+    const parts = h.split('.').map(Number);
+    if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (ipVer === 6) {
+    if (h === '::1' || h === '::') return true;
+    if (/^(?:fe80|fe[89ab]|fc|fd)/i.test(h)) return true;
+    return false;
+  }
+  return false;
+}
+
+async function isPublicPreviewTarget(urlStr) {
+  let parsed;
+  try { parsed = new URL(urlStr); } catch { return false; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname;
+  if (isBlockedPrivateIpOrHost(host)) return false;
+  if (net.isIP(host.replace(/^\[|\]$/g, ''))) return true;
+  try {
+    const addrs = await dns.promises.lookup(host, { all: true });
+    if (!addrs.length) return false;
+    return addrs.every(a => !isBlockedPrivateIpOrHost(a.address));
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle('preview-url', async (_event, targetUrl) => {
+  if (!(await isPublicPreviewTarget(targetUrl))) {
+    return { title: 'Aperçu bloqué', summary: 'Les adresses locales ou privées ne sont pas autorisées.' };
+  }
   return new Promise(resolve => {
+    let settled = false;
+    const done = payload => {
+      if (settled) return;
+      settled = true;
+      resolve(payload);
+    };
     try {
       const parsed = new URL(targetUrl);
       const client = parsed.protocol === 'https:' ? https : http;
@@ -3386,14 +3554,14 @@ ipcMain.handle('preview-url', (_event, targetUrl) => {
           try {
             const redir = new URL(res.headers.location, targetUrl).href;
             if (security.webURL(redir)) {
-              resolve({ title: parsed.hostname, summary: `Redirige vers ${redir}` });
+              done({ title: parsed.hostname, summary: `Redirige vers ${redir}` });
               return;
             }
           } catch {}
         }
         if (res.statusCode !== 200) {
           res.resume();
-          resolve({ title: parsed.hostname, summary: `Page disponible (${res.statusCode})` });
+          done({ title: parsed.hostname, summary: `Page disponible (${res.statusCode})` });
           return;
         }
         let html = '';
@@ -3411,18 +3579,19 @@ ipcMain.handle('preview-url', (_event, targetUrl) => {
             .map(m => decode(m[1].replace(/<[^>]+>/g, ' ')))
             .filter(t => t.length > 45)
             .slice(0, 2);
-          resolve({
+          done({
             title: titleMatch ? decode(titleMatch[1].replace(/<[^>]+>/g, '')).slice(0, 140) : parsed.hostname,
             summary: (descMatch ? decode(descMatch[1]) : pMatch.join(' ')).slice(0, 360) || 'Aucun résumé disponible sur cette page.'
           });
         };
         res.on('end', finish);
         res.on('close', finish);
+        res.on('error', () => done({ title: 'Aperçu indisponible', summary: 'Impossible de joindre ce lien pour le moment.' }));
       });
-      req.on('error', () => resolve({ title: 'Aperçu indisponible', summary: 'Impossible de joindre ce lien pour le moment.' }));
-      req.on('timeout', () => { req.destroy(); resolve({ title: 'Aperçu expiré', summary: 'Le serveur met trop de temps à répondre.' }); });
+      req.on('error', () => done({ title: 'Aperçu indisponible', summary: 'Impossible de joindre ce lien pour le moment.' }));
+      req.on('timeout', () => { req.destroy(); done({ title: 'Aperçu expiré', summary: 'Le serveur met trop de temps à répondre.' }); });
     } catch {
-      resolve({ title: 'Aperçu', summary: 'Adresse non prise en charge.' });
+      done({ title: 'Aperçu', summary: 'Adresse non prise en charge.' });
     }
   });
 });
@@ -3442,13 +3611,17 @@ ipcMain.handle('save-ai-key', async (_event, { apiKey }) => {
 
 ipcMain.handle('test-ai-connection', async (_event, overrides) => {
   await ensureAiKeyHydrated();
+  const sameProvider = !overrides?.provider || overrides.provider === aiConfig.provider;
+  const sameEndpoint = typeof overrides?.endpoint !== 'string' ||
+    overrides.endpoint.trim() === String(aiConfig.endpoint || '').trim();
+  const explicitKey = (typeof overrides?.apiKey === 'string' && overrides.apiKey.trim())
+    ? overrides.apiKey.trim()
+    : '';
   const merged = {
     provider: overrides?.provider || aiConfig.provider,
     endpoint: typeof overrides?.endpoint === 'string' ? overrides.endpoint : aiConfig.endpoint,
     model: typeof overrides?.model === 'string' ? overrides.model : aiConfig.model,
-    apiKey: (typeof overrides?.apiKey === 'string' && overrides.apiKey.trim())
-      ? overrides.apiKey.trim()
-      : aiConfig.apiKey
+    apiKey: explicitKey || ((sameProvider && sameEndpoint) ? aiConfig.apiKey : '')
   };
   return await aiService.testConnection(merged);
 });
@@ -3731,6 +3904,19 @@ ipcMain.handle('open-extension-popup', async (event, { extId, x, y, mode }) => {
       }
     });
     activeExtPopupWin = pop;
+    const extOriginPrefix = `chrome-extension://${ext.id}/`;
+    pop.webContents.setWindowOpenHandler(({ url }) => {
+      if (security.webURL(url) && ownerWin && !ownerWin.isDestroyed()) {
+        ownerWin.webContents.send('open-tab', url);
+      }
+      return { action: 'deny' };
+    });
+    pop.webContents.on('will-navigate', (ev, url) => {
+      if (!String(url || '').startsWith(extOriginPrefix)) ev.preventDefault();
+    });
+    pop.webContents.on('will-redirect', (ev, url) => {
+      if (!String(url || '').startsWith(extOriginPrefix)) ev.preventDefault();
+    });
     pop.webContents.on('before-input-event', (ev, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape') {
         ev.preventDefault();
@@ -3760,7 +3946,11 @@ ipcMain.handle('install-extension-crx', async event => {
   });
   if (res.canceled || !res.filePaths[0]) return { canceled: true };
   try {
-    const rawBuf = fs.readFileSync(res.filePaths[0]);
+    const stat = await fs.promises.stat(res.filePaths[0]);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > 40 * 1024 * 1024) {
+      return { ok: false, error: 'Archive d’extension invalide ou trop volumineuse (> 40 Mo)' };
+    }
+    const rawBuf = await fs.promises.readFile(res.filePaths[0]);
     const zipBuf = extensionInstaller.stripCrxHeader(rawBuf);
     const destRoot = path.join(userDataPath, 'aero-extensions', `crx-${Date.now()}`);
     const extDir = await extensionInstaller.extractZipSafe(zipBuf, destRoot);
@@ -4294,7 +4484,10 @@ ipcMain.handle('import-aero-backup', async event => {
       boosts: security.clean('boosts', parsed.boosts || [], true) || [],
       notes: security.clean('notes', parsed.notes || [], true) || []
     };
-    delete data.settings.aiApiKey;
+    for (const k of ['aiApiKey', 'aiProvider', 'aiEndpoint', 'updateRepo', 'extensions', 'downloadDir', 'passwordWinHelloEnabled', 'passwordWinHelloAutofill']) {
+      delete data.settings[k];
+    }
+    data.boosts = data.boosts.map(b => (b && typeof b === 'object' ? { ...b, js: '' } : b));
     return { ok: true, data };
   } catch (err) {
     return { ok: false, error: err.message || 'Lecture impossible' };
@@ -4373,7 +4566,9 @@ function fetchJson(url) {
 }
 
 function applyUpdaterFeed() {
-  const targetRepo = updateRepo || DEFAULT_UPDATE_REPO;
+  const targetRepo = (app.isPackaged && process.env.AERO_ALLOW_CUSTOM_UPDATE_REPO !== '1')
+    ? DEFAULT_UPDATE_REPO
+    : (updateRepo || DEFAULT_UPDATE_REPO);
   if (!autoUpdater || !targetRepo || !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(targetRepo)) return;
   const shouldSet = targetRepo !== DEFAULT_UPDATE_REPO
     ? lastAppliedFeedRepo !== targetRepo
@@ -5239,6 +5434,7 @@ function createAerologieAppWindow(appId, { iconPng = undefined } = {}) {
   }
 
   const wc = win.webContents;
+  configureHostSession(wc.session);
   if (meta.kind === 'web') {
     attachPageEvents(wc, guests, {
       onGuestSession: configureGuestSession,
@@ -5313,7 +5509,7 @@ ipcMain.handle('launch-aerologie-window', (_event, { appId, iconPng }) => {
 
 nativeIPC.on('pwa-window-action', (event, action) => {
   const ctx = resolvePwaSender(event);
-  if (!ctx || !['minimize', 'maximize', 'close', 'open-in-aero'].includes(action)) return;
+  if (!ctx || ctx.embedded || !['minimize', 'maximize', 'close', 'open-in-aero'].includes(action)) return;
   const { appId, win } = ctx;
   if (action === 'minimize') {
     win.minimize();
@@ -5380,6 +5576,18 @@ nativeIPC.on('pwa-save-notes', (event, data) => {
 // =============================================
 const PDF_MAX_BYTES = 150 * 1024 * 1024;
 const PDF_PRINT_MAX_BYTES = 50 * 1024 * 1024;
+const UNC_OR_DEVICE_PATH_RE = /^(?:\\\\|\/\/|\\\?\\|\\\\\.\\)/;
+const authorizedPdfPaths = new Set();
+
+function normPdfAuthKey(filePath) {
+  const resolved = path.resolve(filePath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function authorizeLocalPdfPath(filePath) {
+  if (!isValidLocalPdfPath(filePath)) return;
+  authorizedPdfPaths.add(normPdfAuthKey(filePath));
+}
 
 function isValidLocalPdfPath(filePath) {
   return (
@@ -5387,6 +5595,7 @@ function isValidLocalPdfPath(filePath) {
     filePath.length > 0 &&
     filePath.length <= 1024 &&
     !/[\x00-\x1f]/.test(filePath) &&
+    !UNC_OR_DEVICE_PATH_RE.test(filePath) &&
     /\.pdf$/i.test(filePath)
   );
 }
@@ -5400,6 +5609,7 @@ async function readLocalPdfFile(filePath) {
     if (stat.size <= 0) return { ok: false, error: 'empty-file' };
     if (stat.size > PDF_MAX_BYTES) return { ok: false, error: 'file-too-large' };
     const buf = await fs.promises.readFile(resolved);
+    authorizeLocalPdfPath(resolved);
     return {
       ok: true,
       path: resolved,
@@ -5475,6 +5685,10 @@ async function printPdfDocument(payload) {
             plugins: false
           }
         });
+        const allowedPrintUrl = pathToFileURL(tempHtml).href;
+        printWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+        printWin.webContents.on('will-navigate', (ev, u) => { if (u !== allowedPrintUrl) ev.preventDefault(); });
+        printWin.webContents.on('will-redirect', (ev, u) => { if (u !== allowedPrintUrl) ev.preventDefault(); });
         const cleanup = (result) => {
           if (cleaned) return;
           cleaned = true;
@@ -5546,6 +5760,10 @@ async function printPdfDocument(payload) {
           plugins: true
         }
       });
+      const allowedPrintPdfUrl = pathToFileURL(targetPath).href;
+      printWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      printWin.webContents.on('will-navigate', (ev, u) => { if (u !== allowedPrintPdfUrl) ev.preventDefault(); });
+      printWin.webContents.on('will-redirect', (ev, u) => { if (u !== allowedPrintPdfUrl) ev.preventDefault(); });
       const cleanup = (result) => {
         if (cleaned) return;
         cleaned = true;
@@ -5854,7 +6072,9 @@ async function savePdfFileForWindow(win, payload) {
     if (!payload.saveAs && isValidLocalPdfPath(payload.filePath)) {
       const candidate = path.resolve(payload.filePath);
       const parentDir = path.dirname(candidate);
-      if (fs.existsSync(parentDir)) targetPath = candidate;
+      if (authorizedPdfPaths.has(normPdfAuthKey(candidate)) && fs.existsSync(parentDir)) {
+        targetPath = candidate;
+      }
     }
     if (!targetPath) {
       const rawName = typeof payload.defaultName === 'string' && payload.defaultName.trim()
@@ -5875,6 +6095,7 @@ async function savePdfFileForWindow(win, payload) {
     const resolved = path.resolve(targetPath);
     const outBuf = Buffer.from(payload.bytes.buffer, payload.bytes.byteOffset, payload.bytes.byteLength);
     await fs.promises.writeFile(resolved, outBuf);
+    authorizeLocalPdfPath(resolved);
     return { ok: true, path: resolved, name: path.basename(resolved), size: outBuf.length };
   } catch {
     return { ok: false, error: 'save-failed' };
@@ -6124,6 +6345,7 @@ function isValidLocalImagePath(filePath) {
     filePath.length > 0 &&
     filePath.length <= 1024 &&
     !/[\x00-\x1f]/.test(filePath) &&
+    !UNC_OR_DEVICE_PATH_RE.test(filePath) &&
     IMAGE_FILE_EXT_RE.test(filePath)
   );
 }
@@ -6254,6 +6476,8 @@ if (!gotSingleLock) {
         createAerologieAppWindow(cliApp.id);
         return;
       }
+      const cliUrl = argv.slice(1).find(arg => /^https?:\/\//i.test(arg) && security.webURL(arg));
+      const cliFileUrl = resolveCliLocalFile(argv);
       if (!mainWindow || mainWindow.isDestroyed()) {
         createWindow();
         preloadStartupData();
@@ -6261,6 +6485,16 @@ if (!gotSingleLock) {
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.show();
         mainWindow.focus();
+      }
+      const targetUrl = cliFileUrl || cliUrl || '';
+      if (targetUrl && mainWindow && !mainWindow.isDestroyed()) {
+        const sendTarget = () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('open-tab', targetUrl);
+          }
+        };
+        if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', sendTarget);
+        else sendTarget();
       }
     });
   }
@@ -6285,7 +6519,12 @@ if (!gotSingleLock) {
     if (!cliAeroApp && Array.isArray(initialSettings?.extensions) && initialSettings.extensions.length) {
       Promise.allSettled(
         initialSettings.extensions
-          .filter(dir => typeof dir === 'string' && fs.existsSync(path.join(dir, 'manifest.json')))
+          .filter(dir =>
+            typeof dir === 'string' &&
+            !UNC_OR_DEVICE_PATH_RE.test(dir) &&
+            path.isAbsolute(dir) &&
+            fs.existsSync(path.join(dir, 'manifest.json'))
+          )
           .map(dir => extStore().loadExtension(dir, { allowFileAccess: false }))
       ).catch(() => {});
     }

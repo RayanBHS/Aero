@@ -1086,17 +1086,30 @@ function attachPasswordObserver(wc, host, getGuestId = () => wc.id, hooks = {}) 
       if (mainRes) results.push(mainRes);
     } catch {}
     try {
+      let mainOrigin = '';
+      try { mainOrigin = new URL(wc.getURL() || '').origin; } catch {}
       const subtree = wc.mainFrame?.framesInSubtree || [];
       const subFrames = [];
       for (const frame of subtree) {
         if (!frame || frame === wc.mainFrame) continue;
         if (subFrames.length >= 5) break;
-        if (!webURL(frame.url || '')) continue;
+        const fUrl = frame.url || '';
+        if (!webURL(fUrl)) continue;
+        if (mainOrigin) {
+          try { if (new URL(fUrl).origin !== mainOrigin) continue; } catch { continue; }
+        } else {
+          continue;
+        }
         subFrames.push(frame);
       }
       if (subFrames.length) {
         const subResults = await Promise.all(
-          subFrames.map(frame => frame.executeJavaScript(code).catch(() => null))
+          subFrames.map(frame => {
+            if (typeof frame.executeJavaScriptInIsolatedWorld === 'function') {
+              return frame.executeJavaScriptInIsolatedWorld(PASSWORD_OBSERVER_WORLD_ID, [{ code }]).catch(() => null);
+            }
+            return frame.executeJavaScript(code).catch(() => null);
+          })
         );
         for (const r of subResults) {
           if (r) results.push(r);

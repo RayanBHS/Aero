@@ -184,7 +184,6 @@ function mountCalculatorSurface(container, tab) {
     '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
     '-': '⁻', '−': '⁻', '+': '⁺', 'x': 'ˣ', 'n': 'ⁿ', '(': '⁽', ')': '⁾'
   };
-  const SUP_RUN_RE = /[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ˣⁿ⁽⁾]+/g;
   const ATOM_CHAR_RE = /[0-9a-zA-Z.,πe√∛⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ˣⁿ]/;
 
   function toSuperscriptRun(str) {
@@ -195,14 +194,6 @@ function mountCalculatorSurface(container, tab) {
       out += m;
     }
     return out || null;
-  }
-
-  function fromSuperscriptRun(str) {
-    let out = '';
-    for (const ch of String(str || '')) {
-      out += SUP_TO_ASCII_MAP[ch] || ch;
-    }
-    return out;
   }
 
   function stripOuterParens(str) {

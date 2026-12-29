@@ -1,6 +1,6 @@
 {
   "name": "aero-browser",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Navigateur Chromium ultra-rapide — Aero Browser",
   "author": "RayanBHS",
   "homepage": "https://github.com/RayanBHS/Aero",
@@ -12,8 +12,8 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-packager . AeroBrowser --platform=win32 --arch=x64 --out=dist/performance --ignore=^/dist --ignore=^/tests --asar --overwrite",
-    "release": "electron-builder --win nsis --publish never",
-    "publish": "electron-builder --win nsis --publish always",
+    "release": "electron-builder --win nsis portable --publish never",
+    "publish": "electron-builder --win nsis portable --publish always",
     "bench": "electron tests/performance.js",
     "test": "node --test tests/security.test.js && electron tests/ui.js && electron tests/integration.js"
   },
@@ -23,6 +23,9 @@
     "directories": {
       "output": "dist/release"
     },
+    "asarUnpack": [
+      "assets/aero-icon.ico"
+    ],
     "files": [
       "aerologie-shortcuts.js",
       "ai-service.js",

@@ -95,7 +95,7 @@ async function getEntrySecret(entry, reason) {
   }
 }
 
-function getActiveGuestInfo() {
+function getActivePasswordGuestInfo() {
   const tab = state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]);
   if (!tab || tab.private) return { tab: null, guestId: null, gState: null };
   const wv = getActiveWebview(getFocusedPanel());
@@ -151,7 +151,7 @@ function syncOmniboxPasswordButton() {
     return;
   }
 
-  const { tab, guestId, gState } = getActiveGuestInfo();
+  const { tab, guestId, gState } = getActivePasswordGuestInfo();
   const prompt = document.getElementById('password-prompt');
   const fillView = document.getElementById('password-prompt-fill-view');
   if (prompt && fillView && !prompt.classList.contains('hidden') && !fillView.classList.contains('hidden')) {
@@ -186,13 +186,23 @@ function normalizePwdHost(raw) {
 const SHARED_PWD_SUFFIXES = new Set([
   'github.io', 'gitlab.io', 'vercel.app', 'netlify.app', 'pages.dev',
   'herokuapp.com', 'onrender.com', 'web.app', 'firebaseapp.com',
-  'appspot.com', 'azurewebsites.net', 'cloudfront.net', 's3.amazonaws.com'
+  'appspot.com', 'azurewebsites.net', 'cloudfront.net', 's3.amazonaws.com',
+  'workers.dev', 'fly.dev', 'railway.app', 'up.railway.app', 'supabase.co',
+  'replit.app', 'glitch.me', 'pythonanywhere.com', 'deno.dev'
 ]);
 const TWO_PART_PWD_TLDS = new Set([
   'co.uk', 'org.uk', 'ac.uk', 'com.au', 'com.br', 'co.jp', 'co.kr',
   'com.cn', 'com.mx', 'com.tr', 'co.in', 'com.ar', 'co.za',
-  'gouv.fr', 'asso.fr', 'edu.fr', 'tm.fr'
+  'gouv.fr', 'asso.fr', 'edu.fr', 'tm.fr',
+  'co.nz', 'com.sg', 'com.hk', 'co.id', 'com.tw', 'com.my',
+  'org.au', 'net.au', 'co.il', 'com.ua'
 ]);
+
+function isPublicOrSharedPwdSuffix(h) {
+  if (!h) return true;
+  if (SHARED_PWD_SUFFIXES.has(h) || TWO_PART_PWD_TLDS.has(h)) return true;
+  return h !== 'localhost' && !h.includes('.');
+}
 
 function registrablePwdDomain(rawHost) {
   const h = normalizePwdHost(rawHost);
@@ -214,8 +224,7 @@ function hostMatchesVault(pageHost, entryHost) {
   const pIsIp = /^\d+\.\d+\.\d+\.\d+$/.test(p);
   const eIsIp = /^\d+\.\d+\.\d+\.\d+$/.test(e);
   if (pIsIp || eIsIp) return false;
-  if (e.includes('.') && p.endsWith('.' + e)) return true;
-  if (p.includes('.') && e.endsWith('.' + p)) return true;
+  if (isPublicOrSharedPwdSuffix(e) || isPublicOrSharedPwdSuffix(p)) return false;
   const pParts = p.split('.').filter(Boolean);
   const eParts = e.split('.').filter(Boolean);
   if (pParts.length >= 2 && eParts.length >= 2) {
@@ -224,6 +233,17 @@ function hostMatchesVault(pageHost, entryHost) {
     if (pReg && eReg && pReg === eReg) return true;
   }
   return false;
+}
+
+function cleanupPasswordDraftForTab(_tabId, wv) {
+  if (!wv) return;
+  let guestId = null;
+  try { guestId = wv.getWebContentsId(); } catch {}
+  if (!Number.isSafeInteger(guestId)) return;
+  guestPasswordState.delete(guestId);
+  if (typeof pendingFillGuestId !== 'undefined' && pendingFillGuestId === guestId && typeof hidePasswordPrompt === 'function') {
+    hidePasswordPrompt();
+  }
 }
 
 function generateStrongPassword(length = 18) {
@@ -729,7 +749,7 @@ function setupPasswordManager() {
 
   const onKeyButtonClick = e => {
     e.stopPropagation();
-    const { guestId, gState } = getActiveGuestInfo();
+    const { guestId, gState } = getActivePasswordGuestInfo();
     if (gState?.hasDraft && gState.password) {
       showPasswordSavePrompt({
         host: gState.host,
@@ -787,6 +807,7 @@ function setupPasswordManager() {
     if (!password) {
       return showToast('Saisissez un mot de passe');
     }
+    const wasEditing = Boolean(editingPasswordId);
     const payload = { host, username, password, note };
     if (editingPasswordId) payload.id = editingPasswordId;
     try {
@@ -795,7 +816,7 @@ function setupPasswordManager() {
       hidePasswordEditor();
       renderPasswordsList();
       syncOmniboxPasswordButton();
-      showToast(editingPasswordId ? 'Mot de passe mis à jour' : 'Mot de passe enregistré');
+      showToast(wasEditing ? 'Mot de passe mis à jour' : 'Mot de passe enregistré');
     } catch {
       showToast('Enregistrement impossible');
     }

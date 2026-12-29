@@ -6,6 +6,9 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const profile = fs.mkdtempSync(path.join(app.getPath('temp'), 'aero-perf-'));
 app.setPath('userData',profile);
+app.on('web-contents-created', (_ev, contents) => {
+  try { contents.setAudioMuted(true); } catch {}
+});
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const server = http.createServer((req,res) => {
   res.setHeader('Content-Type','text/html');
@@ -64,7 +67,8 @@ app.on('browser-window-created',(_,win) => {
 setTimeout(()=>app.exit(1),75000);
 server.listen(0,'127.0.0.1',() => {
   const tabs=Array.from({length:100},(_,i)=>({id:'tab_'+i,space:0,title:'Tab '+i,url:'http://127.0.0.1:'+server.address().port+'/'+i}));
+  fs.writeFileSync(path.join(profile,'aero-settings.json'), JSON.stringify({ startupBehavior: 'restore' }));
   fs.writeFileSync(path.join(profile,'aero-tabs.json'), JSON.stringify(tabs));
   require('node:https').get = () => new (require('node:events').EventEmitter)();
-  require(process.argv.includes('--baseline') ? '../dist/secure/AeroBrowser-win32-x64/resources/app.asar/main.js' : '../main');
+  require(process.argv.includes('--baseline') ? (process.env.AERO_PERF_BASELINE || '../dist/performance/AeroBrowser-win32-x64/resources/app.asar/main.js') : '../main');
 });

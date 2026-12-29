@@ -3,29 +3,6 @@
    Authentic Jamal « verre noir » design system + Fibonacci spacing
    ============================================= */
 
-.aero-app-fav {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-  color: var(--sb-text);
-}
-.aero-app-fav svg {
-  width: 100%;
-  height: 100%;
-}
-.top-tab-fav .aero-app-fav {
-  width: 14px;
-  height: 14px;
-}
-.fav-item .aero-app-fav,
-.switcher-card-icon .aero-app-fav {
-  width: 19px;
-  height: 19px;
-}
-
 /* =============================================
    JAMAL « VERRE NOIR » TOKENS (scoped to host)
    ============================================= */
@@ -85,9 +62,6 @@ html.theme-light .aerologie-surface {
   --jam-vert: #1a9e5c;
 }
 
-.panel-header:not(.hidden) ~ .aerologie-surface {
-  top: 34px;
-}
 .aerologie-surface.hidden {
   display: none;
 }
@@ -1440,7 +1414,6 @@ html.theme-light .aero-notes-shell .aero-lg-dock {
 .aero-notes-shell .verre-vivant {
   --gonflement: 1.035;
   position: relative;
-  will-change: scale;
   transition: scale 380ms cubic-bezier(0.3, 1.45, 0.5, 1), background 160ms ease, opacity 160ms ease, color 160ms ease;
 }
 .aero-notes-shell .verre-vivant:active {
@@ -4057,7 +4030,7 @@ html.theme-light .pdf-save-btn {
   display: none !important;
 }
 
-.pdf-secondary-btn {
+.pdf-modal .pdf-secondary-btn {
   height: 36px;
   padding: 0 var(--fib-13);
   border: none;
@@ -4070,14 +4043,14 @@ html.theme-light .pdf-save-btn {
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
 }
-.pdf-secondary-btn:hover {
+.pdf-modal .pdf-secondary-btn:hover {
   background: rgba(255, 255, 255, 0.09);
   color: #ffffff;
 }
-html.theme-light .pdf-secondary-btn {
+html.theme-light .pdf-modal .pdf-secondary-btn {
   color: rgba(0, 0, 0, 0.62);
 }
-html.theme-light .pdf-secondary-btn:hover {
+html.theme-light .pdf-modal .pdf-secondary-btn:hover {
   background: rgba(0, 0, 0, 0.07);
   color: #000000;
 }
@@ -4687,42 +4660,6 @@ html.theme-light .pdf-modal-field { color: rgba(0, 0, 0, 0.62); }
 .aero-hidden-input {
   display: none;
 }
-.aero-seg-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 4px;
-  border-radius: 999px;
-  background: #121215;
-}
-.aero-seg-pills.is-compact {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  width: 100%;
-  border-radius: 11px;
-}
-.aero-seg-pill {
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.56);
-  font-family: var(--font);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 7px 16px;
-  cursor: pointer;
-  transition: background .14s ease, color .14s ease;
-}
-.aero-seg-pills.is-compact .aero-seg-pill {
-  border-radius: 8px;
-  padding: 6px 4px;
-  font-size: 12px;
-}
-.aero-seg-pill:hover { color: #f4f4f5; }
-.aero-seg-pill.is-active {
-  background: #f4f4f5;
-  color: #09090b;
-}
 .aero-btn {
   border: none;
   border-radius: 999px;
@@ -4739,34 +4676,6 @@ html.theme-light .pdf-modal-field { color: rgba(0, 0, 0, 0.62); }
 .aero-btn--primary:hover:not(:disabled) { opacity: 0.9; }
 .aero-btn--ghost { background: #16161a; color: #e4e4e7; }
 .aero-btn--ghost:hover:not(:disabled) { background: #222227; }
-.aero-chip-btn {
-  border: none;
-  border-radius: 999px;
-  background: #141418;
-  color: rgba(255, 255, 255, 0.7);
-  font-family: var(--font);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 6px 12px;
-  cursor: pointer;
-  transition: background .12s ease, color .12s ease;
-}
-.aero-chip-btn:hover { background: #1f1f25; color: #f4f4f5; }
-.aero-chip-btn.is-active { background: #f4f4f5; color: #09090b; }
-.aero-mini-input {
-  width: 100%;
-  border: none;
-  outline: none;
-  border-radius: 10px;
-  background: #16161a;
-  color: #f4f4f5;
-  font-family: var(--font);
-  font-variant-numeric: tabular-nums;
-  font-size: 13.5px;
-  font-weight: 600;
-  padding: 8px 10px;
-  text-align: center;
-}
 
 /* --- 1. CHRONO (Authentic Jamal « verre noir » design system) --- */
 .aerologie-surface[data-app-id="chrono"] {
@@ -4909,7 +4818,6 @@ html.theme-light .aero-chrono .aero-lg-dock {
 .aero-chrono .verre-vivant {
   --gonflement: 1.04;
   position: relative;
-  will-change: scale;
   transition: scale 420ms cubic-bezier(0.3, 1.5, 0.5, 1), background 160ms ease, opacity 160ms ease;
 }
 .aero-chrono .verre-vivant.aero-chrono-rond,
@@ -5683,7 +5591,6 @@ html.theme-light .aero-imgstudio .aero-lg-dock {
 .aero-imgstudio .verre-vivant {
   --gonflement: 1.04;
   position: relative;
-  will-change: scale;
   transition: scale 420ms cubic-bezier(0.3, 1.5, 0.5, 1), background 160ms ease, opacity 160ms ease;
 }
 .aero-imgstudio .verre-vivant.aero-img-rond { --gonflement: 1.1; }
@@ -7010,7 +6917,6 @@ html.theme-light .aero-img-frame {
 /* Jamal interactive tactile glass (.verre-vivant) */
 .aero-meteo .verre-vivant {
   --gonflement: 1.032;
-  will-change: scale;
   transition: scale 420ms cubic-bezier(0.3, 1.5, 0.5, 1), background 0.16s ease;
 }
 .aero-meteo .verre-vivant.aero-lg-circle { --gonflement: 1.09; }

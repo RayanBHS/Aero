@@ -141,7 +141,11 @@
         let ident = '';
         while (i < s.length && /[a-zA-Z]/.test(s[i])) ident += s[i++];
         const low = ident.toLowerCase();
-        if (FUNCTIONS.has(low)) {
+        let peek = i;
+        while (peek < s.length && /\s/.test(s[peek])) peek++;
+        if (low === 'mod' && s[peek] !== '(') {
+          tokens.push({ type: 'op', value: 'mod' });
+        } else if (FUNCTIONS.has(low)) {
           tokens.push({ type: 'fn', value: low });
         } else if (low === 'pi' || low === 'e' || low === 'ans' || low === 'm' || low === 'x') {
           tokens.push({ type: 'ident', value: low });
@@ -869,19 +873,18 @@
   }
 
   function isContinuousAt(evalF, r) {
-    try {
-      const fr = evalF(r);
-      if (!Number.isFinite(fr) || Math.abs(fr) >= 1e-6) return false;
-      const eps = 1e-5;
-      const fL = evalF(r - eps);
-      const fR = evalF(r + eps);
-      if (Number.isFinite(fL) && Math.abs(fL - fr) > 1e3) return false;
-      if (Number.isFinite(fR) && Math.abs(fR - fr) > 1e3) return false;
-      if (!Number.isFinite(fL) && !Number.isFinite(fR)) return false;
-      return true;
-    } catch {
-      return false;
-    }
+    let fr;
+    try { fr = evalF(r); } catch { return false; }
+    if (!Number.isFinite(fr) || Math.abs(fr) >= 1e-6) return false;
+    const eps = 1e-5;
+    let fL = NaN;
+    let fR = NaN;
+    try { fL = evalF(r - eps); } catch {}
+    try { fR = evalF(r + eps); } catch {}
+    if (Number.isFinite(fL) && Math.abs(fL - fr) > 1e3) return false;
+    if (Number.isFinite(fR) && Math.abs(fR - fr) > 1e3) return false;
+    if (!Number.isFinite(fL) && !Number.isFinite(fR)) return false;
+    return true;
   }
 
   function solveEquation(rawEq, { angleMode = 'DEG', ans = 0, mem = 0, min = -100, max = 100 } = {}) {

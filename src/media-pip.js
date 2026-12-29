@@ -6,6 +6,7 @@ let currentMediaTabId = null;
 let activePipTabId = null;
 const pipTabs = new Set();
 const mediaSessions = new Map();
+const dismissedMediaTabs = new Set();
 let mediaPollTimer = null;
 let lastMediaPollAt = 0;
 let mediaExpiryTimer = null;
@@ -183,10 +184,10 @@ function pickActiveMediaTabId() {
 
 function isMediaUiVisible() {
   if (document.getElementById('media-manager-panel')?.classList.contains('show')) return true;
-  if (document.getElementById('top-media-popover')?.classList.contains('show')) return true;
-  if (!document.body.classList.contains('top-tabs-mode') &&
-      !document.getElementById('sidebar')?.classList.contains('collapsed')) {
-    const card = document.getElementById('sidebar-media-card');
+  if (document.getElementById('top-media-panel')?.classList.contains('show')) return true;
+  const isTopTabs = Boolean(document.getElementById('app-shell')?.classList.contains('tabs-top'));
+  if (!isTopTabs && !document.getElementById('sidebar')?.classList.contains('collapsed')) {
+    const card = document.getElementById('audio-mini-player');
     if (card && !card.classList.contains('hidden')) return true;
   }
   return false;
@@ -220,13 +221,14 @@ function ensureMediaPolling() {
 }
 
 async function refreshMediaState(tabId) {
-  if (!tabId) return null;
+  if (!tabId || dismissedMediaTabs.has(tabId)) return null;
   const tab = state.tabs.find(t => t.id === tabId);
   if (!tab) return null;
   const guestId = getGuestIdForTab(tabId);
   if (!Number.isSafeInteger(guestId)) return null;
   try {
     const info = await window.api.invoke('get-media-state', guestId);
+    if (dismissedMediaTabs.has(tabId)) return null;
     if (!info || !state.tabs.some(t => t.id === tabId)) return null;
     if (!info.hasMedia && !state.audibleTabs.has(tabId)) return null;
     upsertMediaSession(tab, {
@@ -248,6 +250,7 @@ async function refreshMediaState(tabId) {
 
 function attachMediaListenersToWebview(wv, tab) {
   wv.addEventListener('media-started-playing', () => {
+    dismissedMediaTabs.delete(tab.id);
     state.audibleTabs.add(tab.id);
     currentMediaTabId = tab.id;
     upsertMediaSession(tab, { playing: true, title: cleanMediaTitle(tab.title) });
@@ -259,6 +262,11 @@ function attachMediaListenersToWebview(wv, tab) {
   });
   wv.addEventListener('media-paused', () => {
     state.audibleTabs.delete(tab.id);
+    if (dismissedMediaTabs.has(tab.id)) {
+      renderTabs();
+      ensureMediaPolling();
+      return;
+    }
     upsertMediaSession(tab, { playing: false, pausedAt: Date.now() });
     // Keep currentMediaTabId & controller visible so the user can resume playback
     if (state.audibleTabs.size > 0 && currentMediaTabId === tab.id) {
@@ -589,7 +597,7 @@ function updateSidebarAudioPlayer() {
   }
 }
 
-async function sendMediaControl(tabId, action, value = undefined) {
+async function sendMediaControl(tabId, action, value = undefined, opts = {}) {
   if (!tabId) return { ok: false };
   const guestId = getGuestIdForTab(tabId);
   if (!Number.isSafeInteger(guestId)) return { ok: false };
@@ -597,7 +605,8 @@ async function sendMediaControl(tabId, action, value = undefined) {
   if (value !== undefined) payload.value = value;
   try {
     const res = await window.api.invoke('media-control', payload);
-    if (action === 'toggle-play' && res?.ok) {
+    const silent = opts.silent === true || dismissedMediaTabs.has(tabId);
+    if (action === 'toggle-play' && res?.ok && !silent) {
       const tab = state.tabs.find(t => t.id === tabId);
       if (tab) {
         if (res.playing) state.audibleTabs.add(tabId);
@@ -608,7 +617,7 @@ async function sendMediaControl(tabId, action, value = undefined) {
         ensureMediaPolling();
       }
     }
-    setTimeout(() => refreshMediaState(tabId), 120);
+    if (!silent) setTimeout(() => refreshMediaState(tabId), 120);
     return res || { ok: false };
   } catch {
     return { ok: false };
@@ -715,6 +724,7 @@ async function exitPip(opts = {}) {
 function cleanupMediaForTab(tabId) {
   if (!tabId) return;
   if (activePipTabId === tabId) exitPip();
+  dismissedMediaTabs.delete(tabId);
   mediaSessions.delete(tabId);
   state.audibleTabs.delete(tabId);
   pipTabs.delete(tabId);
@@ -727,9 +737,10 @@ function cleanupMediaForTab(tabId) {
 
 function dismissMediaSession(tabId) {
   if (!tabId) return;
+  dismissedMediaTabs.add(tabId);
   if (activePipTabId === tabId) exitPip();
   if (state.audibleTabs.has(tabId)) {
-    sendMediaControl(tabId, 'toggle-play').catch(() => {});
+    sendMediaControl(tabId, 'toggle-play', undefined, { silent: true }).catch(() => {});
   }
   state.audibleTabs.delete(tabId);
   mediaSessions.delete(tabId);

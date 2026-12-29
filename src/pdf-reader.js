@@ -313,6 +313,12 @@
     return { row, ctrl };
   }
 
+  function destroySliderCtrl(ctrl) {
+    if (!ctrl) return;
+    if (typeof ctrl.detruire === 'function') ctrl.detruire();
+    else if (typeof ctrl.destroy === 'function') ctrl.destroy();
+  }
+
   function mountPdfSurface(container, tab) {
     const bridge = getPdfBridge();
     const ac = new AbortController();
@@ -356,6 +362,7 @@
     let watermark = { text: '', opacity: 0.16, size: 54, color: '#6b7280' };
     let pageNumbers = { enabled: false, position: 'bottom-center', format: 'n-of-total' };
     let metadata = { title: '', author: '', subject: '' };
+    let metadataDirty = false;
     let isDirty = false;
     let toolsPopoverOpen = false;
     let undoStack = [];
@@ -737,7 +744,7 @@
 
     function hasPendingEdits() {
       const hasAnns = Object.values(annotationsByPage).some(list => Array.isArray(list) && list.length > 0);
-      return hasAnns || Boolean(watermark.text.trim()) || Boolean(pageNumbers.enabled);
+      return hasAnns || Boolean(watermark.text.trim()) || Boolean(pageNumbers.enabled) || metadataDirty;
     }
 
     async function undo() {
@@ -985,15 +992,20 @@
       const onEsc = e => { if (e.key === 'Escape') { e.stopPropagation(); closeModal(); } };
       modalLayer.addEventListener('click', onBackdrop);
       document.addEventListener('keydown', onEsc, true);
+      const modalCleanups = [];
+      const onCleanup = fn => { if (typeof fn === 'function') modalCleanups.push(fn); };
       activeModalCleanup = () => {
         modalLayer.removeEventListener('click', onBackdrop);
         document.removeEventListener('keydown', onEsc, true);
+        while (modalCleanups.length) {
+          try { modalCleanups.pop()(); } catch {}
+        }
       };
-      buildBody(body);
+      buildBody(body, onCleanup);
     }
 
     function openSignatureModal() {
-      openModal('Signature', body => {
+      openModal('Signature', (body, onCleanup) => {
         let mode = 'draw';
         const tabs = buildLocalPdfSlider([
           { id: 'draw', label: 'Dessiner' },
@@ -1003,6 +1015,7 @@
           drawWrap.classList.toggle('hidden', mode !== 'draw');
           typeWrap.classList.toggle('hidden', mode !== 'type');
         }, 'Mode de signature');
+        onCleanup(() => destroySliderCtrl(tabs.ctrl));
         body.appendChild(tabs.row);
 
         // Draw pad
@@ -1083,7 +1096,7 @@
             rm.textContent = '×';
             rm.addEventListener('click', e => {
               e.stopPropagation();
-              const next = saved.filter((_, idx) => idx !== i);
+              const next = loadSavedSignatures().filter(s => s && s.dataUrl !== sig.dataUrl);
               saveSavedSignatures(next);
               tile.remove();
             });
@@ -1246,7 +1259,7 @@
     }
 
     function openPageNumbersModal() {
-      openModal('Numéros de page', body => {
+      openModal('Numéros de page', (body, onCleanup) => {
         const enableRow = document.createElement('label');
         enableRow.className = 'pdf-modal-check';
         const cb = document.createElement('input');
@@ -1264,6 +1277,7 @@
         ], ['bottom-center', 'bottom-right', 'top-right'].indexOf(pos), i => {
           pos = ['bottom-center', 'bottom-right', 'top-right'][i];
         }, 'Position');
+        onCleanup(() => destroySliderCtrl(posSlider.ctrl));
 
         let fmt = pageNumbers.format || 'n-of-total';
         const fmtSlider = buildLocalPdfSlider([
@@ -1272,6 +1286,7 @@
         ], fmt === 'n' ? 1 : 0, i => {
           fmt = i === 1 ? 'n' : 'n-of-total';
         }, 'Format');
+        onCleanup(() => destroySliderCtrl(fmtSlider.ctrl));
 
         const actions = document.createElement('div');
         actions.className = 'pdf-modal-actions';
@@ -1341,7 +1356,7 @@
 
     function openPrintModal() {
       if (!pdfDoc) return;
-      openModal('Imprimer', body => {
+      openModal('Imprimer', (body, onCleanup) => {
         const destField = document.createElement('label');
         destField.className = 'pdf-modal-field';
         const destLbl = document.createElement('span');
@@ -1392,6 +1407,7 @@
           rangeInput.classList.toggle('hidden', pagesMode !== 'range');
           if (pagesMode === 'range') rangeInput.focus();
         }, 'Pages à imprimer');
+        onCleanup(() => destroySliderCtrl(pagesSlider.ctrl));
         pagesRow.append(pagesLbl, pagesSlider.row, rangeInput);
 
         // Orientation selector
@@ -1404,6 +1420,7 @@
           { id: 'portrait', label: 'Portrait' },
           { id: 'landscape', label: 'Paysage' }
         ], 0, i => { landscape = i === 1; }, 'Orientation');
+        onCleanup(() => destroySliderCtrl(orientSlider.ctrl));
         orientRow.append(orientLbl, orientSlider.row);
 
         // Color & copies row
@@ -1414,6 +1431,7 @@
           { id: 'color', label: 'Couleur' },
           { id: 'bw', label: 'N&B' }
         ], 0, i => { useColor = i === 0; }, 'Couleur');
+        onCleanup(() => destroySliderCtrl(colorSlider.ctrl));
         const copiesWrap = document.createElement('label');
         copiesWrap.className = 'pdf-copies-wrap';
         const copiesLbl = document.createElement('span');
@@ -1475,31 +1493,34 @@
             // Render selected pages cleanly via PDF.js for instant, freeze-free silent print
             let printDoc = pdfDoc;
             let tempDoc = null;
-            if (hasPendingEdits() && ed && pdfjsLib) {
-              goBtn.textContent = 'Préparation…';
-              const compiled = await compileCurrentBytes();
-              tempDoc = await pdfjsLib.getDocument({ data: compiled.slice(), isEvalSupported: false, useSystemFonts: true }).promise;
-              printDoc = tempDoc;
-            }
             const renderedPages = [];
-            for (let i = 0; i < targetPages.length; i++) {
-              goBtn.textContent = `Rendu ${i + 1}/${targetPages.length}…`;
-              const pn = targetPages[i];
-              const pg = await printDoc.getPage(pn);
-              const effectiveRot = ((pg.rotate || 0) + rotation) % 360;
-              const baseVp = pg.getViewport({ scale: 1, rotation: effectiveRot });
-              const printScale = Math.min(2.2, 1650 / Math.max(baseVp.width, baseVp.height));
-              const vp = pg.getViewport({ scale: printScale, rotation: effectiveRot });
-              const c = document.createElement('canvas');
-              c.width = Math.max(1, Math.floor(vp.width));
-              c.height = Math.max(1, Math.floor(vp.height));
-              const ctx = c.getContext('2d', { alpha: false });
-              ctx.fillStyle = '#ffffff';
-              ctx.fillRect(0, 0, c.width, c.height);
-              await pg.render({ canvasContext: ctx, viewport: vp, canvas: c }).promise;
-              renderedPages.push(c.toDataURL('image/png'));
+            try {
+              if (hasPendingEdits() && ed && pdfjsLib) {
+                goBtn.textContent = 'Préparation…';
+                const compiled = await compileCurrentBytes();
+                tempDoc = await pdfjsLib.getDocument({ data: compiled.slice(), isEvalSupported: false, useSystemFonts: true }).promise;
+                printDoc = tempDoc;
+              }
+              for (let i = 0; i < targetPages.length; i++) {
+                goBtn.textContent = `Rendu ${i + 1}/${targetPages.length}…`;
+                const pn = targetPages[i];
+                const pg = await printDoc.getPage(pn);
+                const effectiveRot = ((pg.rotate || 0) + rotation) % 360;
+                const baseVp = pg.getViewport({ scale: 1, rotation: effectiveRot });
+                const printScale = Math.min(2.2, 1650 / Math.max(baseVp.width, baseVp.height));
+                const vp = pg.getViewport({ scale: printScale, rotation: effectiveRot });
+                const c = document.createElement('canvas');
+                c.width = Math.max(1, Math.floor(vp.width));
+                c.height = Math.max(1, Math.floor(vp.height));
+                const ctx = c.getContext('2d', { alpha: false });
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, c.width, c.height);
+                await pg.render({ canvasContext: ctx, viewport: vp, canvas: c }).promise;
+                renderedPages.push(c.toDataURL('image/png'));
+              }
+            } finally {
+              if (tempDoc) { try { await tempDoc.destroy(); } catch {} }
             }
-            if (tempDoc) { try { await tempDoc.destroy(); } catch {} }
 
             goBtn.textContent = 'Envoi…';
             const copies = Math.max(1, Math.min(99, parseInt(copiesInput.value, 10) || 1));
@@ -1566,6 +1587,7 @@
             author: fAuthor.inp.value.trim(),
             subject: fSubject.inp.value.trim()
           };
+          metadataDirty = true;
           closeModal();
           pdfToast('Propriétés mises à jour');
         });
@@ -1980,9 +2002,11 @@
             const onUp = () => {
               window.removeEventListener('pointermove', onMove);
               window.removeEventListener('pointerup', onUp);
+              window.removeEventListener('pointercancel', onUp);
             };
-            window.addEventListener('pointermove', onMove);
-            window.addEventListener('pointerup', onUp);
+            window.addEventListener('pointermove', onMove, { signal: ac.signal });
+            window.addEventListener('pointerup', onUp, { signal: ac.signal });
+            window.addEventListener('pointercancel', onUp, { signal: ac.signal });
           });
 
           if (ann.type === 'text') {
@@ -2013,9 +2037,11 @@
               const onUp = () => {
                 window.removeEventListener('pointermove', onMove);
                 window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onUp);
               };
-              window.addEventListener('pointermove', onMove);
-              window.addEventListener('pointerup', onUp);
+              window.addEventListener('pointermove', onMove, { signal: ac.signal });
+              window.addEventListener('pointerup', onUp, { signal: ac.signal });
+              window.addEventListener('pointercancel', onUp, { signal: ac.signal });
             });
             box.appendChild(handle);
           }
@@ -2201,8 +2227,9 @@
               renderAnnotationsForPage(pageNum);
             }
           };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointermove', onMove, { signal: ac.signal });
+          window.addEventListener('pointerup', onUp, { signal: ac.signal });
+          window.addEventListener('pointercancel', onUp, { signal: ac.signal });
           return;
         }
 
@@ -2247,6 +2274,7 @@
           const onUp = () => {
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
             preview.remove();
             rec.overlaySvg.replaceChildren();
             if (Math.hypot(curX - sx, curY - sy) < 6) return;
@@ -2273,8 +2301,9 @@
             }
             renderAnnotationsForPage(pageNum);
           };
-          window.addEventListener('pointermove', onMove);
-          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointermove', onMove, { signal: ac.signal });
+          window.addEventListener('pointerup', onUp, { signal: ac.signal });
+          window.addEventListener('pointercancel', onUp, { signal: ac.signal });
         }
       });
     }
@@ -3786,8 +3815,8 @@
       if (thumbObserver) thumbObserver.disconnect();
       cancelAllRenderTasks();
       if (pdfDoc) { try { pdfDoc.destroy(); } catch {} pdfDoc = null; }
-      if (themeSlider.ctrl && typeof themeSlider.ctrl.destroy === 'function') themeSlider.ctrl.destroy();
-      if (railSlider.ctrl && typeof railSlider.ctrl.destroy === 'function') railSlider.ctrl.destroy();
+      destroySliderCtrl(themeSlider.ctrl);
+      destroySliderCtrl(railSlider.ctrl);
       if (tab?.id && pdfSurfaceControllers.get(tab.id) === controller) pdfSurfaceControllers.delete(tab.id);
       delete container._aeroPdfLoadBytes;
       delete container._aeroPdfEditorApi;

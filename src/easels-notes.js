@@ -209,7 +209,7 @@ function renderEaselCards(easel, canvas) {
     bar.appendChild(removeBtn);
     el.appendChild(bar);
 
-    if (card.type === 'capture' && card.src) {
+    if (card.type === 'capture' && typeof card.src === 'string' && /^data:image\/(?:png|jpeg|webp);base64,/i.test(card.src)) {
       const img = new Image();
       img.src = card.src;
       img.className = 'easel-card-img';
@@ -219,7 +219,7 @@ function renderEaselCards(easel, canvas) {
       linkBtn.className = 'easel-card-link';
       linkBtn.textContent = card.text || card.url || 'Ouvrir le lien';
       linkBtn.addEventListener('click', () => {
-        if (!card.url) return;
+        if (!card.url || !/^https?:\/\//i.test(card.url)) return;
         if (typeof createNewTab === 'function') {
           closeStudio();
           const t = createNewTab(card.url, false, state.activeSpace, card.text || 'Lien Easel');

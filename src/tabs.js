@@ -264,7 +264,8 @@ function createNewTab(url, pinned = false, space = state.activeSpace, title = 'N
   if (!isPrivate && /^https?:\/\//i.test(formatted)) {
     preconnectUrl(formatted, partitionForTab(tab));
   }
-  if (tab.favorite || tab.folderId) renderTabs();
+  const isTopTabs = Boolean(document.getElementById('app-shell')?.classList.contains('tabs-top'));
+  if (tab.favorite || tab.folderId || isTopTabs) renderTabs();
   else if (space === state.activeSpace) {
     const list = document.getElementById(tab.pinned ? 'pinned-tabs-list' : 'today-tabs-list');
     if (list) list.append(createTabListItem(tab));
@@ -884,7 +885,6 @@ function selectTab(tabId, panel = null, opts = {}) {
     outgoingTab.lastAccessed = Math.max(outgoingTab.lastAccessed || 0, switchNow);
   }
 
-  const prevSnapshot = PANES.map(p => state.activeTabId[p]).join(',');
   if (state.splitActive) {
     const existingSide = activePanes().find(p => p !== panel && state.activeTabId[p] === tabId);
     if (existingSide) {
@@ -932,10 +932,10 @@ function selectTab(tabId, panel = null, opts = {}) {
   }
   if (!tab.private) saveTabs();
 
-  const nextSnapshot = PANES.map(p => state.activeTabId[p]).join(',');
-  const pairChanged = !explicitPane || (state.splitActive && prevSnapshot !== nextSnapshot);
+  const isTopTabs = Boolean(document.getElementById('app-shell')?.classList.contains('tabs-top'));
   const canFastSelectDOM = !state.splitActive && !wasSplitActive && !tabMovedSpace &&
-    Boolean(document.querySelector('#sidebar [data-id="' + tabId + '"], #favorites-grid [data-id="' + tabId + '"]'));
+    Boolean(document.querySelector('#sidebar [data-id="' + tabId + '"], #favorites-grid [data-id="' + tabId + '"]')) &&
+    (!isTopTabs || Boolean(document.querySelector('#top-tabs-strip [data-id="' + tabId + '"], #top-favorites-row [data-id="' + tabId + '"]')));
   if (canFastSelectDOM) syncActiveTabSelectionDOM();
   else renderTabs();
 
@@ -1048,6 +1048,7 @@ function closeTab(tabId) {
   document.querySelector('#sidebar [data-id="' + tabId + '"]')?.remove();
   const wv = webviewByTabId.get(tabId) || document.querySelector(`webview[data-id="${tabId}"]`);
   if (wv) {
+    if (typeof cleanupPasswordDraftForTab === 'function') cleanupPasswordDraftForTab(tabId, wv);
     unregisterWebviewIndex(tabId, wv);
     wv.remove();
   }
@@ -2474,28 +2475,6 @@ function toggleSplitView() {
   applySplitConfiguration('cols-2', [state.activeTabId.left, otherId], 'right', { anchorTabId: state.activeTabId.left });
 }
 
-function toggleSplitOrientation() {
-  if (!state.splitActive) return;
-  if (state.paneCount === 2) {
-    state.splitLayout = state.splitLayout === 'rows-2' ? 'cols-2' : 'rows-2';
-    state.splitOrientation = state.splitLayout === 'rows-2' ? 'vertical' : 'horizontal';
-    syncActiveSplitGroupMetrics();
-    syncSplitLayoutDOM();
-    return;
-  }
-  if (state.paneCount === 3) {
-    const order = ['left-main', 'top-main', 'right-main', 'bottom-main', 'cols-3'];
-    const idx = Math.max(0, order.indexOf(state.splitLayout));
-    state.splitLayout = order[(idx + 1) % order.length];
-    syncActiveSplitGroupMetrics();
-    syncSplitLayoutDOM();
-    return;
-  }
-  state.splitLayout = state.splitLayout === 'cols-4' ? 'grid-4' : 'cols-4';
-  syncActiveSplitGroupMetrics();
-  syncSplitLayoutDOM();
-}
-
 function populateMiniSlotIcon(slotEl, tab) {
   slotEl.innerHTML = '';
   if (!tab) {
@@ -3568,7 +3547,7 @@ function renderNtpHistory(rawQuery = '', liveSuggestions = null) {
         requestLiveSearchSuggestions(q, se, list => {
           const inp = document.getElementById('ntp-input');
           if (!inp || inp.value.trim() !== q) return;
-          if (!document.getElementById('ntp-history-panel')?.classList.contains('show')) return;
+          if (!ntpState.historyOpen || document.getElementById('ntp-history-panel')?.classList.contains('hidden')) return;
           renderNtpHistory(q, list);
         });
       }

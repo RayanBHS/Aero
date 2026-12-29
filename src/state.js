@@ -41,7 +41,6 @@ let state = {
   settings: {
     sidebarColor: '#44415a',
     startupBehavior: 'ntp',
-    dynamicBorderEnabled: true,
     tabSuspendEnabled: true,
     liveTabLimit: 10,
     suspendTimeMinutes: 15,

@@ -2710,3 +2710,209 @@ test('performance cleanup regressions stay fixed', () => {
 
   assert.equal(fs.existsSync(path.join(rootDir, 'src', 'styles.css')), false);
 });
+
+test('Lot 1 bugfixes stay fixed', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  const calc = require('../src/calc-engine.js');
+  assert.equal(calc.evaluateExpression('10 mod 3').exact, '1');
+  assert.equal(calc.evaluateExpression('mod(10, 3)').exact, '1');
+  const eq = calc.solveEquation('sqrt(x - 3) = 0');
+  assert.equal(eq.ok, true);
+  assert.ok(Array.isArray(eq.solutions) && eq.solutions.some(s => s.exact === '3' || Math.abs(Number(s.numeric ?? s.decimal) - 3) < 1e-4));
+
+  const passwordsSrc = fs.readFileSync(path.join(rootDir, 'src', 'passwords.js'), 'utf8');
+  assert.match(passwordsSrc, /function getActivePasswordGuestInfo\(\)/);
+  assert.ok(!passwordsSrc.includes('function getActiveGuestInfo()'));
+  assert.match(passwordsSrc, /const wasEditing = Boolean\(editingPasswordId\);/);
+
+  const pwaHtml = fs.readFileSync(path.join(rootDir, 'src', 'pwa.html'), 'utf8');
+  assert.match(pwaHtml, /img-src[^;]*\bblob:/);
+
+  const mediaSrc = fs.readFileSync(path.join(rootDir, 'src', 'media-pip.js'), 'utf8');
+  assert.match(mediaSrc, /top-media-panel/);
+  assert.match(mediaSrc, /tabs-top/);
+  assert.match(mediaSrc, /audio-mini-player/);
+  assert.match(mediaSrc, /dismissedMediaTabs/);
+
+  const persistenceSrc = fs.readFileSync(path.join(rootDir, 'src', 'persistence.js'), 'utf8');
+  assert.match(persistenceSrc, /IS_SECONDARY_WINDOW/);
+  assert.match(persistenceSrc, /if \(IS_SECONDARY_WINDOW\) return;/);
+
+  const eventsSrc = fs.readFileSync(path.join(rootDir, 'src', 'events.js'), 'utf8');
+  assert.ok(!eventsSrc.includes('state.splitMode'));
+
+  const aerologieCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'aerologie.css'), 'utf8');
+  assert.match(aerologieCss, /\.pdf-modal \.pdf-secondary-btn \{/);
+
+  const settingsSrc = fs.readFileSync(path.join(rootDir, 'src', 'settings-ui.js'), 'utf8');
+  assert.match(settingsSrc, /\/?\^\[0-9a-f\]\{6\}\$\/i\.test\(clean\)/);
+
+  const tabsSrc = fs.readFileSync(path.join(rootDir, 'src', 'tabs.js'), 'utf8');
+  assert.match(tabsSrc, /if \(!ntpState\.historyOpen \|\| document\.getElementById\('ntp-history-panel'\)\?\.classList\.contains\('hidden'\)\) return;/);
+  assert.match(tabsSrc, /top-tabs-strip/);
+
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  assert.match(mainSrc, /if \(!entry\.decided && st !== 'completed'\)/);
+});
+
+test('Lot 2 security hardening stays enforced', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { EventEmitter } = require('node:events');
+  const security = require('../security');
+  const rootDir = path.join(__dirname, '..');
+
+  // 1. UNC / device paths blocked by security.guard
+  const ipc = new EventEmitter();
+  const handlers = {};
+  ipc.handle = (ch, fn) => { handlers[ch] = fn; };
+  const host = { isDestroyed: () => false, mainFrame: { url: shellURL } };
+  const ev = { sender: host, senderFrame: host.mainFrame };
+  const g = security.guard(ipc, () => host);
+  g.handle('pdf-read-file', () => ({ ok: true }));
+  g.handle('pdf-save-file', () => ({ ok: true }));
+  g.handle('image-read-file', () => ({ ok: true }));
+  assert.equal(handlers['pdf-read-file'](ev, { filePath: '\\\\evil\\share\\doc.pdf' }), undefined);
+  assert.equal(handlers['pdf-read-file'](ev, { filePath: '//evil/share/doc.pdf' }), undefined);
+  assert.equal(handlers['pdf-read-file'](ev, { filePath: 'C:\\docs\\guide.pdf' }).ok, true);
+  assert.equal(handlers['pdf-save-file'](ev, { bytes: new Uint8Array([1, 2, 3]), filePath: '\\\\evil\\share\\out.pdf' }), undefined);
+  assert.equal(handlers['image-read-file'](ev, { filePath: '\\\\evil\\share\\pic.png' }), undefined);
+  assert.equal(handlers['image-read-file'](ev, { filePath: 'C:\\Users\\test\\pic.png' }).ok, true);
+
+  // 2. main.js hardening checks
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  assert.match(mainSrc, /passwordVaultCorruptOrLocked/);
+  assert.match(mainSrc, /Refusing to overwrite locked\/corrupt password vault/);
+  assert.match(mainSrc, /Refusing plaintext downgrade of encrypted password vault/);
+  assert.match(mainSrc, /transientError === true/);
+  assert.match(mainSrc, /isBlockedPrivateIpOrHost/);
+  assert.match(mainSrc, /isPublicPreviewTarget/);
+  assert.match(mainSrc, /authorizedPdfPaths\.has\(normPdfAuthKey\(candidate\)\)/);
+  assert.match(mainSrc, /app\.isPackaged && process\.env\.AERO_ALLOW_CUSTOM_UPDATE_REPO !== '1'/);
+  for (const k of ['updateRepo', 'extensions', 'downloadDir', 'aiEndpoint', 'passwordWinHelloEnabled']) {
+    assert.ok(mainSrc.includes(`'${k}'`), `missing backup strip key ${k}`);
+  }
+  assert.match(mainSrc, /data\.boosts\.map\(b => \(b && typeof b === 'object' \? \{ \.\.\.b, js: '' \} : b\)\)/);
+  assert.match(mainSrc, /if \(!security\.webURL\(fUrl\) \|\| !hostMatchesEntry\(fUrl, entry\.host, entry\.url\)\) continue;/);
+  assert.match(mainSrc, /if \(page\.isDestroyed\(\) \|\| !hostMatchesEntry\(page\.getURL\(\), entry\.host, entry\.url\)\)/);
+
+  // 3. src/passwords.js blocks shared-suffix bypass & exposes cleanup helper
+  const pwdSrc = fs.readFileSync(path.join(rootDir, 'src', 'passwords.js'), 'utf8');
+  assert.match(pwdSrc, /isPublicOrSharedPwdSuffix/);
+  assert.match(pwdSrc, /function cleanupPasswordDraftForTab/);
+  assert.match(pwdSrc, /'workers\.dev'/);
+
+  // 4. Absolute System32 paths in win-hello.js, extension-installer.js, browser-importer.js
+  for (const rel of ['win-hello.js', 'extension-installer.js', 'browser-importer.js']) {
+    const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    assert.ok(!src.includes("execFile('powershell.exe'"), `${rel} uses relative powershell.exe`);
+    assert.ok(!src.includes("'powershell.exe',"), `${rel} uses relative powershell.exe`);
+    assert.ok(!src.includes("'reg.exe',"), `${rel} uses relative reg.exe`);
+  }
+
+  // 5. extension-installer zip-bomb limits & host allowlist
+  const extSrc = fs.readFileSync(path.join(rootDir, 'extension-installer.js'), 'utf8');
+  assert.match(extSrc, /MAX_EXTRACT_ENTRIES/);
+  assert.match(extSrc, /MAX_EXTRACT_BYTES/);
+  assert.match(extSrc, /ALLOWED_WEBSTORE_HOST_RE/);
+
+  // 6. page-events.js isolates subframe password observation to same-origin
+  const peSrc = fs.readFileSync(path.join(rootDir, 'page-events.js'), 'utf8');
+  assert.match(peSrc, /new URL\(fUrl\)\.origin !== mainOrigin/);
+  assert.match(peSrc, /frame\.executeJavaScriptInIsolatedWorld\(PASSWORD_OBSERVER_WORLD_ID/);
+
+  // 7. src/easels-notes.js validates image data URIs & http(s) link URLs
+  const easelSrc = fs.readFileSync(path.join(rootDir, 'src', 'easels-notes.js'), 'utf8');
+  assert.match(easelSrc, /\^data:image\\\/\(\?:png\|jpeg\|webp\);base64,/);
+  assert.match(easelSrc, /!\/\^https\?:\\\/\\\/\/i\.test\(card\.url\)/);
+});
+
+test('Lot 3 stability, memory, GPU & packaging fixes stay enforced', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  const pdfSrc = fs.readFileSync(path.join(rootDir, 'src', 'pdf-reader.js'), 'utf8');
+  assert.match(pdfSrc, /function destroySliderCtrl/);
+  assert.match(pdfSrc, /ctrl\.detruire\(\)/);
+  assert.match(pdfSrc, /pointercancel/);
+  assert.match(pdfSrc, /finally \{\s*if \(tempDoc\)/);
+  assert.match(pdfSrc, /metadataDirty/);
+
+  const globeSrc = fs.readFileSync(path.join(rootDir, 'src', 'meteo-globe.js'), 'utf8');
+  assert.match(globeSrc, /webglcontextlost/);
+  assert.match(globeSrc, /gl\.deleteShader\(vs\)/);
+  assert.match(globeSrc, /gl\.deleteBuffer\(quadBuf\)/);
+  const hudFn = globeSrc.match(/const drawCityHud = [\s\S]*?\n    \};/);
+  assert.ok(hudFn && !hudFn[0].includes('getBoundingClientRect'));
+
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  assert.match(mainSrc, /details\.resourceType !== 'mainFrame' && isBlocked/);
+  assert.match(mainSrc, /!ctx \|\| ctx\.embedded \|\|/);
+  assert.match(mainSrc, /if \(!updateCheckInterval\)/);
+  const siBlock = mainSrc.match(/app\.on\('second-instance',[\s\S]*?\n    \}\);/);
+  assert.ok(siBlock && siBlock[0].includes('resolveCliLocalFile') && siBlock[0].includes('cliUrl'));
+
+  const impSrc = fs.readFileSync(path.join(rootDir, 'browser-importer.js'), 'utf8');
+  assert.match(impSrc, /const htmlLower = html\.toLowerCase\(\);/);
+  assert.ok(!impSrc.includes("html.toLowerCase().indexOf('</h3>'"));
+  assert.ok(!impSrc.includes("html.toLowerCase().indexOf('</a>'"));
+
+  const modalsCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'modals.css'), 'utf8');
+  assert.ok(!modalsCss.includes('transition: all'));
+  const modalOverlay = modalsCss.match(/\.modal-overlay \{[\s\S]*?\n\}/);
+  assert.ok(modalOverlay && !modalOverlay[0].includes('backdrop-filter: blur(8px)'));
+
+  const aeroCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'aerologie.css'), 'utf8');
+  assert.ok(!aeroCss.includes('will-change: scale'));
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  assert.ok(Array.isArray(pkg.build?.asarUnpack) && pkg.build.asarUnpack.includes('assets/aero-icon.ico'));
+  assert.match(pkg.scripts.release, /--win nsis portable/);
+  assert.match(pkg.scripts.publish, /--win nsis portable/);
+
+  const wf = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'auto-update-electron.yml'), 'utf8');
+  assert.match(wf, /--win nsis portable --publish never/);
+  assert.match(wf, /dist\/release\/latest\.yml/);
+  assert.match(wf, /AERO_LATEST_ELECTRON/);
+});
+
+test('Lot 4 tests repair & dead code purge stay enforced', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  const uiTest = fs.readFileSync(path.join(rootDir, 'tests', 'ui.js'), 'utf8');
+  assert.match(uiTest, /UI smoke tests timeout/);
+
+  const intTest = fs.readFileSync(path.join(rootDir, 'tests', 'integration.js'), 'utf8');
+  assert.match(intTest, /startupBehavior:\s*'restore'/);
+  assert.match(intTest, /webview\.aerologie-webview\[data-app-id="pdf"\]/);
+
+  const perfTest = fs.readFileSync(path.join(rootDir, 'tests', 'performance.js'), 'utf8');
+  assert.match(perfTest, /startupBehavior:\s*'restore'/);
+  assert.ok(!perfTest.includes('dist/secure/'));
+
+  const tabsSrc = fs.readFileSync(path.join(rootDir, 'src', 'tabs.js'), 'utf8');
+  assert.ok(!tabsSrc.includes('function toggleSplitOrientation('));
+
+  const eventsSrc = fs.readFileSync(path.join(rootDir, 'src', 'events.js'), 'utf8');
+  assert.ok(!eventsSrc.includes('function openTopMaxPicker('));
+
+  const ddSrc = fs.readFileSync(path.join(rootDir, 'src', 'drag-drop.js'), 'utf8');
+  assert.ok(!ddSrc.includes('function buildTabIconGhost('));
+  assert.match(ddSrc, /addEventListener\('blur', \(\) => finish\(\)\)/);
+  assert.match(ddSrc, /addEventListener\('blur', \(\) => finishTop\(false\)\)/);
+
+  const trioSrc = fs.readFileSync(path.join(rootDir, 'src', 'aerologie-trio.js'), 'utf8');
+  assert.ok(!trioSrc.includes('function playGentleChime('));
+
+  const aeroCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'aerologie.css'), 'utf8');
+  assert.ok(!aeroCss.includes('.aero-seg-pills'));
+
+  const contentCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'content.css'), 'utf8');
+  assert.ok(!contentCss.includes('.placeholder-logo'));
+});

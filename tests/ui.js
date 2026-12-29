@@ -7,6 +7,8 @@ const profile = fs.mkdtempSync(path.join(app.getPath('temp'), 'aero-test-'));
 app.setPath('userData', profile);
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const uiWatchdog = setTimeout(() => { console.error('UI smoke tests timeout'); app.exit(1); }, 150000);
+if (typeof uiWatchdog.unref === 'function') uiWatchdog.unref();
 app.whenReady().then(async () => {
   app.on('web-contents-created', (_ev, contents) => {
     try { contents.setAudioMuted(true); } catch {}
@@ -549,7 +551,7 @@ app.whenReady().then(async () => {
   wc.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
   wc.sendInputEvent({ type: 'mouseUp', x: gapCoords.favX, y: gapCoords.favY, button: 'left', clickCount: 1 });
   await wait(50);
-  assert.equal(await run("!!buildTabIconGhost('A').querySelector('img, svg') && buildTabIconGhost('A').textContent === ''"), true);
+  assert.equal(await run("(() => { const g = buildTabGhost('A', 220, true); return g.classList.contains('is-compact') && Boolean(g.querySelector('img, svg')); })()"), true);
   // Verify rebuilt Animelink Liquid-Glass two-column Preferences UI (capsule dock, master-detail panel, swatches, search)
   await run("openSettingsModal('appearance')");
   if (process.env.AERO_SETTINGS_PREVIEW) {
@@ -1007,9 +1009,10 @@ app.whenReady().then(async () => {
 
     const confinedInFrame = settingsOv.parentElement === frame && cmdOv.parentElement === frame;
     const activeWv = document.querySelector('#split-container webview:not(.is-pip-webview):not(.offscreen-tab)');
+    const blurredTarget = activeWv || document.querySelector('#split-container .aero-ntp:not(.hidden), #split-container .panel-placeholder:not(.hidden)');
     const settingsSiteBlur =
-      getComputedStyle(settingsOv).backdropFilter.includes('blur') &&
-      (!activeWv || getComputedStyle(activeWv).filter.includes('blur')) &&
+      getComputedStyle(settingsOv).backdropFilter === 'none' &&
+      (!blurredTarget || getComputedStyle(blurredTarget).filter.includes('blur')) &&
       getComputedStyle(sb).filter === 'none';
     const cmdNoBlur = getComputedStyle(cmdOv).backdropFilter === 'none';
     const ovRect = settingsOv.getBoundingClientRect();

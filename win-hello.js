@@ -1,6 +1,9 @@
 'use strict';
 
 const { execFile } = require('node:child_process');
+const path = require('node:path');
+
+const POWERSHELL_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 const DEFAULT_REASON = 'Déverrouiller les mots de passe Aero';
 const AVAILABILITY_CACHE_MS = 30 * 1000;
@@ -26,7 +29,7 @@ function runPowerShell(script, timeoutMs) {
   return new Promise((resolve, reject) => {
     const encoded = encodePowerShell(script);
     execFile(
-      'powershell.exe',
+      POWERSHELL_EXE,
       ['-NoProfile', '-NonInteractive', '-Sta', '-EncodedCommand', encoded],
       { windowsHide: true, timeout: timeoutMs, maxBuffer: 64 * 1024 },
       (err, stdout) => {
@@ -64,7 +67,7 @@ function checkWindowsHelloAvailability({ force = false } = {}) {
       return result;
     })
     .catch(() => {
-      const result = { available: false, status: 'Unavailable' };
+      const result = { available: false, status: 'Unavailable', transientError: true };
       cachedAvailability = result;
       cachedAt = Date.now();
       return result;

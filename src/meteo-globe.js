@@ -404,7 +404,19 @@
     let uniforms = null;
     let anisoExt = null;
     let maxAniso = 1;
+    let quadBuf = null;
+    let cachedDpr = 1;
     const glTextures = [];
+
+    const onContextLost = e => {
+      e.preventDefault();
+      gl = null;
+      program = null;
+      uniforms = null;
+      quadBuf = null;
+      glTextures.length = 0;
+    };
+    glCanvas.addEventListener('webglcontextlost', onContextLost, false);
 
     try {
       gl = glCanvas.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: false }) ||
@@ -417,13 +429,15 @@
           gl.attachShader(program, vs);
           gl.attachShader(program, fs);
           gl.linkProgram(program);
+          try { gl.deleteShader(vs); gl.deleteShader(fs); } catch {}
           if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+            try { gl.deleteProgram(program); } catch {}
             program = null;
             gl = null;
           } else {
             gl.useProgram(program);
-            const buf = gl.createBuffer();
-            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            quadBuf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
             gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
             const aPos = gl.getAttribLocation(program, 'aPos');
             gl.enableVertexAttribArray(aPos);
@@ -504,6 +518,7 @@
     const resize = () => {
       const rect = wrap.getBoundingClientRect();
       const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+      cachedDpr = dpr;
       const w = Math.max(120, Math.round(rect.width || 280));
       const h = Math.max(120, Math.round(rect.height || 260));
       glCanvas.width = Math.round(w * dpr);
@@ -551,8 +566,7 @@
 
     // Minimalist luxury precision-instrument city beacon
     const drawCityHud = (ctx, cx, cy, w, h, radius, tSec) => {
-      const rawDpr = hudCanvas.width / Math.max(1, hudCanvas.getBoundingClientRect().width || w);
-      const dpr = Math.max(0.5, Math.min(2.5, Number.isFinite(rawDpr) && rawDpr > 0 ? rawDpr : 1));
+      const dpr = Math.max(0.5, Math.min(2.5, cachedDpr || 1));
       if (gl) ctx.clearRect(0, 0, w, h);
 
       const [vx, vy, vz] = latLonToVec3(city.lat, city.lon);
@@ -786,13 +800,19 @@
         wrap.removeEventListener('pointermove', onMove);
         wrap.removeEventListener('pointerup', onUp);
         wrap.removeEventListener('pointercancel', onUp);
+        glCanvas.removeEventListener('webglcontextlost', onContextLost, false);
         if (gl) {
           for (const t of glTextures) {
             try { gl.deleteTexture(t); } catch {}
           }
+          if (quadBuf) {
+            try { gl.deleteBuffer(quadBuf); } catch {}
+            quadBuf = null;
+          }
           if (program) {
             try { gl.deleteProgram(program); } catch {}
           }
+          try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
         }
       }
     };

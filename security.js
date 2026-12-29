@@ -446,12 +446,12 @@ function guard(ipc, getHost, isExtraHost = null) {
       } else if (channel === 'pdf-open-dialog') {
         if (data !== undefined) return;
       } else if (channel === 'pdf-read-file') {
-        if (!record(data) || !text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || !/\.pdf$/i.test(data.filePath)) return;
+        if (!record(data) || !text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || /^(?:\\\\|\/\/|\\\?\\|\\\\\.\\)/.test(data.filePath) || !/\.pdf$/i.test(data.filePath)) return;
       } else if (channel === 'pdf-get-printers') {
         if (data !== undefined) return;
       } else if (channel === 'pdf-print-file') {
         if (!record(data)) return;
-        const hasPath = text(data.filePath, 1024) && !/[\x00-\x1f]/.test(data.filePath) && /\.pdf$/i.test(data.filePath);
+        const hasPath = text(data.filePath, 1024) && !/[\x00-\x1f]/.test(data.filePath) && !/^(?:\\\\|\/\/|\\\?\\|\\\\\.\\)/.test(data.filePath) && /\.pdf$/i.test(data.filePath);
         const hasBytes = data.bytes instanceof Uint8Array && data.bytes.byteLength > 0 && data.bytes.byteLength <= 50 * 1024 * 1024;
         const hasPages = Array.isArray(data.pages) && data.pages.length >= 1 && data.pages.length <= 120 &&
           data.pages.every(p => text(p, 15 * 1024 * 1024) && /^data:image\/png;base64,[a-z0-9+/=\s]+$/i.test(p));
@@ -462,7 +462,7 @@ function guard(ipc, getHost, isExtraHost = null) {
         if (data.landscape !== undefined && !flag(data.landscape)) return;
       } else if (channel === 'pdf-save-file') {
         if (!record(data) || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > 150 * 1024 * 1024) return;
-        if (data.filePath !== undefined && data.filePath !== '' && (!text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || !/\.pdf$/i.test(data.filePath))) return;
+        if (data.filePath !== undefined && data.filePath !== '' && (!text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || /^(?:\\\\|\/\/|\\\?\\|\\\\\.\\)/.test(data.filePath) || !/\.pdf$/i.test(data.filePath))) return;
         if (data.defaultName !== undefined && (!text(data.defaultName, 255) || /[\x00-\x1f]/.test(data.defaultName))) return;
         if (data.saveAs !== undefined && !flag(data.saveAs)) return;
       } else if (channel === 'pdf-download-file') {
@@ -476,7 +476,7 @@ function guard(ipc, getHost, isExtraHost = null) {
       } else if (channel === 'image-copy-clipboard') {
         if (!record(data) || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > 50 * 1024 * 1024) return;
       } else if (channel === 'image-read-file') {
-        if (!record(data) || !text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || !/\.(png|jpe?g|webp|gif|bmp|svg|ico|avif|jfif)$/i.test(data.filePath)) return;
+        if (!record(data) || !text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || /^(?:\\\\|\/\/|\\\?\\|\\\\\.\\)/.test(data.filePath) || !/\.(png|jpe?g|webp|gif|bmp|svg|ico|avif|jfif)$/i.test(data.filePath)) return;
       } else if (channel === 'image-read-clipboard') {
         if (data !== undefined) return;
       } else if (channel === 'pdf-pick-merge-files' || channel === 'pdf-pick-image-file') {

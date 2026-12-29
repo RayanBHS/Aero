@@ -59,13 +59,6 @@ function populateGhostIcon(container, tab) {
   }
 }
 
-function buildTabIconGhost(tabId) {
-  const ghost = document.createElement('div');
-  ghost.className = 'tab-preview is-compact';
-  populateGhostIcon(ghost, state.tabs.find(t => t.id === tabId));
-  return ghost;
-}
-
 function buildTabGhost(tabId, width = 220, compact = false) {
   const tab = state.tabs.find(t => t.id === tabId);
   const isVisible = Boolean(tab && activePanes().some(p => state.activeTabId[p] === tab.id));
@@ -569,6 +562,7 @@ function setupDragAndDrop() {
   });
 
   window.addEventListener('pointercancel', () => finish());
+  window.addEventListener('blur', () => finish());
   window.addEventListener('keydown', e => { if (e.key === 'Escape') finish(); });
 
   setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker);
@@ -897,5 +891,6 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
   });
 
   window.addEventListener('pointercancel', () => finishTop(false));
+  window.addEventListener('blur', () => finishTop(false));
   window.addEventListener('keydown', e => { if (e.key === 'Escape') finishTop(false); });
 }

@@ -185,7 +185,8 @@ function saveHistory()  {
       : h
   ), 1200);
 }
-function saveTabs()     { scheduleSave('save-tabs', () => state.tabs.filter(t => !t.private), 1200); }
+const IS_SECONDARY_WINDOW = typeof location !== 'undefined' && new URLSearchParams(location.search).get('secondary') === '1';
+function saveTabs()     { if (IS_SECONDARY_WINDOW) return; scheduleSave('save-tabs', () => state.tabs.filter(t => !t.private), 1200); }
 function saveSpaces()   { scheduleSave('save-spaces', () => SPACES, 250); }
 function saveFolders()  { scheduleSave('save-folders', () => state.folders, 250); }
 function saveBoosts()   { scheduleSave('save-boosts', () => state.boosts, 250); }

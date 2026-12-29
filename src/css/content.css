@@ -780,18 +780,6 @@ html.theme-light .aero-drop-overlay {
   background: linear-gradient(180deg, #fafafa 0%, #f0f0f0 100%);
   color: #999;
 }
-.placeholder-logo {
-  width: 48px; height: 48px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, var(--space-color), #10b981);
-  margin-bottom: 18px;
-  box-shadow: 0 0 20px rgba(var(--space-color-rgb), .25);
-  animation: pulse 3s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%, 100% { transform: scale(1); }
-  50%      { transform: scale(1.05); box-shadow: 0 0 30px rgba(var(--space-color-rgb), .4); }
-}
 .panel-placeholder h2 { font-size: 20px; font-weight: 700; color: #333; margin-bottom: 6px; }
 .panel-placeholder p  { font-size: 12.5px; color: #888; }
 .panel-placeholder kbd {
@@ -1298,13 +1286,6 @@ html.theme-light .aero-mark__dark {
 html.theme-light .aero-mark__light {
   display: block !important;
 }
-.ntp-wordmark {
-  font-size: 27px;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-  color: var(--popup-text);
-  line-height: 1;
-}
 .ntp-private-pill {
   font-size: 11px;
   font-weight: 600;
@@ -1653,6 +1634,8 @@ html.theme-light .pane-loading-veil {
   height: 2px;
   background: var(--space-color);
   opacity: 0.9;
+}
+.pane-loading-veil.show::before {
   animation: paneVeilBar 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 @keyframes paneVeilBar {
@@ -2375,8 +2358,7 @@ html.theme-light .ai-panel-send {
   color: #ffffff;
 }
 
-.omnibox-ai-btn.is-ai-ready,
-.top-ai-btn.is-ai-ready {
+.omnibox-ai-btn.is-ai-ready {
   color: var(--space-color);
 }
 

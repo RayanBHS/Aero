@@ -260,10 +260,6 @@
     }
   }
 
-  function playGentleChime() {
-    return playAlarmPhrase('pomodoro');
-  }
-
   function formatStopwatch(ms) {
     const totalCs = Math.max(0, Math.floor(ms / 10));
     const cs = totalCs % 100;
@@ -739,8 +735,14 @@
     };
 
     const updateReadout = () => {
+      rafId = null;
       const now = Date.now();
-      if (checkDeadlines()) return;
+      if (checkDeadlines()) {
+        if ((swRunning || tmRunning || pomoRunning) && !document.hidden && !window.__aeroAppHidden) {
+          rafId = requestAnimationFrame(updateReadout);
+        }
+        return;
+      }
       if (mode === 'stopwatch') {
         const current = swRunning ? (swElapsed + (now - swStartAt)) : swElapsed;
         const txt = formatStopwatch(current);
@@ -1927,9 +1929,16 @@
       trRow.appendChild(b);
       return b;
     };
+    let fhBtn = null;
+    let fvBtn = null;
     mkTrBtn(IMG_ICONS.rotL, '−90°', 'rot-l', item => {
       const ed = item.edits;
       ed.rotation = (ed.rotation - 90 + 360) % 360;
+      const prevFh = ed.flipH;
+      ed.flipH = ed.flipV;
+      ed.flipV = prevFh;
+      fhBtn?.classList.toggle('is-active', ed.flipH);
+      fvBtn?.classList.toggle('is-active', ed.flipV);
       const c = ed.crop;
       ed.crop = { x: c.y, y: clampVal(1 - (c.x + c.w), 0, 1), w: c.h, h: c.w };
       draftCrop = { ...ed.crop };
@@ -1942,6 +1951,11 @@
     mkTrBtn(IMG_ICONS.rotR, '+90°', 'rot-r', item => {
       const ed = item.edits;
       ed.rotation = (ed.rotation + 90) % 360;
+      const prevFh = ed.flipH;
+      ed.flipH = ed.flipV;
+      ed.flipV = prevFh;
+      fhBtn?.classList.toggle('is-active', ed.flipH);
+      fvBtn?.classList.toggle('is-active', ed.flipV);
       const c = ed.crop;
       ed.crop = { x: clampVal(1 - (c.y + c.h), 0, 1), y: c.x, w: c.h, h: c.w };
       draftCrop = { ...ed.crop };
@@ -1951,14 +1965,14 @@
       wInp.value = String(ed.targetW);
       hInp.value = String(ed.targetH);
     });
-    const fhBtn = mkTrBtn(IMG_ICONS.flipH, 'Miroir H', 'flip-h', (item, b) => {
+    fhBtn = mkTrBtn(IMG_ICONS.flipH, 'Miroir H', 'flip-h', (item, b) => {
       item.edits.flipH = !item.edits.flipH;
       const c = item.edits.crop;
       item.edits.crop = { x: clampVal(1 - (c.x + c.w), 0, 1), y: c.y, w: c.w, h: c.h };
       draftCrop = { ...item.edits.crop };
       b.classList.toggle('is-active', item.edits.flipH);
     });
-    const fvBtn = mkTrBtn(IMG_ICONS.flipV, 'Miroir V', 'flip-v', (item, b) => {
+    fvBtn = mkTrBtn(IMG_ICONS.flipV, 'Miroir V', 'flip-v', (item, b) => {
       item.edits.flipV = !item.edits.flipV;
       const c = item.edits.crop;
       item.edits.crop = { x: c.x, y: clampVal(1 - (c.y + c.h), 0, 1), w: c.w, h: c.h };
@@ -2228,7 +2242,13 @@
 
       ctx.save();
       ctx.filter = buildFilterCss(ed);
-      ctx.scale(outW / cw, outH / ch);
+      if (ed.format === 'image/x-icon' && !ignoreCrop && Math.abs(cw - ch) > 0.5) {
+        const fit = Math.min(outW / cw, outH / ch);
+        ctx.translate((outW - cw * fit) / 2, (outH - ch * fit) / 2);
+        ctx.scale(fit, fit);
+      } else {
+        ctx.scale(outW / cw, outH / ch);
+      }
       ctx.translate(rotW / 2 - cx, rotH / 2 - cy);
       ctx.scale(ed.flipH ? -1 : 1, ed.flipV ? -1 : 1);
       const totalDeg = ed.rotation + ed.straighten;
@@ -2629,20 +2649,28 @@
         if (cropDrag.aspect) {
           // Enforce target pixel aspect ratio (w * rotW) / (h * rotH) = aspect
           const normRatio = cropDrag.aspect / cropDrag.imgRatio;
+          const minW = Math.max(MIN_CROP, MIN_CROP * normRatio);
+          const minH = minW / normRatio;
           if (cropDrag.mode === 'n' || cropDrag.mode === 's') {
+            const roomH = cropDrag.mode === 'n' ? bottom : (1 - top);
+            h = clampVal(h, minH, Math.min(roomH, 1 / normRatio));
             w = h * normRatio;
-            if (w > 1) { w = 1; h = w / normRatio; }
             left = clampVal(o.x + (o.w - w) / 2, 0, 1 - w);
+            if (cropDrag.mode === 'n') top = bottom - h;
           } else {
+            const maxW = cropDrag.mode.includes('w') ? right : (1 - left);
+            const maxH = cropDrag.mode.includes('n') ? bottom : (1 - top);
+            w = clampVal(w, minW, Math.min(maxW, maxH * normRatio));
             h = w / normRatio;
-            if (h > 1) { h = 1; w = h * normRatio; }
             if (cropDrag.mode.includes('w')) left = right - w;
             if (cropDrag.mode.includes('n')) top = bottom - h;
           }
           left = clampVal(left, 0, 1 - w);
           top = clampVal(top, 0, 1 - h);
+          draftCrop = { x: left, y: top, w, h };
+        } else {
+          draftCrop = { x: left, y: top, w: Math.max(MIN_CROP, w), h: Math.max(MIN_CROP, h) };
         }
-        draftCrop = { x: left, y: top, w: Math.max(MIN_CROP, w), h: Math.max(MIN_CROP, h) };
       }
       renderCropOverlay();
     });

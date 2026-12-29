@@ -35,23 +35,23 @@ jobs:
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $current = "$($pkg.devDependencies.electron)".TrimStart('^~')
           Write-Host "Current Electron: $current | Latest Electron: $latest"
-          $isNewer = node -e "const p = s => s.split('-')[0].split('.').map(n => parseInt(n,10)||0); const a=p('$latest'), b=p('$current'); let d=0; for(let i=0;i<3;i++){ if(a[i]!==b[i]){ d=a[i]-b[i]; break; } } console.log(d > 0 ? 'true' : 'false');"
+          $env:AERO_LATEST_ELECTRON = $latest
+          $env:AERO_CURRENT_ELECTRON = $current
+          $isNewer = node -e "const p = s => String(s||'').split('-')[0].split('.').map(n => parseInt(n,10)||0); const a=p(process.env.AERO_LATEST_ELECTRON), b=p(process.env.AERO_CURRENT_ELECTRON); let d=0; for(let i=0;i<3;i++){ if(a[i]!==b[i]){ d=a[i]-b[i]; break; } } console.log(d > 0 ? 'true' : 'false');"
           "latest=$latest" >> $env:GITHUB_OUTPUT
           "current=$current" >> $env:GITHUB_OUTPUT
           "is_newer=$isNewer" >> $env:GITHUB_OUTPUT
 
       - name: Update Electron, test, bump version, commit and tag
-        if: steps.check.outputs.is_newer == 'true' || github.event_name == 'workflow_dispatch'
+        if: steps.check.outputs.is_newer == 'true'
         id: bump
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST_ELECTRON: ${{ steps.check.outputs.latest }}
         run: |
-          $latest = "${{ steps.check.outputs.latest }}"
-          $isNewer = "${{ steps.check.outputs.is_newer }}"
-          if ($isNewer -eq 'true') {
-            npm install --save-dev --save-exact "electron@$latest"
-          }
+          $latest = $env:LATEST_ELECTRON
+          npm install --save-dev --save-exact "electron@$latest"
           node --test tests/security.test.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -67,15 +67,44 @@ jobs:
           git push origin "v$newVer"
 
       - name: Build and publish GitHub Release
-        if: steps.check.outputs.is_newer == 'true' || github.event_name == 'workflow_dispatch'
+        if: steps.check.outputs.is_newer == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW_VERSION: ${{ steps.bump.outputs.new_version }}
         run: |
-          npx electron-builder --win nsis --publish never
+          npx electron-builder --win nsis portable --publish never
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tag = "v${{ steps.bump.outputs.new_version }}"
-          $files = Get-ChildItem -Path "dist/release" -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'latest.yml' } | ForEach-Object { $_.FullName }
+          $latestYml = "dist/release/latest.yml"
+          if (-not (Test-Path $latestYml)) {
+            Write-Error "Missing $latestYml"
+            exit 1
+          }
+          $ymlUrls = Select-String -Path $latestYml -Pattern '^\s*-?\s*url:\s*(.+)$' | ForEach-Object { $_.Matches[0].Groups[1].Value.Trim().Trim('"', "'") }
+          if (-not $ymlUrls -or $ymlUrls.Count -eq 0) {
+            Write-Error "No url entries found in $latestYml"
+            exit 1
+          }
+          foreach ($u in $ymlUrls) {
+            if ($u -match '\s') {
+              Write-Error "latest.yml url contains whitespace: '$u'"
+              exit 1
+            }
+            $expectedPath = Join-Path "dist/release" $u
+            if (-not (Test-Path $expectedPath)) {
+              Write-Error "latest.yml references missing file: $expectedPath"
+              exit 1
+            }
+          }
+          $tag = "v$env:NEW_VERSION"
+          $releaseItems = Get-ChildItem -Path "dist/release" -File | Where-Object { $_.Extension -in @('.exe', '.blockmap') -or $_.Name -eq 'latest.yml' }
+          foreach ($item in $releaseItems) {
+            if ($item.Name -match '\s') {
+              Write-Error "Release asset filename contains whitespace: '$($item.Name)'"
+              exit 1
+            }
+          }
+          $files = $releaseItems | ForEach-Object { $_.FullName }
           gh release view $tag --repo "${{ github.repository }}" > $null 2>&1
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $files --clobber --repo "${{ github.repository }}"

@@ -13,6 +13,9 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
+const POWERSHELL_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const REG_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+
 const MAX_IMPORT_FILE_BYTES = 30 * 1024 * 1024;
 const MAX_FOLDER_DEPTH = 12;
 const DEFAULT_HISTORY_LIMIT = 1500;
@@ -566,6 +569,7 @@ function parseNetscapeBookmarksHtml(html, options = {}) {
 
   let i = 0;
   const len = html.length;
+  const htmlLower = html.toLowerCase();
   while (i < len) {
     const lt = html.indexOf('<', i);
     if (lt < 0) break;
@@ -583,7 +587,7 @@ function parseNetscapeBookmarksHtml(html, options = {}) {
     const attrs = spIdx >= 0 ? body.slice(spIdx + 1) : '';
 
     if (tagName === 'H3' && !isClose) {
-      const closeIdx = html.toLowerCase().indexOf('</h3>', i);
+      const closeIdx = htmlLower.indexOf('</h3>', i);
       const textContent = closeIdx >= 0 ? html.slice(i, closeIdx) : '';
       if (closeIdx >= 0) i = closeIdx + 5;
       const cleanName = cleanText(decodeHtmlEntities(textContent.replace(/<[^>]*>/g, '')), 128, 'Dossier');
@@ -632,7 +636,7 @@ function parseNetscapeBookmarksHtml(html, options = {}) {
     if (tagName === 'A' && !isClose) {
       const hrefRaw = decodeHtmlEntities(extractTagAttr(attrs, 'href'));
       const url = cleanUrl(hrefRaw, security);
-      const closeIdx = html.toLowerCase().indexOf('</a>', i);
+      const closeIdx = htmlLower.indexOf('</a>', i);
       const textContent = closeIdx >= 0 ? html.slice(i, closeIdx) : '';
       if (closeIdx >= 0) i = closeIdx + 4;
       if (!url) continue;
@@ -832,7 +836,7 @@ function unwrapWindowsDpapiKey(dpapiBlob) {
       '[Convert]::ToBase64String($plain)'
     ].join('\n');
     const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-    const stdout = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    const stdout = execFileSync(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       input: Buffer.from(dpapiBlob).toString('base64'),
       encoding: 'utf8',
       windowsHide: true,
@@ -1217,7 +1221,7 @@ function discoverWindowsRegistryBrowsers(env = process.env) {
   for (const root of roots) {
     let output = '';
     try {
-      output = execFileSync('reg.exe', ['query', root.query, '/s'], {
+      output = execFileSync(REG_EXE, ['query', root.query, '/s'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 4000,
@@ -1283,7 +1287,7 @@ function findAppxPackageRoots(prefixes = []) {
   const regRoot = 'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages';
   let output = '';
   try {
-    output = execFileSync('reg.exe', ['query', regRoot, '/s', '/v', 'PackageRootFolder'], {
+    output = execFileSync(REG_EXE, ['query', regRoot, '/s', '/v', 'PackageRootFolder'], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 5000,
@@ -1887,7 +1891,7 @@ function extractWindowsExeIcons(exePaths = []) {
     ].join('\n');
 
     const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-    const stdout = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    const stdout = execFileSync(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 6000,

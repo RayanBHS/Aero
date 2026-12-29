@@ -1050,8 +1050,7 @@ function initEventListeners() {
 
   document.querySelectorAll('.popover-close').forEach(btn => {
     btn.addEventListener('click', () => {
-      const id = btn.dataset.close;
-      if (id) document.getElementById(id).classList.remove('show');
+      closeAllPopovers();
     });
   });
 
@@ -1252,10 +1251,6 @@ function openTopSpacesPicker(anchorEl) {
       if (!Number.isNaN(idx) && SPACES[idx]) switchSpace(idx);
     }
   });
-}
-
-function openTopMaxPicker() {
-  if (typeof toggleAiSidebar === 'function') toggleAiSidebar();
 }
 
 function initTopChromeListeners() {
@@ -1586,7 +1581,7 @@ function handleMouseNavCommand(dir) {
       }
       return;
     }
-    const panel = state.splitMode ? hoveredSplitPanel : getFocusedPanel();
+    const panel = state.splitActive ? hoveredSplitPanel : getFocusedPanel();
     const wv = getActiveWebview(panel) || getActiveWebview(getFocusedPanel());
     if (wv) {
       try {
@@ -1604,7 +1599,7 @@ function handleMouseNavCommand(dir) {
       if (pwv) { try { pwv.reload(); } catch {} }
       return;
     }
-    const panel = state.splitMode ? hoveredSplitPanel : getFocusedPanel();
+    const panel = state.splitActive ? hoveredSplitPanel : getFocusedPanel();
     const wv = getActiveWebview(panel) || getActiveWebview(getFocusedPanel());
     if (wv) { try { wv.reload(); } catch {} }
   }
@@ -1612,15 +1607,13 @@ function handleMouseNavCommand(dir) {
 
 function setupSidebarSpaceNavigation() {
   const sidebar = document.getElementById('sidebar');
-  const leftPanel = document.getElementById('left-panel');
-  const rightPanel = document.getElementById('right-panel');
-  if (leftPanel) {
-    leftPanel.addEventListener('pointerenter', () => { hoveredSplitPanel = 'left'; });
-    leftPanel.addEventListener('pointermove', () => { hoveredSplitPanel = 'left'; });
-  }
-  if (rightPanel) {
-    rightPanel.addEventListener('pointerenter', () => { hoveredSplitPanel = 'right'; });
-    rightPanel.addEventListener('pointermove', () => { hoveredSplitPanel = 'right'; });
+  const paneIds = typeof PANES !== 'undefined' && Array.isArray(PANES) ? PANES : ['left', 'right', 'pane3', 'pane4'];
+  for (const side of paneIds) {
+    const panelEl = document.getElementById(`${side}-panel`);
+    if (panelEl) {
+      panelEl.addEventListener('pointerenter', () => { hoveredSplitPanel = side; });
+      panelEl.addEventListener('pointermove', () => { hoveredSplitPanel = side; });
+    }
   }
 
   // Global Mouse4/Mouse5 fallback outside sidebar / top-chrome (e.g. NTP, internal apps, modals)
