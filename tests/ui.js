@@ -4317,6 +4317,56 @@ app.whenReady().then(async () => {
   });
   assert.deepEqual(mockTranslateCalls.map(c => c[0]), ['page', 'restore', 'page', 'text']);
 
+  // Aero Boost quick page actions at top of panel
+  const boostQuickCheck = await run(`(async () => {
+    const t = createNewTab('https://example.org/boost-quick', false, state.activeSpace, 'Boost Quick', false);
+    selectTab(t.id);
+    await new Promise(r => setTimeout(r, 80));
+    const origGetGuest = getActiveGuestInfo;
+    getActiveGuestInfo = () => ({ panel: 'left', tab: t, wv: null, guestId: 8888 });
+    try {
+      openBoostPanel();
+      const body = document.querySelector('#boost-panel .boost-body');
+      const quickFirst = Boolean(body?.firstElementChild?.classList.contains('boost-quick-section'));
+      const tileCount = document.querySelectorAll('#boost-panel .boost-quick-tile').length;
+      const hasZoomAndUtils = Boolean(
+        document.getElementById('boost-zoom-out') &&
+        document.getElementById('boost-zoom-reset') &&
+        document.getElementById('boost-zoom-in') &&
+        document.getElementById('boost-action-find') &&
+        document.getElementById('boost-action-mute') &&
+        document.getElementById('boost-action-copy-url')
+      );
+
+      // Live zoom update inside Boost
+      document.getElementById('boost-zoom-in').click();
+      const zoomAfterIn = document.getElementById('boost-zoom-reset').textContent;
+      document.getElementById('boost-zoom-reset').click();
+      const zoomAfterReset = document.getElementById('boost-zoom-reset').textContent;
+
+      // Translate tile triggers translation and closes Boost
+      document.getElementById('boost-action-translate').click();
+      await new Promise(r => setTimeout(r, 60));
+      const boostClosed = !document.getElementById('boost-panel').classList.contains('show');
+      const translateBarShown = !document.getElementById('translate-bar').classList.contains('hidden');
+
+      document.getElementById('translate-close-btn').click();
+      closeTab(t.id);
+      return { quickFirst, tileCount, hasZoomAndUtils, zoomAfterIn, zoomAfterReset, boostClosed, translateBarShown };
+    } finally {
+      getActiveGuestInfo = origGetGuest;
+    }
+  })()`);
+  assert.deepEqual(boostQuickCheck, {
+    quickFirst: true,
+    tileCount: 4,
+    hasZoomAndUtils: true,
+    zoomAfterIn: '110%',
+    zoomAfterReset: '100%',
+    boostClosed: true,
+    translateBarShown: true
+  });
+
   assert.deepEqual(errors,[]);
   console.log('Smoke tests passed');
   app.exit(0);

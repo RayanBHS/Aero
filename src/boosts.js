@@ -203,6 +203,27 @@ function positionBoostPanel(anchorEl = null) {
   panel.style.right = 'auto';
 }
 
+function syncBoostQuickActions(tab) {
+  const trBtn = document.getElementById('boost-action-translate');
+  if (trBtn) {
+    const active = Boolean(tab && typeof isTabTranslated === 'function' && isTabTranslated(tab.id));
+    trBtn.classList.toggle('is-active', active);
+    trBtn.setAttribute('aria-pressed', String(active));
+  }
+  const zoomBtn = document.getElementById('boost-zoom-reset');
+  if (zoomBtn) {
+    const factor = tab && typeof getZoomForUrl === 'function' ? getZoomForUrl(tab.url) : 1.0;
+    zoomBtn.textContent = `${Math.round(factor * 100)}%`;
+  }
+  const muteBtn = document.getElementById('boost-action-mute');
+  if (muteBtn) {
+    const muted = Boolean(tab && state.mutedTabs?.has(tab.id));
+    muteBtn.classList.toggle('is-active', muted);
+    muteBtn.setAttribute('aria-pressed', String(muted));
+    muteBtn.title = muted ? 'Rétablir le son' : 'Couper le son';
+  }
+}
+
 function openBoostPanel(anchorEl = null) {
   const panel = document.getElementById('boost-panel');
   const tab = state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]);
@@ -228,6 +249,7 @@ function openBoostPanel(anchorEl = null) {
   syncBoostCodeSection(cssVal, jsVal, { autoOpen: true });
   setBoostCodeTab(jsVal.trim() && !cssVal.trim() ? 'js' : 'css');
   document.getElementById('boost-ai-bar')?.classList.toggle('hidden', typeof isAiUnlocked !== 'function' || !isAiUnlocked());
+  syncBoostQuickActions(tab);
 
   panel.classList.add('show');
   positionBoostPanel(anchorEl);
@@ -270,6 +292,46 @@ function setupBoostPanel() {
     }
   });
   document.getElementById('boost-close-btn')?.addEventListener('click', closeBoostPanel);
+
+  const getCurrentBoostTab = () => state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]) || null;
+  document.getElementById('boost-action-translate')?.addEventListener('click', () => {
+    closeBoostPanel();
+    if (typeof translateCurrentPage === 'function') translateCurrentPage();
+  });
+  document.getElementById('boost-action-reader')?.addEventListener('click', () => {
+    closeBoostPanel();
+    if (typeof openReaderMode === 'function') openReaderMode();
+  });
+  document.getElementById('boost-action-capture')?.addEventListener('click', () => {
+    closeBoostPanel();
+    if (typeof startRegionCapture === 'function') startRegionCapture();
+  });
+  document.getElementById('boost-action-print')?.addEventListener('click', () => {
+    closeBoostPanel();
+    if (typeof printActiveGuestPage === 'function') printActiveGuestPage();
+  });
+  for (const [btnId, act] of [['boost-zoom-out', 'zoom-out'], ['boost-zoom-reset', 'zoom-reset'], ['boost-zoom-in', 'zoom-in']]) {
+    document.getElementById(btnId)?.addEventListener('click', () => {
+      if (typeof adjustZoom === 'function') adjustZoom(act);
+      syncBoostQuickActions(getCurrentBoostTab());
+    });
+  }
+  document.getElementById('boost-action-find')?.addEventListener('click', () => {
+    closeBoostPanel();
+    if (typeof openFindBar === 'function') openFindBar();
+  });
+  document.getElementById('boost-action-mute')?.addEventListener('click', () => {
+    const tab = getCurrentBoostTab();
+    if (!tab) return;
+    if (typeof toggleTabMute === 'function') toggleTabMute(tab.id);
+    syncBoostQuickActions(tab);
+  });
+  document.getElementById('boost-action-copy-url')?.addEventListener('click', () => {
+    const tab = getCurrentBoostTab();
+    if (!tab?.url) return;
+    window.api?.invoke?.('page-context-command', { action: 'copy-text', text: tab.url }).catch(() => {});
+    if (typeof showToast === 'function') showToast('Lien copié');
+  });
 
   document.querySelectorAll('#boost-panel .boost-font-pill[data-font]').forEach(btn => {
     btn.addEventListener('click', () => {

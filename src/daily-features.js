@@ -456,6 +456,10 @@ function clearTabTranslationState(tabId) {
   }
 }
 
+function isTabTranslated(tabId) {
+  return Boolean(tabId && tabTranslateState.get(tabId)?.showingTranslated);
+}
+
 async function translateCurrentPage(explicitTargetLang = null, explicitGuestId = null) {
   const { tab, guestId } = getActiveGuestInfo();
   const targetGuestId = Number.isSafeInteger(explicitGuestId) ? explicitGuestId : guestId;

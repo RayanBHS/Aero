@@ -2505,6 +2505,7 @@ html.theme-light .peek-overlay {
   left: 10px;
   z-index: 85;
   width: 316px;
+  max-height: calc(100% - 20px);
   background: var(--popup-bg);
   backdrop-filter: blur(22px) saturate(140%);
   -webkit-backdrop-filter: blur(22px) saturate(140%);
@@ -2568,6 +2569,131 @@ html.theme-light .peek-overlay {
   display: flex;
   flex-direction: column;
   gap: var(--fib-8);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.boost-body::-webkit-scrollbar { display: none; }
+
+/* Quick page actions at top of Aero Boost */
+.boost-quick-section {
+  background: var(--popup-surface);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.boost-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--fib-5);
+  padding: var(--fib-8);
+}
+.boost-quick-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: none;
+  border-radius: 9px;
+  padding: var(--fib-8) 4px;
+  background: color-mix(in srgb, var(--popup-text) 4%, transparent);
+  color: var(--popup-text-muted);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+  transition: background .12s ease, color .12s ease;
+}
+.boost-quick-tile span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.boost-quick-tile:hover {
+  background: var(--popup-hover);
+  color: var(--popup-text);
+}
+.boost-quick-tile.is-active {
+  background: color-mix(in srgb, var(--space-color) 20%, transparent);
+  color: var(--popup-text);
+}
+.boost-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fib-8);
+  padding: var(--fib-8);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--popup-text) 6%, transparent);
+}
+.boost-zoom-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--popup-text) 5%, transparent);
+}
+.boost-zoom-btn,
+.boost-zoom-value {
+  border: none;
+  background: transparent;
+  color: var(--popup-text);
+  font-family: var(--font);
+  cursor: pointer;
+  border-radius: 999px;
+  transition: background .12s ease;
+}
+.boost-zoom-btn {
+  width: 24px;
+  height: 24px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.boost-zoom-value {
+  min-width: 44px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.boost-zoom-btn:hover,
+.boost-zoom-value:hover {
+  background: var(--popup-hover);
+}
+.boost-util-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.boost-util-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--popup-text) 4%, transparent);
+  color: var(--popup-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.boost-util-btn:hover {
+  background: var(--popup-hover);
+  color: var(--popup-text);
+}
+.boost-util-btn.is-active {
+  background: color-mix(in srgb, var(--space-color) 20%, transparent);
+  color: var(--popup-text);
 }
 
 /* Compact iOS-like switches inside Boost */
