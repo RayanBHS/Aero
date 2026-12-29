@@ -1,6 +1,30 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const {webURL, fileURL, faviconURL, allowedPartition} = require('./security');
+const PWA_HTML_URL = pathToFileURL(path.join(__dirname, 'src', 'pwa.html')).href;
+const PWA_PRELOAD_PATH = path.join(__dirname, 'src', 'pwa-preload.js');
+const BUILTIN_AERO_APPS = new Set(['calculatrice', 'notes', 'pdf', 'chrono', 'images', 'meteo']);
+
+function parseTrustedEmbeddedAerologieUrl(rawSrc) {
+  if (typeof rawSrc !== 'string' || !rawSrc) return null;
+  try {
+    const u = new URL(rawSrc);
+    if (u.protocol !== 'file:') return null;
+    const base = PWA_HTML_URL.split(/[?#]/)[0];
+    const target = `${u.protocol}//${u.host}${u.pathname}`;
+    const samePath = process.platform === 'win32'
+      ? target.toLowerCase() === base.toLowerCase()
+      : target === base;
+    if (!samePath) return null;
+    if (u.searchParams.get('embedded') !== '1') return null;
+    const appId = String(u.searchParams.get('app') || '').trim().toLowerCase();
+    if (!BUILTIN_AERO_APPS.has(appId)) return null;
+    return { appId };
+  } catch {
+    return null;
+  }
+}
 let nativeImage = null;
 try { ({ nativeImage } = require('electron')); } catch {}
 const allowedWeb = url => url === 'about:blank' || webURL(url);
@@ -8,8 +32,8 @@ const allowedAttach = url => allowedWeb(url) || fileURL(url);
 const allowed = allowedWeb;
 
 const TOP_COLOR_WORLD_ID = 1005;
-const TOP_COLOR_THROTTLE_MS = 48;
-const TOP_COLOR_CAPTURE_THROTTLE_MS = 160;
+const TOP_COLOR_THROTTLE_MS = 250;
+const TOP_COLOR_CAPTURE_THROTTLE_MS = 600;
 const PASSWORD_OBSERVER_WORLD_ID = 1006;
 const FAVICON_WORLD_ID = 1007;
 
@@ -116,8 +140,41 @@ const FAVICON_CACHE_MAX = 300;
 const FAVICON_CACHE_TTL_MS = 15 * 60 * 1000;
 const FAVICON_FAIL_MAX = 400;
 const FAVICON_FAIL_TTL_MS = 2 * 60 * 1000;
+const FAVICON_MAX_CONCURRENT = 4;
 const faviconCache = new Map();
 const faviconFailCache = new Map();
+const faviconInFlight = new Map();
+const faviconSessionIds = new WeakMap();
+let nextFaviconSessionId = 1;
+let activeFaviconFetches = 0;
+const faviconFetchWaiters = [];
+
+function getFaviconSessionId(ses) {
+  if (!ses || (typeof ses !== 'object' && typeof ses !== 'function')) return '0';
+  let id = faviconSessionIds.get(ses);
+  if (!id) {
+    id = String(nextFaviconSessionId++);
+    faviconSessionIds.set(ses, id);
+  }
+  return id;
+}
+
+function acquireFaviconFetchSlot() {
+  if (activeFaviconFetches < FAVICON_MAX_CONCURRENT) {
+    activeFaviconFetches++;
+    return Promise.resolve();
+  }
+  return new Promise(resolve => faviconFetchWaiters.push(resolve));
+}
+
+function releaseFaviconFetchSlot() {
+  if (faviconFetchWaiters.length) {
+    const next = faviconFetchWaiters.shift();
+    next();
+  } else {
+    activeFaviconFetches = Math.max(0, activeFaviconFetches - 1);
+  }
+}
 
 function setBoundedMap(map, key, val, max) {
   if (map.has(key)) map.delete(key);
@@ -211,15 +268,11 @@ function encodeFaviconDataUrl(buf, mime) {
         const resizeTo = maxDim => (size.width >= size.height
           ? { width: maxDim, quality: 'good' }
           : { height: maxDim, quality: 'good' });
-        let finalImg = (size.width > 64 || size.height > 64)
-          ? img.resize(resizeTo(64))
+        let finalImg = (size.width > 32 || size.height > 32)
+          ? img.resize(resizeTo(32))
           : img;
-        let dataUrl = finalImg.toDataURL();
-        if (dataUrl.length > 65536 && (size.width > 32 || size.height > 32)) {
-          finalImg = img.resize(resizeTo(32));
-          dataUrl = finalImg.toDataURL();
-        }
-        if (faviconURL(dataUrl)) return dataUrl;
+        const dataUrl = finalImg.toDataURL();
+        if (dataUrl.length <= 65536 && faviconURL(dataUrl)) return dataUrl;
       }
     } catch {}
   }
@@ -408,41 +461,68 @@ async function fetchFaviconCandidate(ses, candidate, refererUrl, page = null) {
     if (failAt && now - failAt < FAVICON_FAIL_TTL_MS) return null;
   }
   if (!ses || typeof ses.fetch !== 'function') return null;
-  const ctrl = new AbortController();
-  const timeoutId = setTimeout(() => ctrl.abort(), 4500);
+  const inFlightKey = `${getFaviconSessionId(ses)}|${candidate}`;
+  const existing = faviconInFlight.get(inFlightKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    await acquireFaviconFetchSlot();
+    const ctrl = new AbortController();
+    const timeoutId = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const headers = {
+        Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
+      };
+      let sameOriginRef = false;
+      if (refererUrl && webURL(refererUrl)) {
+        try {
+          const candOrigin = new URL(candidate).origin;
+          const refOrigin = new URL(refererUrl).origin;
+          if (candOrigin === refOrigin) {
+            headers.Referer = refOrigin + '/';
+            sameOriginRef = true;
+          }
+        } catch {}
+      }
+      const fetchOpts = { headers, signal: ctrl.signal };
+      if (!sameOriginRef) fetchOpts.referrerPolicy = 'no-referrer';
+      const res = await ses.fetch(candidate, fetchOpts);
+      if (!res || !res.ok) {
+        if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
+        return null;
+      }
+      const arrBuf = await res.arrayBuffer();
+      const buf = Buffer.from(arrBuf);
+      if (!buf.length || buf.length > 524288) {
+        if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
+        return null;
+      }
+      const ct = res.headers?.get?.('content-type') || '';
+      const mime = detectImageMime(buf, ct);
+      const dataUrl = encodeFaviconDataUrl(buf, mime);
+      if (!dataUrl || !faviconURL(dataUrl)) {
+        if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
+        return null;
+      }
+      if (canCache) {
+        faviconFailCache.delete(cacheKey);
+        setBoundedMap(faviconCache, cacheKey, { dataUrl, at: Date.now() }, FAVICON_CACHE_MAX);
+      }
+      return dataUrl;
+    } catch {
+      if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
+      return null;
+    } finally {
+      clearTimeout(timeoutId);
+      releaseFaviconFetchSlot();
+    }
+  })();
+
+  faviconInFlight.set(inFlightKey, task);
   try {
-    const headers = {
-      Accept: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
-    };
-    if (refererUrl && webURL(refererUrl)) headers.Referer = refererUrl;
-    const res = await ses.fetch(candidate, { headers, signal: ctrl.signal });
-    if (!res || !res.ok) {
-      if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
-      return null;
-    }
-    const arrBuf = await res.arrayBuffer();
-    const buf = Buffer.from(arrBuf);
-    if (!buf.length || buf.length > 524288) {
-      if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
-      return null;
-    }
-    const ct = res.headers?.get?.('content-type') || '';
-    const mime = detectImageMime(buf, ct);
-    const dataUrl = encodeFaviconDataUrl(buf, mime);
-    if (!dataUrl || !faviconURL(dataUrl)) {
-      if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
-      return null;
-    }
-    if (canCache) {
-      faviconFailCache.delete(cacheKey);
-      setBoundedMap(faviconCache, cacheKey, { dataUrl, at: Date.now() }, FAVICON_CACHE_MAX);
-    }
-    return dataUrl;
-  } catch {
-    if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
-    return null;
+    return await task;
   } finally {
-    clearTimeout(timeoutId);
+    if (faviconInFlight.get(inFlightKey) === task) faviconInFlight.delete(inFlightKey);
   }
 }
 
@@ -515,6 +595,8 @@ function normalizeInlineFavicon(raw) {
 function attachFaviconResolver(page, host) {
   let lastOrigin = '';
   let lastSentFavicon = '';
+  let lastResolvedCandidateUrl = '';
+  let pendingHasFresh = false;
   let pendingFavicons = [];
   let prevEventFavicons = new Set();
   let timer = null;
@@ -526,7 +608,7 @@ function attachFaviconResolver(page, host) {
     if (followupTimer) { clearTimeout(followupTimer); followupTimer = null; }
   };
 
-  const resolveNow = async () => {
+  const resolveNow = async ({ isFollowup = false } = {}) => {
     if (page.isDestroyed() || page._isAeroDevTools) return;
     const curUrl = page.getURL() || '';
     if (curUrl.startsWith('devtools://') || !webURL(curUrl)) return;
@@ -536,8 +618,10 @@ function attachFaviconResolver(page, host) {
       if (lastOrigin) prevEventFavicons = new Set();
       lastOrigin = origin;
       lastSentFavicon = '';
+      lastResolvedCandidateUrl = '';
     }
     const gen = ++resolveGen;
+    pendingHasFresh = false;
 
     const candidates = [];
     const seen = new Set();
@@ -551,12 +635,22 @@ function attachFaviconResolver(page, host) {
 
     for (const u of pendingFavicons) addCandidate(u);
 
+    let domLinks = [];
     try {
-      const domLinks = await page.executeJavaScriptInIsolatedWorld(FAVICON_WORLD_ID, [{ code: FAVICON_DOM_PROBE_SCRIPT }]);
-      if (Array.isArray(domLinks)) {
-        for (const u of domLinks) addCandidate(u);
+      const probed = await page.executeJavaScriptInIsolatedWorld(FAVICON_WORLD_ID, [{ code: FAVICON_DOM_PROBE_SCRIPT }]);
+      if (Array.isArray(probed)) {
+        domLinks = probed;
+        for (const u of probed) addCandidate(u);
       }
     } catch {}
+
+    if (isFollowup && lastSentFavicon) {
+      const topDom = domLinks[0] || '';
+      const isSpecialOverride = /^(?:chrome-extension|blob):/i.test(topDom) && topDom !== lastResolvedCandidateUrl;
+      if (!isSpecialOverride && (!topDom || topDom === lastResolvedCandidateUrl)) {
+        return;
+      }
+    }
 
     addCandidate(origin + '/favicon.ico');
     if (isPersistentFaviconSession(page.session)) {
@@ -571,6 +665,7 @@ function attachFaviconResolver(page, host) {
       try { nowOrigin = new URL(page.getURL() || '').origin; } catch {}
       if (nowOrigin !== origin) return;
       if (dataUrl) {
+        lastResolvedCandidateUrl = candidate;
         if (dataUrl !== lastSentFavicon && typeof host.send === 'function' && !(typeof host.isDestroyed === 'function' && host.isDestroyed())) {
           lastSentFavicon = dataUrl;
           try {
@@ -582,11 +677,11 @@ function attachFaviconResolver(page, host) {
     }
   };
 
-  const scheduleResolve = (delayMs = 80) => {
+  const scheduleResolve = (delayMs = 80, opts = {}) => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      resolveNow().catch(() => {});
+      resolveNow(opts).catch(() => {});
     }, delayMs);
   };
 
@@ -603,9 +698,11 @@ function attachFaviconResolver(page, host) {
         newlyAdded.sort((a, b) => scoreFaviconCandidate(b) - scoreFaviconCandidate(a));
         existing.sort((a, b) => scoreFaviconCandidate(b) - scoreFaviconCandidate(a));
         pendingFavicons = [...newlyAdded, ...existing].slice(0, 10);
+        pendingHasFresh = newlyAdded.length > 0;
       } else {
         fresh.sort((a, b) => scoreFaviconCandidate(b) - scoreFaviconCandidate(a));
         pendingFavicons = fresh.slice(0, 10);
+        pendingHasFresh = true;
       }
       prevEventFavicons = new Set(fresh);
       scheduleResolve(50);
@@ -617,6 +714,8 @@ function attachFaviconResolver(page, host) {
       if (nextOrigin !== lastOrigin) {
         lastOrigin = nextOrigin;
         lastSentFavicon = '';
+        lastResolvedCandidateUrl = '';
+        pendingHasFresh = false;
         pendingFavicons = [];
         prevEventFavicons = new Set();
         clearTimers();
@@ -624,17 +723,21 @@ function attachFaviconResolver(page, host) {
     } catch {
       lastOrigin = '';
       lastSentFavicon = '';
+      lastResolvedCandidateUrl = '';
+      pendingHasFresh = false;
       pendingFavicons = [];
       prevEventFavicons = new Set();
       clearTimers();
     }
   });
   page.on('did-finish-load', () => {
-    scheduleResolve(120);
+    if (!lastSentFavicon || pendingHasFresh) {
+      scheduleResolve(120);
+    }
     if (followupTimer) clearTimeout(followupTimer);
     followupTimer = setTimeout(() => {
       followupTimer = null;
-      if (!page.isDestroyed()) resolveNow().catch(() => {});
+      if (!page.isDestroyed()) resolveNow({ isFollowup: true }).catch(() => {});
     }, 1000);
   });
   page.on('did-navigate-in-page', (_ev, _url, isMainFrame) => {
@@ -654,19 +757,21 @@ const PASSWORD_SYNC_SCRIPT = `(() => {
     lastUser: '',
     focusSeq: 0,
     focusedField: '',
-    domVer: 1,
-    shadowVer: -1,
+    lastShadowScanAt: 0,
     shadowRoots: []
   });
 
   function getShadowRoots() {
-    if (store.shadowVer === store.domVer) return store.shadowRoots;
+    const now = Date.now();
+    if (store.lastShadowScanAt && now - store.lastShadowScanAt < 2000) {
+      return store.shadowRoots;
+    }
     const roots = [];
     const seen = new Set();
     const visit = root => {
-      if (!root || typeof root.querySelectorAll !== 'function') return;
+      if (!root || typeof root.getElementsByTagName !== 'function') return;
       let all = [];
-      try { all = root.querySelectorAll('*'); } catch {}
+      try { all = root.getElementsByTagName('*'); } catch {}
       for (let i = 0; i < all.length; i++) {
         const sr = all[i].shadowRoot;
         if (sr && !seen.has(sr)) {
@@ -678,7 +783,7 @@ const PASSWORD_SYNC_SCRIPT = `(() => {
     };
     visit(document);
     store.shadowRoots = roots;
-    store.shadowVer = store.domVer;
+    store.lastShadowScanAt = now;
     return roots;
   }
 
@@ -749,10 +854,11 @@ const PASSWORD_SYNC_SCRIPT = `(() => {
   }
 
   function isLoginEmailInput(el) {
-    if (!isUsernameCandidate(el) || !isVisible(el)) return false;
+    if (!isUsernameCandidate(el)) return false;
     const type = (el.type || '').toLowerCase();
-    if (type === 'email') return true;
-    return /(user|email|mail|login|ident|account|compte|pseudo|phone|tel|handle)/.test(getHint(el));
+    const looksLikeLogin = type === 'email' || /(user|email|mail|login|ident|account|compte|pseudo|phone|tel|handle)/.test(getHint(el));
+    if (!looksLikeLogin) return false;
+    return isVisible(el);
   }
 
   function getAllPasswordInputs() {
@@ -819,12 +925,6 @@ const PASSWORD_SYNC_SCRIPT = `(() => {
 
   if (!store.installed) {
     store.installed = true;
-    try {
-      if (document.documentElement) {
-        new MutationObserver(() => { store.domVer = (store.domVer || 0) + 1; })
-          .observe(document.documentElement, { childList: true, subtree: true });
-      }
-    } catch {}
     const onFieldEdit = e => {
       const target = e.composedPath ? e.composedPath()[0] : e.target;
       if (!target || target.tagName !== 'INPUT') return;
@@ -950,6 +1050,7 @@ function attachPasswordObserver(wc, host, getGuestId = () => wc.id, hooks = {}) 
     lastEmittedAt: 0,
     lastDraftSig: '',
     pageHasLoginForm: false,
+    lastLoadEventAt: 0,
     syncTimer: null,
     followupTimers: [],
     loadFollowupTimers: []
@@ -986,16 +1087,20 @@ function attachPasswordObserver(wc, host, getGuestId = () => wc.id, hooks = {}) 
     } catch {}
     try {
       const subtree = wc.mainFrame?.framesInSubtree || [];
-      let count = 0;
+      const subFrames = [];
       for (const frame of subtree) {
         if (!frame || frame === wc.mainFrame) continue;
-        if (count >= 7) break;
+        if (subFrames.length >= 5) break;
         if (!webURL(frame.url || '')) continue;
-        count++;
-        try {
-          const r = await frame.executeJavaScript(code);
+        subFrames.push(frame);
+      }
+      if (subFrames.length) {
+        const subResults = await Promise.all(
+          subFrames.map(frame => frame.executeJavaScript(code).catch(() => null))
+        );
+        for (const r of subResults) {
           if (r) results.push(r);
-        } catch {}
+        }
       }
     } catch {}
     return results;
@@ -1224,27 +1329,32 @@ function attachPasswordObserver(wc, host, getGuestId = () => wc.id, hooks = {}) 
     while (pwdTracker.followupTimers.length) {
       clearTimeout(pwdTracker.followupTimers.pop());
     }
-    for (const delay of [60, 300, 900, 1800, 3200]) {
+    for (const delay of [120, 700, 1800]) {
       pwdTracker.followupTimers.push(setTimeout(() => {
         syncPasswordState({ fromSubmitAction: true }).catch(() => {});
       }, delay));
     }
   };
 
-  const onLoadEvent = () => {
+  const onLoadEvent = (fromStop = false) => {
+    const now = Date.now();
+    if (fromStop && now - (pwdTracker.lastLoadEventAt || 0) < 200) {
+      return;
+    }
+    pwdTracker.lastLoadEventAt = now;
     scheduleSync(80);
     clearLoadFollowups();
     pwdTracker.loadFollowupTimers.push(setTimeout(() => {
       syncPasswordState().catch(() => {});
-    }, 700));
-    pwdTracker.loadFollowupTimers.push(setTimeout(() => {
-      syncPasswordState().catch(() => {});
-    }, 1800));
+    }, 1000));
   };
 
-  wc.on('dom-ready', onLoadEvent);
-  wc.on('did-frame-finish-load', onLoadEvent);
-  wc.on('did-stop-loading', onLoadEvent);
+  wc.on('dom-ready', () => onLoadEvent(false));
+  wc.on('did-frame-finish-load', (_event, isMainFrame) => {
+    if (isMainFrame === false && !pwdTracker.pageHasLoginForm && !pwdTracker.draft) return;
+    onLoadEvent(false);
+  });
+  wc.on('did-stop-loading', () => onLoadEvent(true));
   wc.on('did-navigate-in-page', (_event, url) => {
     if (pwdTracker.draft?.password && url && url !== pwdTracker.draft.url) {
       for (const delay of [120, 600]) {
@@ -1282,12 +1392,7 @@ function attachPasswordObserver(wc, host, getGuestId = () => wc.id, hooks = {}) 
   wc.on('input-event', (_event, inputEvent) => {
     if (!inputEvent) return;
     const isActive = Boolean(pwdTracker.draft?.password || pwdTracker.pageHasLoginForm);
-    if (!isActive) {
-      if (inputEvent.type === 'mouseUp') {
-        scheduleSync(320);
-      }
-      return;
-    }
+    if (!isActive) return;
     if (inputEvent.type === 'mouseDown') {
       scheduleSync(60);
     } else if (inputEvent.type === 'mouseUp' || ((inputEvent.type === 'rawKeyDown' || inputEvent.type === 'keyDown') && (inputEvent.keyCode === 'Enter' || inputEvent.keyCode === 'Return'))) {
@@ -1478,11 +1583,121 @@ async function sampleGuestTopColor(page, host, tracker, force = false) {
   }
 }
 
+function attachBrowserShortcutForwarding(page, host) {
+  page.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const rawKey = input.key;
+    const key = rawKey.toLowerCase();
+
+    if (!input.isAutoRepeat) {
+      const customAction = matchCustomShortcut(input);
+      if (customAction) {
+        event.preventDefault();
+        host.send('page-shortcut', { key: 'custom:' + customAction, id: page.id });
+        return;
+      }
+    }
+
+    if (rawKey === 'Escape' && !input.control && !input.alt && !input.meta) {
+      if (!input.isAutoRepeat) host.send('page-shortcut', { key: 'escape', id: page.id });
+      return;
+    }
+
+    if (!input.control && !input.alt && !input.meta && !input.isAutoRepeat) {
+      if (rawKey === 'BrowserBack') { event.preventDefault(); host.send('mouse-nav-command', 'back'); return; }
+      if (rawKey === 'BrowserForward') { event.preventDefault(); host.send('mouse-nav-command', 'forward'); return; }
+      if (rawKey === 'BrowserRefresh') { event.preventDefault(); host.send('mouse-nav-command', 'reload'); return; }
+    }
+
+    if (rawKey === 'F12' && !input.control && !input.alt && !input.meta) {
+      event.preventDefault();
+      if (!input.isAutoRepeat) host.send('page-shortcut', { key: 'devtools', id: page.id });
+      return;
+    }
+
+    if (rawKey === 'F5' && !input.control && !input.alt && !input.meta) {
+      event.preventDefault();
+      if (!input.isAutoRepeat) host.send('page-shortcut', { key: input.shift ? 'hard-reload' : 'reload', id: page.id });
+      return;
+    }
+
+    if (input.alt && !input.control && !input.meta && !input.shift) {
+      if (key === 'arrowleft' || key === 'arrowright') {
+        event.preventDefault();
+        if (!input.isAutoRepeat) host.send('page-shortcut', { key: key === 'arrowleft' ? 'nav-back' : 'nav-forward', id: page.id });
+      }
+      return;
+    }
+
+    if (!input.control || input.meta) return;
+
+    if (input.shift && !input.alt) {
+      const shiftMap = { t: 'restore-tab', n: 'private-tab', s: 'capture', i: 'devtools', a: 'ai-sidebar', r: 'hard-reload', tab: 'prev-tab' };
+      if (shiftMap[key]) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) host.send('page-shortcut', { key: shiftMap[key], id: page.id });
+      }
+      return;
+    }
+
+    if (input.alt && !input.shift) {
+      if (['arrowleft', 'arrowright', 'n'].includes(key)) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) host.send('page-shortcut', { key: key === 'n' ? 'little-arc' : key, id: page.id });
+      }
+      return;
+    }
+
+    if (!input.shift && !input.alt) {
+      if (['t', 'l', 'w', 's', 'f', 'o', 'r', 'p', 'h', 'j', 'd', 'n', 'tab'].includes(key)) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) host.send('page-shortcut', { key, id: page.id });
+        return;
+      }
+      if (/^[1-9]$/.test(rawKey)) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) host.send('page-shortcut', { key: 'tab-index-' + rawKey, id: page.id });
+        return;
+      }
+      if (['+', '=', '-', '0'].includes(rawKey)) {
+        event.preventDefault();
+        const zoomAction = rawKey === '0' ? 'zoom-reset' : rawKey === '-' ? 'zoom-out' : 'zoom-in';
+        host.send('page-shortcut', { key: zoomAction, id: page.id });
+      }
+    }
+  });
+  page.on('before-mouse-event', (_event, mouse) => {
+    if (mouse && mouse.type === 'mouseUp' && (mouse.button === 'back' || mouse.button === 'forward')) {
+      host.send('mouse-nav-command', mouse.button);
+    }
+  });
+}
+
 // Page keyboard events do not bubble out of Electron guest views.
 module.exports = function attachPageEvents(host, guests = new Set(), hooks = {}) {
+  if (typeof host.setMaxListeners === 'function') host.setMaxListeners(0);
+  const pendingEmbeddedApps = [];
   host.on('will-navigate', event => event.preventDefault());
   host.on('will-redirect', event => event.preventDefault());
   host.on('will-attach-webview', (event, prefs, params) => {
+    const embeddedApp = parseTrustedEmbeddedAerologieUrl(params.src);
+    if (embeddedApp) {
+      if (params.partition !== 'persist:aero-interface' || params.preload || params.webpreferences ||
+          params.nodeintegration || params.disablewebsecurity) {
+        event.preventDefault();
+        return;
+      }
+      delete prefs.preload;
+      delete prefs.preloadURL;
+      Object.assign(prefs, {
+        preload: PWA_PRELOAD_PATH,
+        nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false,
+        contextIsolation: true, sandbox: true, webSecurity: true, allowRunningInsecureContent: false,
+        webviewTag: false, plugins: false, experimentalFeatures: false
+      });
+      pendingEmbeddedApps.push(embeddedApp.appId);
+      return;
+    }
     if (!allowedAttach(params.src) || !allowedPartition(params.partition) || params.preload || params.webpreferences ||
         params.nodeintegration || params.disablewebsecurity) {
       event.preventDefault();
@@ -1498,6 +1713,33 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
   });
   host.setWindowOpenHandler(() => ({action: 'deny'}));
   host.on('did-attach-webview', (_, page) => {
+    const urlEmbedded = parseTrustedEmbeddedAerologieUrl(typeof page.getURL === 'function' ? page.getURL() : '');
+    const sameAsHostSession = Boolean(page.session && host.session && page.session === host.session);
+    if (urlEmbedded || (pendingEmbeddedApps.length > 0 && sameAsHostSession)) {
+      const appId = urlEmbedded?.appId || pendingEmbeddedApps.shift() || '';
+      if (urlEmbedded && pendingEmbeddedApps.length > 0) {
+        const idx = pendingEmbeddedApps.indexOf(appId);
+        if (idx >= 0) pendingEmbeddedApps.splice(idx, 1);
+      }
+      page._isAeroEmbeddedApp = true;
+      if (appId === 'chrono' && typeof page.setBackgroundThrottling === 'function') {
+        try { page.setBackgroundThrottling(false); } catch {}
+      }
+      page.on('will-navigate', (ev, url) => {
+        if (!parseTrustedEmbeddedAerologieUrl(url)) ev.preventDefault();
+      });
+      page.on('will-redirect', (ev, url) => {
+        if (!parseTrustedEmbeddedAerologieUrl(url)) ev.preventDefault();
+      });
+      page.setWindowOpenHandler(() => ({ action: 'deny' }));
+      attachBrowserShortcutForwarding(page, host);
+      if (typeof hooks.onEmbeddedAerologieAttach === 'function') {
+        hooks.onEmbeddedAerologieAttach(page, appId);
+      }
+      return;
+    }
+    if (page._aeroPageEventsAttached) return;
+    page._aeroPageEventsAttached = true;
     guests.add(page);
     if (hooks.onGuestSession && page.session) hooks.onGuestSession(page.session);
     if (hooks.onGuestAttach) hooks.onGuestAttach(page);
@@ -1511,15 +1753,16 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
       queued: false,
       queuedForce: false,
       throttleTimer: null,
-      trailingTimers: []
+      trailingTimer: null
     };
     const clearTopColorTimers = () => {
       if (topColorTracker.throttleTimer) {
         clearTimeout(topColorTracker.throttleTimer);
         topColorTracker.throttleTimer = null;
       }
-      while (topColorTracker.trailingTimers.length) {
-        clearTimeout(topColorTracker.trailingTimers.pop());
+      if (topColorTracker.trailingTimer) {
+        clearTimeout(topColorTracker.trailingTimer);
+        topColorTracker.trailingTimer = null;
       }
     };
     const runTopColorSample = (force = false) => {
@@ -1546,7 +1789,7 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
     const scheduleTopColorSample = (opts = {}) => {
       if (page.isDestroyed()) return;
       const immediate = opts.immediate !== false;
-      const trailing = opts.trailing !== false;
+      const trailing = opts.trailing === true;
       const force = opts.force === true;
       const elapsed = Date.now() - topColorTracker.lastRunAt;
       if (immediate && elapsed >= TOP_COLOR_THROTTLE_MS) {
@@ -1561,28 +1804,20 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
         }
       }
       if (trailing) {
-        while (topColorTracker.trailingTimers.length) {
-          clearTimeout(topColorTracker.trailingTimers.pop());
-        }
-        topColorTracker.trailingTimers.push(
-          setTimeout(() => runTopColorSample(false), 120),
-          setTimeout(() => runTopColorSample(false), 300)
-        );
+        if (topColorTracker.trailingTimer) clearTimeout(topColorTracker.trailingTimer);
+        topColorTracker.trailingTimer = setTimeout(() => {
+          topColorTracker.trailingTimer = null;
+          runTopColorSample(false);
+        }, 260);
       }
     };
     page._aeroTriggerTopColor = scheduleTopColorSample;
-    for (const ev of ['dom-ready', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'did-frame-finish-load', 'did-change-theme-color']) {
+    for (const ev of ['dom-ready', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'did-change-theme-color']) {
       page.on(ev, () => {
         if (!isSplitActive()) return;
-        scheduleTopColorSample({ immediate: true, trailing: true, force: true });
+        scheduleTopColorSample({ immediate: true, trailing: ev === 'did-stop-loading', force: true });
       });
     }
-    page.on('input-event', (_event, inputEvent) => {
-      if (!isSplitActive()) return;
-      if (inputEvent && ['mouseWheel', 'gestureScrollBegin', 'gestureScrollUpdate', 'mouseUp', 'keyUp', 'touchEnd'].includes(inputEvent.type)) {
-        scheduleTopColorSample({ immediate: false, trailing: true, force: false });
-      }
-    });
     page.once('destroyed', () => {
       clearTopColorTimers();
       guests.delete(page);
@@ -1744,110 +1979,10 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
     page.on('will-prevent-unload', event => {
       if (typeof hooks.onWillPreventUnload === 'function') hooks.onWillPreventUnload(page, event);
     });
-    page.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown') return;
-      const rawKey = input.key;
-      const key = rawKey.toLowerCase();
-
-      if (!input.isAutoRepeat) {
-        const customAction = matchCustomShortcut(input);
-        if (customAction) {
-          event.preventDefault();
-          host.send('page-shortcut', { key: 'custom:' + customAction, id: page.id });
-          return;
-        }
-      }
-
-      if (rawKey === 'Escape' && !input.control && !input.alt && !input.meta) {
-        if (!input.isAutoRepeat) host.send('page-shortcut', {key: 'escape', id: page.id});
-        return;
-      }
-
-      if (!input.control && !input.alt && !input.meta && !input.isAutoRepeat) {
-        if (rawKey === 'BrowserBack') {
-          event.preventDefault();
-          host.send('mouse-nav-command', 'back');
-          return;
-        }
-        if (rawKey === 'BrowserForward') {
-          event.preventDefault();
-          host.send('mouse-nav-command', 'forward');
-          return;
-        }
-        if (rawKey === 'BrowserRefresh') {
-          event.preventDefault();
-          host.send('mouse-nav-command', 'reload');
-          return;
-        }
-      }
-
-      if (rawKey === 'F12' && !input.control && !input.alt && !input.meta) {
-        event.preventDefault();
-        if (!input.isAutoRepeat) host.send('page-shortcut', {key: 'devtools', id: page.id});
-        return;
-      }
-
-      if (rawKey === 'F5' && !input.control && !input.alt && !input.meta) {
-        event.preventDefault();
-        if (!input.isAutoRepeat) host.send('page-shortcut', {key: input.shift ? 'hard-reload' : 'reload', id: page.id});
-        return;
-      }
-
-      // Alt+Left / Alt+Right browser back/forward
-      if (input.alt && !input.control && !input.meta && !input.shift) {
-        if (key === 'arrowleft' || key === 'arrowright') {
-          event.preventDefault();
-          if (!input.isAutoRepeat) host.send('page-shortcut', {key: key === 'arrowleft' ? 'nav-back' : 'nav-forward', id: page.id});
-        }
-        return;
-      }
-
-      if (!input.control || input.meta) return;
-
-      // Ctrl+Shift shortcuts
-      if (input.shift && !input.alt) {
-        const shiftMap = { t: 'restore-tab', n: 'private-tab', s: 'capture', i: 'devtools', a: 'ai-sidebar', r: 'hard-reload', tab: 'prev-tab' };
-        if (shiftMap[key]) {
-          event.preventDefault();
-          if (!input.isAutoRepeat) host.send('page-shortcut', {key: shiftMap[key], id: page.id});
-        }
-        return;
-      }
-
-      // Ctrl+Alt shortcuts
-      if (input.alt && !input.shift) {
-        if (['arrowleft', 'arrowright', 'n'].includes(key)) {
-          event.preventDefault();
-          if (!input.isAutoRepeat) host.send('page-shortcut', {key: key === 'n' ? 'little-arc' : key, id: page.id});
-        }
-        return;
-      }
-
-      // Ctrl shortcuts (no Shift, no Alt)
-      if (!input.shift && !input.alt) {
-        if (['t', 'l', 'w', 's', 'f', 'o', 'r', 'p', 'h', 'j', 'd', 'n', 'tab'].includes(key)) {
-          event.preventDefault();
-          if (!input.isAutoRepeat) host.send('page-shortcut', {key, id: page.id});
-          return;
-        }
-        if (/^[1-9]$/.test(rawKey)) {
-          event.preventDefault();
-          if (!input.isAutoRepeat) host.send('page-shortcut', {key: 'tab-index-' + rawKey, id: page.id});
-          return;
-        }
-        if (['+', '=', '-', '0'].includes(rawKey)) {
-          event.preventDefault();
-          const zoomAction = rawKey === '0' ? 'zoom-reset' : rawKey === '-' ? 'zoom-out' : 'zoom-in';
-          host.send('page-shortcut', {key: zoomAction, id: page.id});
-        }
-      }
-    });
-    page.on('before-mouse-event', (_event, mouse) => {
-      if (mouse && mouse.type === 'mouseUp' && (mouse.button === 'back' || mouse.button === 'forward')) {
-        host.send('mouse-nav-command', mouse.button);
-      }
-    });
+    attachBrowserShortcutForwarding(page, host);
   });
 };
 module.exports.resolveFaviconForUrl = resolveFaviconForUrl;
 module.exports.setCustomShortcuts = setCustomShortcuts;
+module.exports.parseTrustedEmbeddedAerologieUrl = parseTrustedEmbeddedAerologieUrl;
+module.exports.PWA_PRELOAD_PATH = PWA_PRELOAD_PATH;

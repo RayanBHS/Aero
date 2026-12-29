@@ -3277,6 +3277,7 @@
             if (typeof renderTabs === 'function') renderTabs();
           }
         }
+        try { window.pwaApi?.notifyHost?.('aerologie-title', currentFileName); } catch {}
         try { shell.focus({ preventScroll: true }); } catch {}
         return true;
       } catch (err) {
@@ -3743,6 +3744,7 @@
     };
 
     if (tab?.id) pdfSurfaceControllers.set(tab.id, controller);
+    container._aeroPdfLoadSource = src => controller.loadSource(src);
     container._aeroPdfLoadBytes = (bytes, name) => loadBytes(bytes, name || 'Document.pdf');
     container._aeroPdfEditorApi = {
       setEditMode,

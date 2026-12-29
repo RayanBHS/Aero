@@ -22,6 +22,7 @@ function applySidebarTheme(bgHex) {
   root.style.setProperty('--sidebar-bg', bgHex);
   const dark = isDarkBackground(bgHex);
   root.classList.toggle('theme-light', !dark);
+  if (typeof syncAerologieThemeToViews === 'function') syncAerologieThemeToViews();
   root.style.setProperty('--content-bg', dark ? '#000000' : '#ffffff');
 
   if (dark) {
@@ -376,7 +377,7 @@ function addToHistory(title, url, isPrivate = false, favicon = null) {
     entry.favicon = bestFav;
   }
   state.history.unshift(entry);
-  if (state.history.length > 200) state.history.pop();
+  if (state.history.length > 500) state.history.length = 500;
   saveHistory();
 }
 

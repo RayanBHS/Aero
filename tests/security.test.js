@@ -87,6 +87,35 @@ test('Les vues intégrées restent isolées et les fenêtres natives sont refus�
     host.emit('will-attach-webview',event,{},{src:'https://example.org/',partition});
     assert.equal(denied,false);
   }
+
+  // Embedded Aérologie webviews: strict allowlist + forced main-process preload
+  const { pathToFileURL } = require('node:url');
+  const pwaBase = pathToFileURL(require('node:path').join(__dirname, '..', 'src', 'pwa.html')).href;
+  const pageEvents = require('../page-events');
+  const embPrefs = {};
+  denied = false;
+  host.emit('will-attach-webview', event, embPrefs, {
+    src: `${pwaBase}?app=meteo&embedded=1&theme=dark`,
+    partition: 'persist:aero-interface'
+  });
+  assert.equal(denied, false);
+  assert.equal(embPrefs.preload, pageEvents.PWA_PRELOAD_PATH);
+  assert.equal(embPrefs.sandbox, true);
+  assert.equal(embPrefs.nodeIntegration, false);
+  assert.equal(embPrefs.webSecurity, true);
+  assert.equal(embPrefs.webviewTag, false);
+
+  // Spoofed/invalid embedded Aérologie URLs must be denied
+  for (const bad of [
+    { src: `${pwaBase}?app=evil&embedded=1`, partition: 'persist:aero-interface' },
+    { src: `${pwaBase}?app=meteo`, partition: 'persist:aero-interface' },
+    { src: `${pwaBase}?app=meteo&embedded=1`, partition: 'persist:aero-profile-work' },
+    { src: `${pwaBase}?app=meteo&embedded=1`, partition: 'persist:aero-interface', preload: 'custom.js' }
+  ]) {
+    denied = false;
+    host.emit('will-attach-webview', event, {}, bad);
+    assert.equal(denied, true);
+  }
 });
 
 test('Permissions par origine HTTPS, refus par défaut et révocation', async () => {
@@ -2188,4 +2217,496 @@ test('Aérologie Trio: weather-service (Open-Meteo), ICO binaire, shortcuts CLI 
   ipc.emit('launch-aerologie-window', ev, { appId: 'images' });
   ipc.emit('launch-aerologie-window', ev, { appId: 'meteo' });
   assert.equal(accepted.length, 5);
+});
+
+test('meteo-globe latLonToVec3 produit des vecteurs unitaires et weather-service expose vent/pression/visibilité/soleil', async () => {
+  const globe = require('../src/meteo-globe');
+  const weather = require('../weather-service');
+
+  const checkUnit = (lat, lon, expected) => {
+    const [x, y, z] = globe.latLonToVec3(lat, lon);
+    const len = Math.hypot(x, y, z);
+    assert.ok(Math.abs(len - 1) < 1e-9, `Norme non unitaire pour (${lat}, ${lon}): ${len}`);
+    if (expected) {
+      assert.ok(Math.abs(x - expected[0]) < 1e-6);
+      assert.ok(Math.abs(y - expected[1]) < 1e-6);
+      assert.ok(Math.abs(z - expected[2]) < 1e-6);
+    }
+  };
+  checkUnit(0, 0, [0, 0, 1]);
+  checkUnit(90, 0, [0, 1, 0]);
+  checkUnit(-90, 0, [0, -1, 0]);
+  checkUnit(48.85, 2.35);
+
+  const sunPos = globe.getUtcSunLatLon(new Date('2026-06-21T12:00:00Z'));
+  assert.ok(Number.isFinite(sunPos.lat) && sunPos.lat >= -24 && sunPos.lat <= 24);
+  assert.ok(Math.abs(sunPos.lon) < 1);
+
+  const mockGet = (_url, _opts, cb) => {
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    res.setEncoding = () => {};
+    res.resume = () => {};
+    queueMicrotask(() => {
+      cb(res);
+      res.emit('data', JSON.stringify({
+        timezone: 'Europe/Paris',
+        current: {
+          time: '2026-12-29T15:00',
+          temperature_2m: 11.2,
+          apparent_temperature: 9.0,
+          relative_humidity_2m: 74,
+          wind_speed_10m: 15.6,
+          wind_direction_10m: 225.4,
+          surface_pressure: 1018.7,
+          visibility: 12400,
+          weather_code: 3,
+          is_day: 1
+        },
+        hourly: {
+          time: ['2026-12-29T15:00'],
+          temperature_2m: [11.2],
+          weather_code: [3],
+          precipitation_probability: [15],
+          uv_index: [1.1]
+        },
+        daily: {
+          time: ['2026-12-29'],
+          temperature_2m_min: [7.4],
+          temperature_2m_max: [12.1],
+          weather_code: [3],
+          precipitation_probability_max: [20],
+          uv_index_max: [1.2],
+          sunrise: ['2026-12-29T08:42'],
+          sunset: ['2026-12-29T17:01']
+        }
+      }));
+      res.emit('end');
+    });
+    return { on() {}, destroy() {} };
+  };
+  const fc = await weather.fetchForecast(48.8566, 2.3522, { requestImpl: mockGet });
+  assert.equal(fc.ok, true);
+  assert.equal(fc.current.windDir, 225);
+  assert.equal(fc.current.pressure, 1019);
+  assert.equal(fc.current.visibilityKm, 12.4);
+  assert.equal(fc.daily[0].sunrise, '2026-12-29T08:42');
+  assert.equal(fc.daily[0].sunset, '2026-12-29T17:01');
+});
+
+test('weather-locate (GeoJS + fallback ipwho.is), garde IPC et carteOptique Jamal liquid glass', async () => {
+  const weather = require('../weather-service');
+  const lg = require('../src/liquid-glass');
+
+  // 1. Primary GeoJS geolocation
+  const makeReq = responder => (url, _opts, cb) => {
+    const out = responder(url);
+    const res = new EventEmitter();
+    res.statusCode = out.status || 200;
+    res.setEncoding = () => {};
+    res.resume = () => {};
+    queueMicrotask(() => {
+      if (out.error) { req.emit('error', new Error(out.error)); return; }
+      cb(res);
+      res.emit('data', JSON.stringify(out.body));
+      res.emit('end');
+    });
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    return req;
+  };
+
+  const primary = await weather.locateCurrentCity({
+    requestImpl: makeReq(url => {
+      assert.ok(url.includes('get.geojs.io'));
+      return { body: { city: 'Créteil', country: 'France', latitude: '48.79', longitude: '2.47' } };
+    })
+  });
+  assert.equal(primary.ok, true);
+  assert.equal(primary.city.name, 'Créteil');
+  assert.equal(primary.city.isCurrentLocation, true);
+
+  // 2. Fallback to ipwho.is when GeoJS fails
+  const fallback = await weather.locateCurrentCity({
+    requestImpl: makeReq(url => {
+      if (url.includes('get.geojs.io')) return { error: 'ECONNRESET' };
+      return { body: { success: true, city: 'Lyon', country: 'France', latitude: 45.75, longitude: 4.85 } };
+    })
+  });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.city.name, 'Lyon');
+
+  // 3. Offline error
+  const fail = await weather.locateCurrentCity({ requestImpl: makeReq(() => ({ error: 'ENOTFOUND' })) });
+  assert.equal(fail.ok, false);
+
+  // 4. IPC guard accepts undefined and rejects payloads
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  let locCalls = 0;
+  g.handle('weather-locate', () => { locCalls++; });
+  const ev = { sender: host, senderFrame: host.mainFrame };
+  ipc.emit('weather-locate', ev, undefined);
+  ipc.emit('weather-locate', ev, { spoof: true });
+  assert.equal(locCalls, 1);
+
+  // 5. Jamal carteOptique optical displacement map & mountSlidingLens export
+  assert.equal(typeof lg.mountSlidingLens, 'function');
+  const W = 40;
+  const H = 24;
+  const map = lg.carteOptique(W, H, 12);
+  assert.equal(map.length, W * H * 4);
+  const centerIdx = (Math.floor(H / 2) * W + Math.floor(W / 2)) * 4;
+  assert.equal(map[centerIdx], 128);
+  assert.equal(map[centerIdx + 1], 128);
+  assert.equal(map[centerIdx + 3], 255);
+
+  // 6. Bundled offline NASA Blue Marble textures present
+  const nodeFs = require('node:fs');
+  const nodePath = require('node:path');
+  for (const name of ['day.jpg', 'night.png', 'specular.jpg', 'normal.jpg', 'clouds.png']) {
+    const stat = nodeFs.statSync(nodePath.join(__dirname, '..', 'assets', 'earth', name));
+    assert.ok(stat.size > 100000, `Texture manquante ou trop petite: ${name} (${stat.size} bytes)`);
+  }
+});
+
+test('resolveFaviconForUrl n’envoie le Referer qu’en same-origin et sans chemin sensible', async () => {
+  const { resolveFaviconForUrl } = require('../page-events');
+  const pngBuf = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const calls = [];
+  const ses = {
+    isPersistent: () => true,
+    getStoragePath: () => 'test-partition',
+    async fetch(url, opts) {
+      calls.push({ url, opts });
+      if (url === 'https://example.test/favicon.ico') {
+        return { ok: false, status: 404 };
+      }
+      if (url.startsWith('https://www.google.com/s2/favicons?')) {
+        return {
+          ok: true,
+          headers: { get: name => (String(name).toLowerCase() === 'content-type' ? 'image/png' : '') },
+          arrayBuffer: async () => pngBuf.buffer.slice(pngBuf.byteOffset, pngBuf.byteOffset + pngBuf.byteLength)
+        };
+      }
+      return { ok: false, status: 404 };
+    }
+  };
+
+  const dataUrl = await resolveFaviconForUrl(ses, 'https://example.test/private/path?token=secret');
+  assert.ok(typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png;base64,'));
+
+  const sameOriginCall = calls.find(c => c.url === 'https://example.test/favicon.ico');
+  assert.ok(sameOriginCall, 'Devrait tenter /favicon.ico en premier');
+  assert.equal(sameOriginCall.opts.headers.Referer, 'https://example.test/');
+  assert.equal(sameOriginCall.opts.referrerPolicy, undefined);
+
+  const crossOriginCall = calls.find(c => c.url.startsWith('https://www.google.com/s2/favicons?'));
+  assert.ok(crossOriginCall, 'Devrait basculer sur Google s2/favicons');
+  assert.equal(crossOriginCall.opts.headers.Referer, undefined);
+  assert.equal(crossOriginCall.opts.referrerPolicy, 'no-referrer');
+});
+
+test('image-save-file, image-copy-clipboard, image-read-file et image-read-clipboard valident strictement leurs IPC', () => {
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  let saves = 0;
+  let copies = 0;
+  let reads = 0;
+  let clipReads = 0;
+  g.handle('image-save-file', () => { saves++; });
+  g.handle('image-copy-clipboard', () => { copies++; });
+  g.handle('image-read-file', () => { reads++; });
+  g.handle('image-read-clipboard', () => { clipReads++; });
+  const ev = { sender: host, senderFrame: host.mainFrame };
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+
+  // Valid payloads
+  ipc.emit('image-save-file', ev, { bytes, defaultName: 'photo.webp', ext: 'webp', saveAs: true });
+  ipc.emit('image-save-file', ev, { bytes, defaultName: 'icone.ico', ext: 'ico', saveAs: false });
+  ipc.emit('image-copy-clipboard', ev, { bytes });
+  ipc.emit('image-read-file', ev, { filePath: 'C:\\Users\\test\\photo.png' });
+  ipc.emit('image-read-file', ev, { filePath: 'C:\\Users\\test\\export.webp' });
+  ipc.emit('image-read-clipboard', ev, undefined);
+
+  // Rejected payloads
+  ipc.emit('image-save-file', ev, { bytes: new Uint8Array([]), ext: 'png' });
+  ipc.emit('image-save-file', ev, { bytes, defaultName: 'bad.exe', ext: 'exe' });
+  ipc.emit('image-save-file', ev, { bytes, defaultName: 'bad\nname.png', ext: 'png' });
+  ipc.emit('image-save-file', ev, { bytes, saveAs: 'yes' });
+  ipc.emit('image-copy-clipboard', ev, { bytes: new Uint8Array([]) });
+  ipc.emit('image-copy-clipboard', ev, { bytes: 'not-bytes' });
+  ipc.emit('image-read-file', ev, { filePath: 'C:\\Users\\test\\evil.exe' });
+  ipc.emit('image-read-file', ev, { filePath: 'C:\\Users\\test\\bad\n.png' });
+  ipc.emit('image-read-clipboard', ev, { extra: true });
+
+  assert.equal(saves, 2);
+  assert.equal(copies, 1);
+  assert.equal(reads, 2);
+  assert.equal(clipReads, 1);
+});
+
+test('main.js importe webContents, teste isBlocked avant adBlockWhitelist et resolveFaviconForUrl déduplique les appels simultanés', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const electronImport = mainSrc.match(/const\s*\{([^}]+)\}\s*=\s*require\(['"]electron['"]\)/);
+  assert.ok(electronImport && /\bwebContents\b/.test(electronImport[1]), 'main.js doit importer webContents depuis electron');
+
+  const reqHandlerStart = mainSrc.indexOf('ses.webRequest.onBeforeRequest(');
+  const reqHandlerSlice = mainSrc.slice(reqHandlerStart, reqHandlerStart + 1200);
+  const blockedIdx = reqHandlerSlice.indexOf('isBlocked(details.url)');
+  const whitelistIdx = reqHandlerSlice.indexOf('adBlockWhitelist.size');
+  assert.ok(blockedIdx > 0 && whitelistIdx > blockedIdx, 'isBlocked(details.url) doit être vérifié avant adBlockWhitelist.size');
+
+  const { resolveFaviconForUrl } = require('../page-events');
+  const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  let fetchCount = 0;
+  const ses = {
+    isPersistent: () => false,
+    fetch: async () => {
+      fetchCount++;
+      await new Promise(r => setTimeout(r, 40));
+      return {
+        ok: true,
+        headers: { get: () => 'image/png' },
+        arrayBuffer: async () => tinyPng
+      };
+    }
+  };
+  const results = await Promise.all([
+    resolveFaviconForUrl(ses, 'https://dedup-test.example/a'),
+    resolveFaviconForUrl(ses, 'https://dedup-test.example/b'),
+    resolveFaviconForUrl(ses, 'https://dedup-test.example/c'),
+    resolveFaviconForUrl(ses, 'https://dedup-test.example/d')
+  ]);
+  assert.equal(fetchCount, 1, '4 appels simultanés pour la même origine doivent déclencher 1 seul ses.fetch');
+  for (const r of results) {
+    assert.ok(typeof r === 'string' && r.startsWith('data:image/png;base64,'));
+  }
+});
+
+test('occlusion offscreen-tab, filtre types onBeforeRequest, setMaxListeners(0) et idempotence did-attach-webview', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  // 1. CSS background-tab occlusion (skips transition hold and keep-active tabs)
+  const contentCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'content.css'), 'utf8');
+  assert.match(
+    contentCss,
+    /webview\.offscreen-tab:not\(\.is-transition-hold\):not\(\.is-keep-active-webview\)\s*\{[^}]*visibility\s*:\s*hidden\s*!important/
+  );
+
+  // 2. onBeforeRequest uses explicit valid Electron WebRequestFilter types excluding stylesheet, font, and media from JS IPC
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  const reqIdx = mainSrc.indexOf('const filter = blockActive');
+  assert.ok(reqIdx > 0, 'main.js doit définir le filtre types pour onBeforeRequest');
+  const reqBlock = mainSrc.slice(reqIdx, reqIdx + 500);
+  assert.match(reqBlock, /types:\s*httpsOnlyEnabled/);
+  assert.doesNotMatch(reqBlock, /'stylesheet'|'font'|'media'/);
+  const validElectronTypes = new Set(['mainFrame', 'subFrame', 'stylesheet', 'script', 'image', 'font', 'object', 'xhr', 'ping', 'cspReport', 'media', 'webSocket']);
+  const typeArrays = [...reqBlock.matchAll(/types:\s*(?:httpsOnlyEnabled\s*\?\s*(\[[^\]]+\])\s*:\s*(\[[^\]]+\])|(\[[^\]]+\]))/g)];
+  assert.ok(typeArrays.length >= 2, 'Les filtres types de onBeforeRequest doivent être présents');
+  for (const m of typeArrays) {
+    for (const arrText of [m[1], m[2], m[3]].filter(Boolean)) {
+      for (const lit of arrText.matchAll(/'([^']+)'/g)) {
+        assert.ok(validElectronTypes.has(lit[1]), `Type WebRequestFilter invalide: ${lit[1]}`);
+      }
+    }
+  }
+
+  // 3. attachPageEvents calls host.setMaxListeners(0) and ignores duplicate did-attach-webview for same guest
+  const attachPageEvents = require('../page-events');
+  const host = new EventEmitter();
+  let maxListenersVal = -1;
+  host.setMaxListeners = n => { maxListenersVal = n; return host; };
+  host.setWindowOpenHandler = () => {};
+  host.isDestroyed = () => false;
+  host.send = () => {};
+  attachPageEvents(host, new Set(), {});
+  assert.equal(maxListenersVal, 0, 'host.setMaxListeners(0) doit être appelé');
+
+  const page = new EventEmitter();
+  page.id = 909;
+  page.isDestroyed = () => false;
+  page.getURL = () => 'https://example.org/';
+  page.setWindowOpenHandler = () => {};
+  page.mainFrame = { framesInSubtree: [] };
+  host.emit('did-attach-webview', {}, page);
+  const countAfterFirst = page.listenerCount('did-stop-loading');
+  host.emit('did-attach-webview', {}, page);
+  const countAfterSecond = page.listenerCount('did-stop-loading');
+  assert.equal(countAfterSecond, countAfterFirst, 'did-attach-webview ne doit pas dupliquer les listeners sur le même guest');
+  page.emit('destroyed');
+});
+
+test('persistence retire les favicons data: de l’historique, debounce >= 1000ms et main.js évite enable-zero-copy sous Windows', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  const persSrc = fs.readFileSync(path.join(rootDir, 'src', 'persistence.js'), 'utf8');
+  assert.match(persSrc, /h\.favicon\.startsWith\('data:'\)/);
+  assert.match(persSrc, /scheduleSave\('save-history',[\s\S]*?,\s*1200\)/);
+  assert.match(persSrc, /scheduleSave\('save-tabs',[\s\S]*?,\s*1200\)/);
+
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  assert.match(mainSrc, /function compactHistoryEntries\(/);
+  assert.match(mainSrc, /if\s*\(compacted\)\s*saveSnapshot\(historyPath,\s*list\)/);
+  assert.match(mainSrc, /hardwareAcceleration\s*&&\s*process\.platform\s*!==\s*'win32'/);
+  assert.doesNotMatch(mainSrc, /cloneCachedJson/);
+});
+
+test('security valide startupBehavior (ntp, clean, restore) et rejette toute autre valeur', () => {
+  assert.deepEqual(clean('settings', { startupBehavior: 'ntp' }), { startupBehavior: 'ntp' });
+  assert.deepEqual(clean('settings', { startupBehavior: 'clean' }), { startupBehavior: 'clean' });
+  assert.deepEqual(clean('settings', { startupBehavior: 'restore' }), { startupBehavior: 'restore' });
+  assert.deepEqual(clean('settings', { startupBehavior: 'invalid' }), {});
+});
+
+test('chrono tourne en arrière-plan sans throttling et notifie l’hôte avec la nouvelle sonnerie', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  const pageEventsSrc = fs.readFileSync(path.join(rootDir, 'page-events.js'), 'utf8');
+  assert.match(pageEventsSrc, /appId === 'chrono'[\s\S]*?setBackgroundThrottling\(false\)/);
+
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  assert.match(mainSrc, /backgroundThrottling:\s*meta\.id !== 'chrono'/);
+
+  const trioSrc = fs.readFileSync(path.join(rootDir, 'src', 'aerologie-trio.js'), 'utf8');
+  assert.match(trioSrc, /function playAlarmPhrase\(/);
+  assert.match(trioSrc, /const checkDeadlines = \(\) =>/);
+  assert.match(trioSrc, /const syncBackgroundWatch = \(\) =>/);
+  assert.match(trioSrc, /notifyHost\?\.\('aerologie-toast'/);
+  assert.match(trioSrc, /tmEndAt = now \+ tmRemainingMs/);
+  assert.match(trioSrc, /ctx\.state === 'running'/);
+  assert.match(trioSrc, /e\.ctrlKey \|\| e\.metaKey \|\| e\.altKey \|\| e\.repeat/);
+
+  const uiSrc = fs.readFileSync(path.join(rootDir, 'tests', 'ui.js'), 'utf8');
+  assert.match(uiSrc, /web-contents-created[\s\S]*?setAudioMuted\(true\)/);
+
+  const aeroSrc = fs.readFileSync(path.join(rootDir, 'src', 'aerologie.js'), 'utf8');
+  assert.match(aeroSrc, /ownerApp\.id !== rec\.appId[\s\S]*?destroyAerologieSurface\(tid\)/);
+});
+
+test('notes: schéma étendu (pinned/folder/tags/createdAt), helpers Markdown purs et chargement pwa-shell', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  // 1. security.clean('notes', ...) backwards compatible + validates new fields
+  const legacy = clean('notes', [{ id: 'nte_old1', kind: 'note', title: 'Ancienne', content: 'Texte' }]);
+  assert.equal(legacy.length, 1);
+  assert.equal(legacy[0].pinned, false);
+  assert.equal(legacy[0].folder, '');
+  assert.deepEqual(legacy[0].tags, []);
+  assert.ok(Number.isFinite(legacy[0].createdAt));
+
+  const modern = clean('notes', [{
+    id: 'nte_new1',
+    kind: 'note',
+    title: 'Moderne',
+    content: '# Hello',
+    pinned: true,
+    folder: '  Travail  ',
+    tags: ['#Dev', 'dev', 'bad tag', 'Cours', 'x'.repeat(40)],
+    createdAt: 1700000000000,
+    updatedAt: 1700000005000
+  }]);
+  assert.equal(modern[0].pinned, true);
+  assert.equal(modern[0].folder, 'Travail');
+  assert.deepEqual(modern[0].tags, ['dev', 'cours']);
+  assert.equal(modern[0].createdAt, 1700000000000);
+
+  // Oversized folder stripped safely
+  const bigFolder = clean('notes', [{ id: 'nte_bigf', kind: 'note', title: 'F', folder: 'a'.repeat(80) }]);
+  assert.equal(bigFolder[0].folder, '');
+
+  // Easel accepts png/jpeg/webp capture data URIs
+  const easelWebp = clean('notes', [{
+    id: 'esl_webp1',
+    kind: 'easel',
+    title: 'Board',
+    items: [{ id: 'crd_1', type: 'capture', x: 10, y: 10, w: 200, src: 'data:image/webp;base64,UklGRg==' }]
+  }]);
+  assert.equal(easelWebp[0].items.length, 1);
+
+  // 2. Pure helpers from src/aerologie-notes.js
+  const notesMod = require('../src/aerologie-notes.js');
+  assert.ok(Array.isArray(notesMod.NOTE_TEMPLATES) && notesMod.NOTE_TEMPLATES.length >= 5);
+
+  const sample = '# Titre\n\n- [ ] Tâche A\n- [x] Tâche B\n\n```md\n# Pas un titre\n- [ ] Ignoré\n```\n\n## Section 2\nFin';
+  const stats = notesMod.countWordsAndTasks(sample);
+  assert.equal(stats.tasksTotal, 2);
+  assert.equal(stats.tasksDone, 1);
+  assert.ok(stats.words > 5 && stats.readingMin >= 1);
+
+  const toggled = notesMod.toggleChecklistLine(sample, 2);
+  assert.ok(toggled.includes('- [x] Tâche A'));
+  assert.ok(toggled.includes('- [x] Tâche B'));
+  const toggledBack = notesMod.toggleChecklistLine(toggled, 2);
+  assert.ok(toggledBack.includes('- [ ] Tâche A'));
+
+  const headings = notesMod.extractHeadings(sample);
+  assert.equal(headings.length, 2);
+  assert.equal(headings[0].level, 1);
+  assert.equal(headings[0].text, 'Titre');
+  assert.equal(headings[1].level, 2);
+  assert.equal(headings[1].text, 'Section 2');
+
+  const snippet = notesMod.stripMarkdownSnippet('## Bonjour **monde** avec [lien](https://example.org) et `code`');
+  assert.equal(snippet, 'Bonjour monde avec lien et code');
+
+  assert.equal(notesMod.getNotesMetaLabel({ kind: 'note', content: 'Design verre noir minimaliste et fluide.' }), '6 mots');
+  assert.equal(notesMod.getNotesMetaLabel({ kind: 'easel', items: [{}, {}] }), '2 cartes');
+
+  // 3. pwa-shell.js loads liquid-glass.js + aerologie-notes.js for notes
+  const pwaShellSrc = fs.readFileSync(path.join(rootDir, 'src', 'pwa-shell.js'), 'utf8');
+  assert.match(pwaShellSrc, /notes:\s*\['liquid-glass\.js',\s*'easels-notes\.js',\s*'aerologie-notes\.js'\]/);
+});
+
+test('performance cleanup regressions stay fixed', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  assert.ok(!mainSrc.includes('OVERLAY_SCROLLBAR_SCRIPT'));
+  assert.ok(!mainSrc.includes('__aeroUpdateScrollbarColor'));
+
+  const tabsSrc = fs.readFileSync(path.join(rootDir, 'src', 'tabs.js'), 'utf8');
+  assert.match(tabsSrc, /let splitColorWatchTimer = null;/);
+  const watchMatch = tabsSrc.match(/function syncSplitColorWatcher\(\) \{[\s\S]*?\n\}/);
+  assert.ok(watchMatch && !watchMatch[0].includes('setInterval'));
+
+  const pageEventsSrc = fs.readFileSync(path.join(rootDir, 'page-events.js'), 'utf8');
+  const pwdScriptMatch = pageEventsSrc.match(/const PASSWORD_SYNC_SCRIPT = `[\s\S]*?\)\(\)`;/);
+  assert.ok(pwdScriptMatch && !pwdScriptMatch[0].includes('MutationObserver'));
+  assert.ok(!pageEventsSrc.includes('mouseWheel'));
+  assert.match(pageEventsSrc, /if \(!isActive\) return;/);
+
+  const lgSrc = fs.readFileSync(path.join(rootDir, 'src', 'liquid-glass.js'), 'utf8');
+  const onMoveMatch = lgSrc.match(/const onMove = ev => \{[\s\S]*?\n    \};/);
+  assert.ok(onMoveMatch);
+  const guardIdx = onMoveMatch[0].indexOf('if (!activeTouch || ev.pointerId !== activeTouch.pointerId) return;');
+  const trackIdx = onMoveMatch[0].indexOf('trackPointer(');
+  assert.ok(guardIdx > 0 && trackIdx > guardIdx);
+
+  const devtoolsSrc = fs.readFileSync(path.join(rootDir, 'src', 'devtools.js'), 'utf8');
+  assert.match(devtoolsSrc, /function startDevToolsObservers\(\)/);
+  assert.match(devtoolsSrc, /function stopDevToolsObservers\(\)/);
+  const closeMatch = devtoolsSrc.match(/function closeDevTools\(\) \{[\s\S]*?\n\}/);
+  assert.ok(closeMatch && closeMatch[0].includes('stopDevToolsObservers()'));
+
+  assert.equal(fs.existsSync(path.join(rootDir, 'src', 'styles.css')), false);
 });

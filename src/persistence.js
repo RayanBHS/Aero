@@ -4,12 +4,21 @@
 
 async function loadUserData() {
   try {
-    const [s, sp, fld, tb] = await Promise.all([
-      window.api.invoke('load-settings').catch(() => null),
-      window.api.invoke('load-spaces').catch(() => null),
-      window.api.invoke('load-folders').catch(() => []),
-      window.api.invoke('load-tabs').catch(() => [])
-    ]);
+    let s = null, sp = null, fld = [], tb = [];
+    const bundle = await window.api.invoke('load-startup-bundle').catch(() => null);
+    if (bundle && typeof bundle === 'object' && ('settings' in bundle || 'tabs' in bundle)) {
+      s = bundle.settings;
+      sp = bundle.spaces;
+      fld = Array.isArray(bundle.folders) ? bundle.folders : [];
+      tb = Array.isArray(bundle.tabs) ? bundle.tabs : [];
+    } else {
+      [s, sp, fld, tb] = await Promise.all([
+        window.api.invoke('load-settings').catch(() => null),
+        window.api.invoke('load-spaces').catch(() => null),
+        window.api.invoke('load-folders').catch(() => []),
+        window.api.invoke('load-tabs').catch(() => [])
+      ]);
+    }
     if (s) {
       state.settings = { ...state.settings, ...s };
       if (typeof state.settings.adBlockerEnabled === 'undefined') {
@@ -53,6 +62,11 @@ async function loadUserData() {
       document.documentElement.style.setProperty('--sidebar-blur', blur);
 
       document.getElementById('setting-search-engine').value = state.settings.searchEngine || 'google';
+      if (!['ntp', 'clean', 'restore'].includes(state.settings.startupBehavior)) {
+        state.settings.startupBehavior = 'ntp';
+      }
+      const startupSel = document.getElementById('setting-startup-behavior');
+      if (startupSel) startupSel.value = state.settings.startupBehavior;
       document.getElementById('setting-adblock-level').value = state.settings.adBlockerLevel || 'standard';
       document.getElementById('setting-user-agent').value = state.settings.userAgent || 'default';
       document.getElementById('setting-hardware-acceleration').checked = state.settings.hardwareAcceleration !== false;
@@ -147,12 +161,12 @@ async function loadDeferredUserData() {
 
 // Bound both the burst rate and the delay. Always send the latest snapshot.
 const pendingSaves = new Map();
-function scheduleSave(channel, read) {
+function scheduleSave(channel, read, delayMs = 250) {
   if (pendingSaves.has(channel)) return;
   const timer = setTimeout(() => {
     pendingSaves.delete(channel);
     window.api.send(channel, read());
-  }, 180);
+  }, delayMs);
   pendingSaves.set(channel, {timer, read});
 }
 function flushSaves() {
@@ -163,13 +177,19 @@ function flushSaves() {
   pendingSaves.clear();
 }
 window.addEventListener('beforeunload', flushSaves);
-function saveSettings() { scheduleSave('save-settings', () => state.settings); }
-function saveHistory()  { scheduleSave('save-history', () => state.history); }
-function saveTabs()     { scheduleSave('save-tabs', () => state.tabs.filter(t => !t.private)); }
-function saveSpaces()   { scheduleSave('save-spaces', () => SPACES); }
-function saveFolders()  { scheduleSave('save-folders', () => state.folders); }
-function saveBoosts()   { scheduleSave('save-boosts', () => state.boosts); }
-function saveNotes()    { scheduleSave('save-notes', () => state.notes); }
+function saveSettings() { scheduleSave('save-settings', () => state.settings, 250); }
+function saveHistory()  {
+  scheduleSave('save-history', () => state.history.map(h =>
+    (h && typeof h.favicon === 'string' && h.favicon.startsWith('data:'))
+      ? { title: h.title, url: h.url, timestamp: h.timestamp }
+      : h
+  ), 1200);
+}
+function saveTabs()     { scheduleSave('save-tabs', () => state.tabs.filter(t => !t.private), 1200); }
+function saveSpaces()   { scheduleSave('save-spaces', () => SPACES, 250); }
+function saveFolders()  { scheduleSave('save-folders', () => state.folders, 250); }
+function saveBoosts()   { scheduleSave('save-boosts', () => state.boosts, 250); }
+function saveNotes()    { scheduleSave('save-notes', () => state.notes, 250); }
 
 function createDefaultTabs() {
   createNewTab('https://www.google.com', false, 0, 'Google', true);

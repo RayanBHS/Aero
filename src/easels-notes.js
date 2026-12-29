@@ -12,13 +12,18 @@ function notifyNotesChanged() {
 }
 
 function createStudioItem(kind = 'note', title = '', initialContent = '') {
+  const now = Date.now();
   const item = {
     id: (kind === 'easel' ? 'esl_' : 'nte_') + Math.random().toString(36).substr(2, 8),
     kind,
     title: title || (kind === 'easel' ? 'Nouvel Easel' : 'Nouvelle note'),
     content: kind === 'note' ? initialContent : '',
     items: [],
-    updatedAt: Date.now()
+    pinned: false,
+    folder: '',
+    tags: [],
+    createdAt: now,
+    updatedAt: now
   };
   state.notes.unshift(item);
   activeStudioId = item.id;
@@ -214,10 +219,13 @@ function renderEaselCards(easel, canvas) {
       linkBtn.className = 'easel-card-link';
       linkBtn.textContent = card.text || card.url || 'Ouvrir le lien';
       linkBtn.addEventListener('click', () => {
-        if (card.url) {
+        if (!card.url) return;
+        if (typeof createNewTab === 'function') {
           closeStudio();
           const t = createNewTab(card.url, false, state.activeSpace, card.text || 'Lien Easel');
-          selectTab(t.id);
+          if (t && typeof selectTab === 'function') selectTab(t.id);
+        } else if (window.pwaApi && typeof window.pwaApi.notifyHost === 'function') {
+          window.pwaApi.notifyHost('aerologie-open-url', card.url);
         }
       });
       el.appendChild(linkBtn);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, WebContentsView, Menu, clipboard, ipcMain: nativeIPC, session, shell, dialog, safeStorage, screen, nativeImage } = require('electron');
+const { app, BrowserWindow, WebContentsView, webContents, Menu, clipboard, ipcMain: nativeIPC, session, shell, dialog, safeStorage, screen, nativeImage } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('node:url');
 const fs = require('fs');
@@ -20,11 +20,11 @@ try {
   }
 } catch (e) {}
 
-if (hardwareAcceleration) {
+if (hardwareAcceleration && process.platform !== 'win32') {
   app.commandLine.appendSwitch('enable-gpu-rasterization');
   app.commandLine.appendSwitch('enable-oop-rasterization');
   app.commandLine.appendSwitch('enable-zero-copy');
-} else {
+} else if (!hardwareAcceleration) {
   app.disableHardwareAcceleration();
 }
 app.commandLine.appendSwitch('enable-fast-unload');
@@ -55,6 +55,7 @@ const attachPageEvents = require('./page-events');
 const aerologieShortcuts = require('./aerologie-shortcuts');
 const appIconPath = path.join(__dirname, 'assets', 'aero-icon.png');
 const pwaWindows = new Map();
+const embeddedAerologieGuests = new Map(); // WebContents -> { appId, win }
 const pwaHTMLPath = path.join(__dirname, 'src', 'pwa.html');
 const pwaHTMLUrl = pathToFileURL(pwaHTMLPath).href;
 const browserWindows = new Set();
@@ -63,6 +64,7 @@ const sessionPermissionControllers = new Map();
 let activeExtPopupWin = null;
 const ipcMain = security.guard(nativeIPC, () => mainWindow?.webContents, sender => secondaryWindowContents.has(sender));
 const guests = new Set();
+const configuredHostSessions = new WeakSet();
 const configuredSessions = new WeakSet();
 const sessionRevokers = [];
 const activity = require('./tab-activity');
@@ -134,176 +136,6 @@ let autoUpdaterInitialized = false;
 let splitModeActive = false;
 let currentSpaceRgb = '99,102,241';
 
-const OVERLAY_SCROLLBAR_SCRIPT = `(() => {
-  const rgb = globalThis.__aeroSpaceRgb || '99,102,241';
-  if (globalThis.__aeroUpdateScrollbarColor) {
-    globalThis.__aeroUpdateScrollbarColor(rgb);
-    return;
-  }
-  const host = document.createElement('div');
-  host.setAttribute('data-aero-scrollbar', '');
-  const shadow = host.attachShadow({ mode: 'closed' });
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(\`
-    :host {
-      all: initial !important;
-      position: fixed !important;
-      top: 2px !important;
-      right: 1.5px !important;
-      bottom: 2px !important;
-      width: 8px !important;
-      z-index: 2147483647 !important;
-      pointer-events: none !important;
-      display: block !important;
-    }
-    .thumb {
-      position: absolute;
-      top: 0;
-      right: 0;
-      width: 2px;
-      border-radius: 999px;
-      opacity: 0;
-      pointer-events: none;
-      cursor: pointer;
-      transition: opacity .18s ease, width .12s ease;
-      will-change: transform, height, opacity;
-    }
-    .thumb::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: -5px;
-      right: -2px;
-    }
-    .thumb.visible {
-      opacity: 0.78;
-      pointer-events: auto;
-    }
-    .thumb.wide, .thumb:hover {
-      width: 3.5px;
-      opacity: 0.95;
-    }
-  \`);
-  shadow.adoptedStyleSheets = [sheet];
-  const thumb = document.createElement('div');
-  thumb.className = 'thumb';
-  shadow.appendChild(thumb);
-
-  function mount() {
-    if (document.documentElement && !host.isConnected) {
-      document.documentElement.appendChild(host);
-    }
-  }
-  mount();
-
-  let hideTimer = null;
-  let dragging = null;
-  let nearEdge = false;
-  let winW = window.innerWidth;
-  let scrollRaf = 0;
-
-  function applyColor(nextRgb) {
-    thumb.style.backgroundColor = 'rgba(' + nextRgb + ', 0.9)';
-    thumb.style.boxShadow = 'none';
-  }
-  applyColor(rgb);
-  globalThis.__aeroUpdateScrollbarColor = applyColor;
-
-  function metrics() {
-    const el = document.scrollingElement || document.documentElement;
-    if (!el) return null;
-    const viewH = window.innerHeight;
-    const scrollH = Math.max(el.scrollHeight, document.body?.scrollHeight || 0);
-    if (scrollH <= viewH + 2 || document.fullscreenElement) return null;
-    const trackH = Math.max(40, viewH - 6);
-    const thumbH = Math.max(30, Math.round((viewH / scrollH) * trackH));
-    const maxScroll = scrollH - viewH;
-    const maxTop = trackH - thumbH;
-    const top = maxScroll > 0 ? Math.min(maxTop, Math.max(0, (el.scrollTop / maxScroll) * maxTop)) : 0;
-    return { el, scrollH, viewH, trackH, thumbH, maxScroll, maxTop, top };
-  }
-
-  function sync(reveal = false) {
-    mount();
-    const m = metrics();
-    if (!m) {
-      thumb.classList.remove('visible', 'wide');
-      return;
-    }
-    thumb.style.height = m.thumbH + 'px';
-    thumb.style.transform = 'translateY(' + m.top.toFixed(1) + 'px)';
-    if (reveal || nearEdge || dragging) {
-      thumb.classList.add('visible');
-      clearTimeout(hideTimer);
-      if (!nearEdge && !dragging) {
-        hideTimer = setTimeout(() => {
-          if (!nearEdge && !dragging) thumb.classList.remove('visible');
-        }, 850);
-      }
-    }
-  }
-
-  window.addEventListener('scroll', () => {
-    if (scrollRaf) return;
-    scrollRaf = requestAnimationFrame(() => {
-      scrollRaf = 0;
-      sync(true);
-    });
-  }, { passive: true, capture: true });
-  window.addEventListener('resize', () => {
-    winW = window.innerWidth;
-    sync(false);
-  }, { passive: true });
-
-  window.addEventListener('mousemove', e => {
-    if (dragging) {
-      const m = metrics();
-      if (!m || m.maxTop <= 0) return;
-      const ratio = (dragging.startTop + (e.clientY - dragging.startY)) / m.maxTop;
-      m.el.scrollTop = Math.max(0, Math.min(m.maxScroll, ratio * m.maxScroll));
-      sync(true);
-      return;
-    }
-    const edge = e.clientX >= winW - 10;
-    if (edge !== nearEdge) {
-      nearEdge = edge;
-      thumb.classList.toggle('wide', edge);
-      if (edge) sync(true);
-      else {
-        clearTimeout(hideTimer);
-        hideTimer = setTimeout(() => {
-          if (!nearEdge && !dragging) thumb.classList.remove('visible');
-        }, 500);
-      }
-    }
-  }, { passive: true });
-
-  thumb.addEventListener('mousedown', e => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const m = metrics();
-    if (!m) return;
-    dragging = { startY: e.clientY, startTop: m.top };
-    thumb.classList.add('visible', 'wide');
-  });
-
-  window.addEventListener('mouseup', () => {
-    if (!dragging) return;
-    dragging = null;
-    if (!nearEdge) {
-      thumb.classList.remove('wide');
-      hideTimer = setTimeout(() => {
-        if (!nearEdge && !dragging) thumb.classList.remove('visible');
-      }, 650);
-    }
-  }, { passive: true });
-
-  new MutationObserver(() => { if (!host.isConnected) mount(); }).observe(document.documentElement, { childList: true });
-  sync(false);
-})()`;
-
 async function applyGuestOverlayScrollbar(page) {
   if (!page || page.isDestroyed() || page._isAeroDevTools) return;
   try {
@@ -312,25 +144,25 @@ async function applyGuestOverlayScrollbar(page) {
   } catch { return; }
   const rgb = currentSpaceRgb;
   const css = `
-    html, body { scrollbar-width: none !important; }
-    html::-webkit-scrollbar, body::-webkit-scrollbar {
-      width: 0px !important; height: 0px !important; display: none !important; background: transparent !important;
+    html, body {
+      scrollbar-width: thin !important;
+      scrollbar-color: rgba(${rgb}, 0.55) transparent !important;
     }
-    *:not(html):not(body)::-webkit-scrollbar {
-      width: 2px !important; height: 2px !important; background: transparent !important;
+    *::-webkit-scrollbar {
+      width: 5px !important; height: 5px !important; background: transparent !important;
     }
-    *:not(html):not(body)::-webkit-scrollbar-button {
+    *::-webkit-scrollbar-button {
       display: none !important; width: 0 !important; height: 0 !important;
     }
-    *:not(html):not(body)::-webkit-scrollbar-track,
-    *:not(html):not(body)::-webkit-scrollbar-corner {
+    *::-webkit-scrollbar-track,
+    *::-webkit-scrollbar-corner {
       background: transparent !important;
     }
-    *:not(html):not(body)::-webkit-scrollbar-thumb {
-      background: rgba(${rgb}, 0.65) !important; border-radius: 999px !important;
+    *::-webkit-scrollbar-thumb {
+      background: rgba(${rgb}, 0.52) !important; border-radius: 999px !important;
     }
-    *:not(html):not(body)::-webkit-scrollbar-thumb:hover {
-      background: rgb(${rgb}) !important;
+    *::-webkit-scrollbar-thumb:hover {
+      background: rgba(${rgb}, 0.92) !important;
     }
   `;
   try {
@@ -338,17 +170,15 @@ async function applyGuestOverlayScrollbar(page) {
       await page.removeInsertedCSS(page._scrollbarCssKey, { cssOrigin: 'user' }).catch(() => {});
     }
     page._scrollbarCssKey = await page.insertCSS(css, { cssOrigin: 'user' });
-    await page.executeJavaScriptInIsolatedWorld(1004, [
-      { code: `globalThis.__aeroSpaceRgb = ${JSON.stringify(rgb)};` },
-      { code: OVERLAY_SCROLLBAR_SCRIPT }
-    ]);
   } catch {}
 }
 
 ipcMain.on('set-space-color', (_event, { color }) => {
   const parts = color.slice(1).match(/../g);
   if (!parts) return;
-  currentSpaceRgb = parts.map(p => parseInt(p, 16)).join(',');
+  const nextRgb = parts.map(p => parseInt(p, 16)).join(',');
+  if (nextRgb === currentSpaceRgb) return;
+  currentSpaceRgb = nextRgb;
   for (const page of guests) {
     if (!page.isDestroyed()) applyGuestOverlayScrollbar(page);
   }
@@ -384,9 +214,41 @@ if (!fs.existsSync(userDataPath)) {
   fs.mkdirSync(userDataPath, { recursive: true });
 }
 
-let aiKeyHydrated = false;
+async function isSafeStorageAvailable() {
+  if (!safeStorage) return false;
+  try {
+    if (typeof safeStorage.isAsyncEncryptionAvailable === 'function') {
+      return Boolean(await safeStorage.isAsyncEncryptionAvailable());
+    }
+    return Boolean(safeStorage.isEncryptionAvailable?.());
+  } catch {
+    return false;
+  }
+}
 
-function readStoredAiKey() {
+async function safeStorageEncrypt(plainText) {
+  if (typeof safeStorage.encryptStringAsync === 'function') {
+    return await safeStorage.encryptStringAsync(plainText);
+  }
+  return safeStorage.encryptString(plainText);
+}
+
+async function safeStorageDecrypt(buf) {
+  if (typeof safeStorage.decryptStringAsync === 'function') {
+    const out = await safeStorage.decryptStringAsync(buf);
+    if (typeof out === 'string') return { text: out, shouldReEncrypt: false };
+    return {
+      text: typeof out?.result === 'string' ? out.result : '',
+      shouldReEncrypt: Boolean(out?.shouldReEncrypt)
+    };
+  }
+  return { text: safeStorage.decryptString(buf), shouldReEncrypt: false };
+}
+
+let aiKeyHydrated = false;
+let aiKeyHydratePromise = null;
+
+async function readStoredAiKey() {
   try {
     if (!fs.existsSync(aiKeyPath)) return '';
     const buf = fs.readFileSync(aiKeyPath);
@@ -395,8 +257,13 @@ function readStoredAiKey() {
     if (asText.startsWith('plain:')) {
       return Buffer.from(asText.slice(6), 'base64').toString('utf8').trim();
     }
-    if (safeStorage.isEncryptionAvailable()) {
-      return safeStorage.decryptString(buf).trim();
+    if (await isSafeStorageAvailable()) {
+      const { text, shouldReEncrypt } = await safeStorageDecrypt(buf);
+      const trimmed = text.trim();
+      if (shouldReEncrypt && trimmed) {
+        writeStoredAiKey(trimmed).catch(() => {});
+      }
+      return trimmed;
     }
     return '';
   } catch {
@@ -404,7 +271,7 @@ function readStoredAiKey() {
   }
 }
 
-function writeStoredAiKey(rawKey) {
+async function writeStoredAiKey(rawKey) {
   const key = typeof rawKey === 'string' ? rawKey.trim() : '';
   if (!key) {
     try { if (fs.existsSync(aiKeyPath)) fs.unlinkSync(aiKeyPath); } catch {}
@@ -413,8 +280,8 @@ function writeStoredAiKey(rawKey) {
   try {
     const dir = path.dirname(aiKeyPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    if (safeStorage.isEncryptionAvailable()) {
-      const enc = safeStorage.encryptString(key);
+    if (await isSafeStorageAvailable()) {
+      const enc = await safeStorageEncrypt(key);
       fs.writeFileSync(aiKeyPath, enc);
       return true;
     }
@@ -425,38 +292,46 @@ function writeStoredAiKey(rawKey) {
   }
 }
 
-function isAiKeyEncrypted() {
+async function isAiKeyEncrypted() {
   try {
-    if (!fs.existsSync(aiKeyPath)) return Boolean(safeStorage.isEncryptionAvailable());
+    if (!fs.existsSync(aiKeyPath)) return await isSafeStorageAvailable();
     return !fs.readFileSync(aiKeyPath, 'utf8').startsWith('plain:');
   } catch {
     return false;
   }
 }
 
-// Electron's safeStorage.isEncryptionAvailable() returns false before app.whenReady().
+// Electron's safeStorage async encryption is only available after app.whenReady().
 // Defer hydration until ready so encrypted aero-ai-key.bin is always decrypted on restart.
-function ensureAiKeyHydrated() {
+async function ensureAiKeyHydrated() {
   if (aiKeyHydrated) return;
   if (!app.isReady()) return;
-  const storedKey = readStoredAiKey();
-  if (storedKey) {
-    aiConfig.apiKey = storedKey;
-  } else if (aiConfig.apiKey) {
-    writeStoredAiKey(aiConfig.apiKey);
+  if (aiKeyHydratePromise) return await aiKeyHydratePromise;
+  aiKeyHydratePromise = (async () => {
     try {
-      if (initialSettings && Object.prototype.hasOwnProperty.call(initialSettings, 'aiApiKey')) {
-        const sanitized = { ...initialSettings };
-        delete sanitized.aiApiKey;
-        fs.writeFileSync(settingsPath, JSON.stringify(sanitized), 'utf8');
+      const storedKey = await readStoredAiKey();
+      if (storedKey) {
+        aiConfig.apiKey = storedKey;
+      } else if (aiConfig.apiKey) {
+        await writeStoredAiKey(aiConfig.apiKey);
+        try {
+          if (initialSettings && Object.prototype.hasOwnProperty.call(initialSettings, 'aiApiKey')) {
+            const sanitized = { ...initialSettings };
+            delete sanitized.aiApiKey;
+            fs.writeFileSync(settingsPath, JSON.stringify(sanitized), 'utf8');
+          }
+        } catch {}
       }
-    } catch {}
-  }
-  aiKeyHydrated = true;
+      aiKeyHydrated = true;
+    } finally {
+      aiKeyHydratePromise = null;
+    }
+  })();
+  return await aiKeyHydratePromise;
 }
 
-function getAiStatusPayload() {
-  ensureAiKeyHydrated();
+async function getAiStatusPayload() {
+  await ensureAiKeyHydrated();
   const resolved = aiService.resolveConfig(aiConfig);
   return {
     configured: resolved.configured,
@@ -466,7 +341,7 @@ function getAiStatusPayload() {
     model: resolved.model,
     endpoint: resolved.endpoint,
     requiresKey: resolved.requiresKey,
-    encrypted: isAiKeyEncrypted()
+    encrypted: await isAiKeyEncrypted()
   };
 }
 
@@ -917,17 +792,31 @@ function syncAdBlockerForSession(ses) {
     ses.webRequest.onBeforeRequest(null);
     return;
   }
-  ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
-    if (adBlockerEnabled && adBlockerLevel !== 'disabled') {
-      let pageUrl = '';
-      if (Number.isSafeInteger(details.webContentsId)) {
-        try {
-          const wc = webContents.fromId(details.webContentsId);
-          if (wc && !wc.isDestroyed()) pageUrl = wc.getURL() || '';
-        } catch {}
+  const filter = blockActive
+    ? {
+        urls: ['http://*/*', 'https://*/*'],
+        types: httpsOnlyEnabled
+          ? ['mainFrame', 'subFrame', 'script', 'image', 'xhr', 'ping']
+          : ['subFrame', 'script', 'image', 'xhr', 'ping']
       }
-      const whitelisted = isHostWhitelisted(pageUrl || details.referrer || details.url);
-      if (!whitelisted && isBlocked(details.url)) {
+    : {
+        urls: ['http://*/*'],
+        types: ['mainFrame']
+      };
+  ses.webRequest.onBeforeRequest(filter, (details, callback) => {
+    if (blockActive && isBlocked(details.url)) {
+      let whitelisted = false;
+      if (adBlockWhitelist.size > 0) {
+        let pageUrl = '';
+        if (Number.isSafeInteger(details.webContentsId)) {
+          try {
+            const wc = webContents.fromId(details.webContentsId);
+            if (wc && !wc.isDestroyed()) pageUrl = wc.getURL() || '';
+          } catch {}
+        }
+        whitelisted = isHostWhitelisted(pageUrl || details.referrer || details.url);
+      }
+      if (!whitelisted) {
         blockedCount++;
         if (!statsTimer) statsTimer = setTimeout(() => {
           statsTimer = null;
@@ -1364,6 +1253,14 @@ function syncSpellCheckerAllSessions() {
   }
 }
 
+function configureHostSession(ses) {
+  if (!ses || configuredHostSessions.has(ses)) return;
+  configuredHostSessions.add(ses);
+  ses.setPermissionRequestHandler((_page, _name, reply) => reply(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.on('will-download', event => event.preventDefault());
+}
+
 function configureGuestSession(ses) {
   if (!ses || configuredSessions.has(ses)) return;
   configuredSessions.add(ses);
@@ -1521,9 +1418,7 @@ function createWindow() {
   };
 
   const host = mainWindow.webContents;
-  host.session.setPermissionRequestHandler((_page, _name, reply) => reply(false));
-  host.session.setPermissionCheckHandler(() => false);
-  host.session.on('will-download', event => event.preventDefault());
+  configureHostSession(host.session);
   attachPageEvents(host, guests, {
     onGuestSession: configureGuestSession,
     onContextMenu: (page, params) => showGuestContextMenu(page, params, mainWindow),
@@ -1534,6 +1429,10 @@ function createWindow() {
     getParentWindow: () => mainWindow,
     isPasswordAlreadySaved,
     isSplitActive: () => splitModeActive,
+    onEmbeddedAerologieAttach: (page, appId) => {
+      embeddedAerologieGuests.set(page, { appId, win: mainWindow });
+      page.once('destroyed', () => embeddedAerologieGuests.delete(page));
+    },
     onGuestAttach: page => {
       let sbTimer = null;
       page.on('dom-ready', () => {
@@ -1543,7 +1442,7 @@ function createWindow() {
         sbTimer = setTimeout(() => {
           sbTimer = null;
           if (!page.isDestroyed()) applyGuestOverlayScrollbar(page);
-        }, 90);
+        }, 220);
       });
       page.once('destroyed', () => {
         if (sbTimer) { clearTimeout(sbTimer); sbTimer = null; }
@@ -1611,6 +1510,9 @@ function createWindow() {
 function createSecondaryBrowserWindow(options = {}) {
   const opts = typeof options === 'string' ? { url: options } : (options && typeof options === 'object' ? options : {});
   const initialUrl = typeof opts.url === 'string' ? opts.url : '';
+  if (initialUrl && security.webURL(initialUrl)) {
+    preconnectOrigin(session.defaultSession, initialUrl);
+  }
   const initialBg = (initialSettings?.sidebarColor && /^#[\da-f]{6}$/i.test(initialSettings.sidebarColor))
     ? initialSettings.sidebarColor
     : '#44415a';
@@ -1639,7 +1541,6 @@ function createSecondaryBrowserWindow(options = {}) {
       contextIsolation: true,
       sandbox: true,
       partition: 'persist:aero-interface',
-      backgroundThrottling: false,
       webviewTag: true,
       preload: path.join(__dirname, 'preload.js')
     }
@@ -1652,9 +1553,7 @@ function createSecondaryBrowserWindow(options = {}) {
   browserWindows.add(win);
   const host = win.webContents;
   secondaryWindowContents.add(host);
-  host.session.setPermissionRequestHandler((_page, _name, reply) => reply(false));
-  host.session.setPermissionCheckHandler(() => false);
-  host.session.on('will-download', event => event.preventDefault());
+  configureHostSession(host.session);
   syncSpellCheckerToSession(host.session);
   attachPageEvents(host, guests, {
     onGuestSession: configureGuestSession,
@@ -1666,6 +1565,10 @@ function createSecondaryBrowserWindow(options = {}) {
     getParentWindow: () => win,
     isPasswordAlreadySaved,
     isSplitActive: () => false,
+    onEmbeddedAerologieAttach: (page, appId) => {
+      embeddedAerologieGuests.set(page, { appId, win });
+      page.once('destroyed', () => embeddedAerologieGuests.delete(page));
+    },
     onGuestAttach: page => {
       let sbTimer = null;
       page.on('dom-ready', () => {
@@ -1675,7 +1578,7 @@ function createSecondaryBrowserWindow(options = {}) {
         sbTimer = setTimeout(() => {
           sbTimer = null;
           if (!page.isDestroyed()) applyGuestOverlayScrollbar(page);
-        }, 90);
+        }, 220);
       });
       page.once('destroyed', () => {
         if (sbTimer) { clearTimeout(sbTimer); sbTimer = null; }
@@ -1832,13 +1735,46 @@ ipcMain.on('close-window', event => {
   if (win && !win.isDestroyed()) win.close();
 });
 
-ipcMain.on('save-history', (_event, data) => saveSnapshot(historyPath, data));
+const jsonDataCache = {
+  settings: undefined,
+  spaces: undefined,
+  folders: undefined,
+  tabs: undefined,
+  history: undefined,
+  boosts: undefined,
+  notes: undefined
+};
+
+function compactHistoryEntries(list) {
+  if (!Array.isArray(list)) return { list: [], compacted: false };
+  let compacted = false;
+  const out = list.map(h => {
+    if (h && typeof h.favicon === 'string' && h.favicon.startsWith('data:')) {
+      compacted = true;
+      return { title: h.title, url: h.url, timestamp: h.timestamp };
+    }
+    return h;
+  });
+  return { list: compacted ? out : list, compacted };
+}
+
+ipcMain.on('save-history', (_event, data) => {
+  const { list } = compactHistoryEntries(data);
+  jsonDataCache.history = list;
+  saveSnapshot(historyPath, list);
+});
 ipcMain.handle('load-history', async () => {
+  if (jsonDataCache.history !== undefined) return jsonDataCache.history;
   try {
     if (fs.existsSync(historyPath)) {
       const data = await fs.promises.readFile(historyPath, 'utf8');
-      return security.clean('history', JSON.parse(data), true);
+      const cleaned = security.clean('history', JSON.parse(data), true) || [];
+      const { list, compacted } = compactHistoryEntries(cleaned);
+      if (compacted) saveSnapshot(historyPath, list);
+      jsonDataCache.history = list;
+      return list;
     }
+    jsonDataCache.history = [];
   } catch (err) { console.error('Failed to load history:', err); }
   return [];
 });
@@ -1882,7 +1818,7 @@ ipcMain.on('save-settings', (_event, data) => {
     if (typeof data.aiModel !== 'undefined') aiConfig.model = data.aiModel;
     if (typeof data.aiApiKey === 'string' && data.aiApiKey.trim()) {
       aiConfig.apiKey = data.aiApiKey.trim();
-      writeStoredAiKey(aiConfig.apiKey);
+      writeStoredAiKey(aiConfig.apiKey).catch(() => {});
     }
     if (typeof data.autoUpdateEnabled !== 'undefined') {
       autoUpdateEnabled = data.autoUpdateEnabled;
@@ -1906,6 +1842,7 @@ ipcMain.on('save-settings', (_event, data) => {
   if (cleanSettings && Object.prototype.hasOwnProperty.call(cleanSettings, 'aiApiKey')) {
     delete cleanSettings.aiApiKey;
   }
+  jsonDataCache.settings = cleanSettings;
   saveSnapshot(settingsPath, cleanSettings);
 });
 
@@ -1934,7 +1871,7 @@ function applyLoadedSettings(settings) {
   if (typeof settings.aiModel !== 'undefined') aiConfig.model = settings.aiModel;
   if (typeof settings.aiApiKey === 'string' && settings.aiApiKey.trim() && !aiConfig.apiKey) {
     aiConfig.apiKey = settings.aiApiKey.trim();
-    writeStoredAiKey(aiConfig.apiKey);
+    writeStoredAiKey(aiConfig.apiKey).catch(() => {});
   }
   delete settings.aiApiKey;
   if (typeof settings.autoUpdateEnabled !== 'undefined') {
@@ -1955,25 +1892,33 @@ function applyLoadedSettings(settings) {
   if (spellCheckEnabled !== prevSpellOn || spellCheckLanguages !== prevSpellLangs) syncSpellCheckerAllSessions();
 }
 
-ipcMain.handle('load-settings', async () => {
-  ensureAiKeyHydrated();
+async function loadSettingsData() {
+  await ensureAiKeyHydrated();
+  if (jsonDataCache.settings !== undefined) {
+    return jsonDataCache.settings;
+  }
   try {
     if (!startupPreload.settingsConsumed && initialSettings !== null) {
       startupPreload.settingsConsumed = true;
       const settings = security.clean('settings', initialSettings);
       applyLoadedSettings(settings);
+      jsonDataCache.settings = settings;
       return settings;
     }
     startupPreload.settingsConsumed = true;
     const data = await fs.promises.readFile(settingsPath, 'utf8');
     const settings = security.clean('settings', JSON.parse(data));
     applyLoadedSettings(settings);
+    jsonDataCache.settings = settings;
     return settings;
   } catch (err) {
-    if (err && err.code !== 'ENOENT') console.error('Failed to load settings:', err);
+    if (err && err.code === 'ENOENT') jsonDataCache.settings = null;
+    else if (err) console.error('Failed to load settings:', err);
   }
   return null;
-});
+}
+
+ipcMain.handle('load-settings', () => loadSettingsData());
 
 ipcMain.handle('clear-browsing-data', async (_event, opts) => {
   const clearCache = !opts || opts.cache !== false;
@@ -2198,76 +2143,133 @@ async function savePdfBytesToDownloads(data) {
 // Tabs, Spaces, Folders, Boosts, Notes IPC handlers
 ipcMain.on('save-tabs', (_event, data) => {
   startupPreload.tabs = null;
+  jsonDataCache.tabs = data;
   saveSnapshot(tabsPath, data);
 });
-ipcMain.handle('load-tabs', async () => {
+ipcMain.on('save-spaces', (_event, data) => {
+  startupPreload.spaces = null;
+  jsonDataCache.spaces = data;
+  saveSnapshot(spacesPath, data);
+});
+ipcMain.on('save-folders', (_event, data) => {
+  startupPreload.folders = null;
+  jsonDataCache.folders = data;
+  saveSnapshot(foldersPath, data);
+});
+async function loadTabsData() {
+  if (jsonDataCache.tabs !== undefined) return jsonDataCache.tabs;
   try {
     const preloaded = startupPreload.tabs;
     startupPreload.tabs = null;
     const data = preloaded ? await preloaded : await fs.promises.readFile(tabsPath, 'utf8');
-    if (data) return security.clean('tabs', JSON.parse(data), true);
+    if (data) {
+      const cleaned = security.clean('tabs', JSON.parse(data), true);
+      jsonDataCache.tabs = cleaned;
+      return cleaned;
+    }
+    jsonDataCache.tabs = [];
   } catch (err) {
-    if (err && err.code !== 'ENOENT') console.error('Failed to load tabs:', err);
+    if (err && err.code === 'ENOENT') jsonDataCache.tabs = [];
+    else if (err) console.error('Failed to load tabs:', err);
   }
   return [];
-});
+}
 
-ipcMain.on('save-spaces', (_event, data) => {
-  startupPreload.spaces = null;
-  saveSnapshot(spacesPath, data);
-});
-ipcMain.handle('load-spaces', async () => {
+async function loadSpacesData() {
+  if (jsonDataCache.spaces !== undefined) return jsonDataCache.spaces;
   try {
     const preloaded = startupPreload.spaces;
     startupPreload.spaces = null;
     const data = preloaded ? await preloaded : await fs.promises.readFile(spacesPath, 'utf8');
-    if (data) return security.clean('spaces', JSON.parse(data), true);
+    if (data) {
+      const cleaned = security.clean('spaces', JSON.parse(data), true);
+      jsonDataCache.spaces = cleaned;
+      return cleaned;
+    }
+    jsonDataCache.spaces = null;
   } catch (err) {
-    if (err && err.code !== 'ENOENT') console.error('Failed to load spaces:', err);
+    if (err && err.code === 'ENOENT') jsonDataCache.spaces = null;
+    else if (err) console.error('Failed to load spaces:', err);
   }
   return null;
-});
+}
 
-ipcMain.on('save-folders', (_event, data) => {
-  startupPreload.folders = null;
-  saveSnapshot(foldersPath, data);
-});
-ipcMain.handle('load-folders', async () => {
+async function loadFoldersData() {
+  if (jsonDataCache.folders !== undefined) return jsonDataCache.folders;
   try {
     const preloaded = startupPreload.folders;
     startupPreload.folders = null;
     const data = preloaded ? await preloaded : await fs.promises.readFile(foldersPath, 'utf8');
-    if (data) return security.clean('folders', JSON.parse(data), true);
+    if (data) {
+      const cleaned = security.clean('folders', JSON.parse(data), true);
+      jsonDataCache.folders = cleaned;
+      return cleaned;
+    }
+    jsonDataCache.folders = [];
   } catch (err) {
-    if (err && err.code !== 'ENOENT') console.error('Failed to load folders:', err);
+    if (err && err.code === 'ENOENT') jsonDataCache.folders = [];
+    else if (err) console.error('Failed to load folders:', err);
   }
   return [];
+}
+
+ipcMain.handle('load-tabs', () => loadTabsData());
+ipcMain.handle('load-spaces', () => loadSpacesData());
+ipcMain.handle('load-folders', () => loadFoldersData());
+ipcMain.handle('load-startup-bundle', async () => {
+  const [settings, spaces, folders, tabs] = await Promise.all([
+    loadSettingsData(),
+    loadSpacesData(),
+    loadFoldersData(),
+    loadTabsData()
+  ]);
+  return { settings, spaces, folders, tabs };
 });
 
-ipcMain.on('save-boosts', (_event, data) => saveSnapshot(boostsPath, data));
+ipcMain.on('save-boosts', (_event, data) => {
+  jsonDataCache.boosts = data;
+  saveSnapshot(boostsPath, data);
+});
 ipcMain.handle('load-boosts', async () => {
+  if (jsonDataCache.boosts !== undefined) return jsonDataCache.boosts;
   try {
     if (fs.existsSync(boostsPath)) {
       const data = await fs.promises.readFile(boostsPath, 'utf8');
-      return security.clean('boosts', JSON.parse(data), true);
+      const cleaned = security.clean('boosts', JSON.parse(data), true);
+      jsonDataCache.boosts = cleaned;
+      return cleaned;
     }
+    jsonDataCache.boosts = [];
   } catch (err) { console.error('Failed to load boosts:', err); }
   return [];
 });
 
-ipcMain.on('save-notes', (_event, data) => {
-  saveSnapshot(notesPath, data);
+function broadcastNotesToPwaViews(payload, excludeSender = null) {
   const notesWin = pwaWindows.get('notes');
-  if (notesWin && !notesWin.isDestroyed()) {
-    try { notesWin.webContents.send('pwa-notes-synced', data); } catch {}
+  if (notesWin && !notesWin.isDestroyed() && notesWin.webContents !== excludeSender) {
+    try { notesWin.webContents.send('pwa-notes-synced', payload); } catch {}
   }
+  for (const [wc, rec] of embeddedAerologieGuests.entries()) {
+    if (!wc || wc.isDestroyed() || wc === excludeSender || rec.appId !== 'notes') continue;
+    try { wc.send('pwa-notes-synced', payload); } catch {}
+  }
+}
+
+ipcMain.on('save-notes', (_event, data) => {
+  jsonDataCache.notes = data;
+  saveSnapshot(notesPath, data);
+  broadcastNotesToPwaViews(data);
 });
 ipcMain.handle('load-notes', async () => {
+  if (jsonDataCache.notes !== undefined) return jsonDataCache.notes;
   try {
     if (fs.existsSync(notesPath)) {
       const data = await fs.promises.readFile(notesPath, 'utf8');
-      return security.clean('notes', JSON.parse(data), true);
+      const cleaned = security.clean('notes', JSON.parse(data), true);
+      jsonDataCache.notes = cleaned;
+      return cleaned;
     }
+    jsonDataCache.notes = [];
   } catch (err) { console.error('Failed to load notes:', err); }
   return [];
 });
@@ -2277,6 +2279,7 @@ ipcMain.handle('load-notes', async () => {
 // =============================================
 let passwordVault = [];
 let passwordVaultLoaded = false;
+let passwordVaultLoadPromise = null;
 
 function normalizeVaultHost(raw) {
   return String(raw || '').trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
@@ -2334,57 +2337,74 @@ function hostMatchesEntry(pageUrl, entryHost) {
   }
 }
 
-function loadPasswordVault() {
+async function loadPasswordVault() {
   if (passwordVaultLoaded) return passwordVault;
-  passwordVaultLoaded = true;
-  try {
-    if (!fs.existsSync(passwordsPath)) {
+  if (passwordVaultLoadPromise) return await passwordVaultLoadPromise;
+  passwordVaultLoadPromise = (async () => {
+    let needsReEncrypt = false;
+    try {
+      if (!fs.existsSync(passwordsPath)) {
+        passwordVault = [];
+        passwordVaultLoaded = true;
+        return passwordVault;
+      }
+      const raw = JSON.parse(fs.readFileSync(passwordsPath, 'utf8'));
+      let jsonStr = '';
+      if (raw && raw.encrypted && typeof raw.data === 'string' && (await isSafeStorageAvailable())) {
+        const dec = await safeStorageDecrypt(Buffer.from(raw.data, 'base64'));
+        jsonStr = dec.text;
+        needsReEncrypt = dec.shouldReEncrypt;
+      } else if (raw && typeof raw.data === 'string') {
+        jsonStr = Buffer.from(raw.data, 'base64').toString('utf8');
+      } else {
+        passwordVault = [];
+        passwordVaultLoaded = true;
+        return passwordVault;
+      }
+      const parsed = JSON.parse(jsonStr);
+      if (!Array.isArray(parsed)) {
+        passwordVault = [];
+        passwordVaultLoaded = true;
+        return passwordVault;
+      }
+      passwordVault = parsed.filter(item =>
+        item && typeof item === 'object' &&
+        security.id(item.id) &&
+        typeof item.host === 'string' && item.host.length > 0 &&
+        typeof item.username === 'string' &&
+        typeof item.password === 'string' && item.password.length > 0
+      ).map(item => ({
+        id: item.id,
+        host: normalizeVaultHost(item.host),
+        url: typeof item.url === 'string' && security.webURL(item.url) ? item.url : '',
+        username: item.username.slice(0, 320),
+        password: item.password.slice(0, 1024),
+        note: typeof item.note === 'string' ? item.note.slice(0, 500) : '',
+        updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : Date.now()
+      }));
+      passwordVaultLoaded = true;
+      if (needsReEncrypt) {
+        savePasswordVault().catch(() => {});
+      }
+    } catch (err) {
+      console.error('Failed to load password vault:', err);
       passwordVault = [];
-      return passwordVault;
+      passwordVaultLoaded = true;
+    } finally {
+      passwordVaultLoadPromise = null;
     }
-    const raw = JSON.parse(fs.readFileSync(passwordsPath, 'utf8'));
-    let jsonStr = '';
-    if (raw && raw.encrypted && typeof raw.data === 'string' && safeStorage?.isEncryptionAvailable?.()) {
-      jsonStr = safeStorage.decryptString(Buffer.from(raw.data, 'base64'));
-    } else if (raw && typeof raw.data === 'string') {
-      jsonStr = Buffer.from(raw.data, 'base64').toString('utf8');
-    } else {
-      passwordVault = [];
-      return passwordVault;
-    }
-    const parsed = JSON.parse(jsonStr);
-    if (!Array.isArray(parsed)) {
-      passwordVault = [];
-      return passwordVault;
-    }
-    passwordVault = parsed.filter(item =>
-      item && typeof item === 'object' &&
-      security.id(item.id) &&
-      typeof item.host === 'string' && item.host.length > 0 &&
-      typeof item.username === 'string' &&
-      typeof item.password === 'string' && item.password.length > 0
-    ).map(item => ({
-      id: item.id,
-      host: normalizeVaultHost(item.host),
-      url: typeof item.url === 'string' && security.webURL(item.url) ? item.url : '',
-      username: item.username.slice(0, 320),
-      password: item.password.slice(0, 1024),
-      note: typeof item.note === 'string' ? item.note.slice(0, 500) : '',
-      updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : Date.now()
-    }));
-  } catch (err) {
-    console.error('Failed to load password vault:', err);
-    passwordVault = [];
-  }
-  return passwordVault;
+    return passwordVault;
+  })();
+  return await passwordVaultLoadPromise;
 }
 
-function savePasswordVault() {
+async function savePasswordVault() {
   try {
     const json = JSON.stringify(passwordVault);
     let payload;
-    if (safeStorage?.isEncryptionAvailable?.()) {
-      payload = { encrypted: true, data: safeStorage.encryptString(json).toString('base64') };
+    if (await isSafeStorageAvailable()) {
+      const enc = await safeStorageEncrypt(json);
+      payload = { encrypted: true, data: enc.toString('base64') };
     } else {
       payload = { encrypted: false, data: Buffer.from(json, 'utf8').toString('base64') };
     }
@@ -2406,7 +2426,8 @@ function serializeVaultForRenderer(vault) {
 
 function isPasswordAlreadySaved({ host = '', url = '', username = '', password = '' } = {}) {
   if (!password) return false;
-  const vault = loadPasswordVault();
+  if (!passwordVaultLoaded) loadPasswordVault().catch(() => {});
+  const vault = passwordVault;
   const pageRef = (url && security.webURL(url)) ? url : (host ? `https://${normalizeVaultHost(host)}` : '');
   if (!pageRef) return false;
   const cleanUser = String(username || '').trim().toLowerCase();
@@ -2460,12 +2481,12 @@ ipcMain.handle('unlock-password-vault', async (_event, reason) => {
     status: auth.status,
     unavailable: Boolean(auth.unavailable),
     unlockedUntil: auth.unlockedUntil,
-    list: serializeVaultForRenderer(loadPasswordVault())
+    list: serializeVaultForRenderer(await loadPasswordVault())
   };
 });
 
 ipcMain.handle('reveal-password', async (_event, { id: entryId, reason }) => {
-  const vault = loadPasswordVault();
+  const vault = await loadPasswordVault();
   const entry = vault.find(item => item.id === entryId);
   if (!entry) return { ok: false, status: 'NotFound' };
   const auth = await ensureVaultUnlocked(reason || `Afficher le mot de passe pour ${entry.host}`);
@@ -2478,12 +2499,12 @@ ipcMain.handle('lock-password-vault', () => {
   return { ok: true };
 });
 
-ipcMain.handle('load-passwords', () => {
-  return serializeVaultForRenderer(loadPasswordVault());
+ipcMain.handle('load-passwords', async () => {
+  return serializeVaultForRenderer(await loadPasswordVault());
 });
 
-ipcMain.handle('save-password', (_event, input) => {
-  const vault = loadPasswordVault();
+ipcMain.handle('save-password', async (_event, input) => {
+  const vault = await loadPasswordVault();
   const host = normalizeVaultHost(input.host);
   const username = String(input.username || '').trim().slice(0, 320);
   const password = String(input.password || '').slice(0, 1024);
@@ -2517,19 +2538,19 @@ ipcMain.handle('save-password', (_event, input) => {
     };
     vault.unshift(entry);
   }
-  savePasswordVault();
+  await savePasswordVault();
   return { entry: serializeVaultForRenderer([entry])[0], list: serializeVaultForRenderer(vault) };
 });
 
-ipcMain.handle('delete-password', (_event, entryId) => {
-  const vault = loadPasswordVault();
+ipcMain.handle('delete-password', async (_event, entryId) => {
+  const vault = await loadPasswordVault();
   passwordVault = vault.filter(item => item.id !== entryId);
-  savePasswordVault();
+  await savePasswordVault();
   return { ok: true, list: serializeVaultForRenderer(passwordVault) };
 });
 
 ipcMain.handle('fill-guest-password', async (_event, { guestId, id: entryId }) => {
-  const vault = loadPasswordVault();
+  const vault = await loadPasswordVault();
   const entry = vault.find(item => item.id === entryId);
   if (!entry) return { ok: false, reason: 'not-found' };
   const page = findGuest(guestId);
@@ -3407,20 +3428,20 @@ ipcMain.handle('preview-url', (_event, targetUrl) => {
 });
 
 // Multi-provider Aero IA handlers (encrypted API key stored via safeStorage)
-ipcMain.handle('get-ai-status', () => getAiStatusPayload());
+ipcMain.handle('get-ai-status', async () => await getAiStatusPayload());
 
-ipcMain.handle('save-ai-key', (_event, { apiKey }) => {
+ipcMain.handle('save-ai-key', async (_event, { apiKey }) => {
   const cleanKey = String(apiKey || '').trim();
-  const saved = writeStoredAiKey(cleanKey);
+  const saved = await writeStoredAiKey(cleanKey);
   if (saved) {
     aiConfig.apiKey = cleanKey;
     aiKeyHydrated = true;
   }
-  return { ok: saved, ...getAiStatusPayload() };
+  return { ok: saved, ...(await getAiStatusPayload()) };
 });
 
 ipcMain.handle('test-ai-connection', async (_event, overrides) => {
-  ensureAiKeyHydrated();
+  await ensureAiKeyHydrated();
   const merged = {
     provider: overrides?.provider || aiConfig.provider,
     endpoint: typeof overrides?.endpoint === 'string' ? overrides.endpoint : aiConfig.endpoint,
@@ -3433,12 +3454,12 @@ ipcMain.handle('test-ai-connection', async (_event, overrides) => {
 });
 
 ipcMain.handle('ask-ai', async (_event, payload) => {
-  ensureAiKeyHydrated();
+  await ensureAiKeyHydrated();
   return await aiService.chat(aiConfig, payload);
 });
 
 ipcMain.handle('ai-tidy-tabs', async (_event, { tabs }) => {
-  ensureAiKeyHydrated();
+  await ensureAiKeyHydrated();
   const resolved = aiService.resolveConfig(aiConfig);
   if (!resolved.configured) return { offline: true };
   const tabLines = tabs.map(t => `- id="${t.id}" | domaine="${t.host}" | titre="${t.title}"`).join('\n');
@@ -3559,7 +3580,12 @@ ipcMain.handle('resolve-site-favicon', async (_event, targetUrl) => {
   }
 });
 
+const extensionMetaCache = new Map();
+
 function getExtensionMeta(ext) {
+  const cacheKey = `${ext?.id || ''}|${ext?.path || ''}`;
+  const cached = extensionMetaCache.get(cacheKey);
+  if (cached) return cached;
   let popupPath = '';
   let optionsPath = '';
   const matchSet = new Set();
@@ -3594,7 +3620,7 @@ function getExtensionMeta(ext) {
       }
     }
   } catch {}
-  return {
+  const meta = {
     id: ext.id,
     name: ext.name,
     version: ext.version,
@@ -3604,9 +3630,12 @@ function getExtensionMeta(ext) {
     optionsPath,
     matches: [...matchSet]
   };
+  extensionMetaCache.set(cacheKey, meta);
+  return meta;
 }
 
 function broadcastExtensionsUpdated() {
+  extensionMetaCache.clear();
   for (const w of browserWindows) {
     if (w && !w.isDestroyed()) {
       try { w.webContents.send('extensions-updated'); } catch {}
@@ -5107,13 +5136,47 @@ function isPwaPageUrl(rawUrl) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
+const BUILTIN_AERO_APP_IDS = new Set(['calculatrice', 'notes', 'pdf', 'chrono', 'images', 'meteo']);
+
+function parseTrustedEmbeddedAerologieUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl) return null;
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'file:') return null;
+    const base = pwaHTMLUrl.split(/[?#]/)[0];
+    const target = `${u.protocol}//${u.host}${u.pathname}`;
+    const samePath = process.platform === 'win32'
+      ? target.toLowerCase() === base.toLowerCase()
+      : target === base;
+    if (!samePath) return null;
+    if (u.searchParams.get('embedded') !== '1') return null;
+    const appId = String(u.searchParams.get('app') || '').trim().toLowerCase();
+    if (!BUILTIN_AERO_APP_IDS.has(appId)) return null;
+    return { appId };
+  } catch {
+    return null;
+  }
+}
+
 function resolvePwaSender(event) {
   for (const [appId, win] of pwaWindows.entries()) {
     if (!win || win.isDestroyed()) continue;
     if (event.sender === win.webContents &&
         event.senderFrame === win.webContents.mainFrame &&
         isPwaPageUrl(event.senderFrame?.url || '')) {
-      return { appId, win };
+      return { appId, win, embedded: false };
+    }
+  }
+  const emb = embeddedAerologieGuests.get(event.sender);
+  if (emb && event.sender && !event.sender.isDestroyed() &&
+      event.senderFrame === event.sender.mainFrame) {
+    const parsed = parseTrustedEmbeddedAerologieUrl(event.senderFrame?.url || '');
+    if (parsed && parsed.appId === emb.appId) {
+      return {
+        appId: emb.appId,
+        win: (emb.win && !emb.win.isDestroyed()) ? emb.win : mainWindow,
+        embedded: true
+      };
     }
   }
   return null;
@@ -5154,6 +5217,7 @@ function createAerologieAppWindow(appId, { iconPng = undefined } = {}) {
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
+      backgroundThrottling: meta.id !== 'chrono',
       webviewTag: meta.kind === 'web',
       partition: 'persist:aero-interface'
     }
@@ -5205,11 +5269,23 @@ function createAerologieAppWindow(appId, { iconPng = undefined } = {}) {
   return { ok: true, focused: false };
 }
 
+let aerologieShortcutsCache = null;
+let aerologieShortcutsCacheAt = 0;
+const AEROLOGIE_SHORTCUTS_CACHE_TTL_MS = 30000;
+
 ipcMain.handle('get-aerologie-shortcuts', () => {
-  return aerologieShortcuts.getAllShortcutStatuses(getShortcutDirs());
+  const now = Date.now();
+  if (aerologieShortcutsCache && now - aerologieShortcutsCacheAt < AEROLOGIE_SHORTCUTS_CACHE_TTL_MS) {
+    return aerologieShortcutsCache;
+  }
+  aerologieShortcutsCache = aerologieShortcuts.getAllShortcutStatuses(getShortcutDirs());
+  aerologieShortcutsCacheAt = now;
+  return aerologieShortcutsCache;
 });
 
 ipcMain.handle('set-aerologie-shortcut', (_event, { appId, location, enabled, iconPng }) => {
+  aerologieShortcutsCache = null;
+  aerologieShortcutsCacheAt = 0;
   if (process.platform !== 'win32') {
     return { ok: false, unsupported: true };
   }
@@ -5271,11 +5347,15 @@ nativeIPC.on('pwa-window-action', (event, action) => {
 nativeIPC.handle('pwa-load-notes', async event => {
   const ctx = resolvePwaSender(event);
   if (!ctx || ctx.appId !== 'notes') return [];
+  if (jsonDataCache.notes !== undefined) return jsonDataCache.notes || [];
   try {
     if (fs.existsSync(notesPath)) {
       const data = await fs.promises.readFile(notesPath, 'utf8');
-      return security.clean('notes', JSON.parse(data), true) || [];
+      const cleaned = security.clean('notes', JSON.parse(data), true) || [];
+      jsonDataCache.notes = cleaned;
+      return cleaned;
     }
+    jsonDataCache.notes = [];
   } catch (err) {
     console.error('Failed to load notes for PWA:', err);
   }
@@ -5287,10 +5367,12 @@ nativeIPC.on('pwa-save-notes', (event, data) => {
   if (!ctx || ctx.appId !== 'notes') return;
   const cleaned = security.clean('notes', data);
   if (!cleaned) return;
+  jsonDataCache.notes = cleaned;
   saveSnapshot(notesPath, cleaned);
   if (mainWindow && !mainWindow.isDestroyed()) {
     try { mainWindow.webContents.send('notes-synced', cleaned); } catch {}
   }
+  broadcastNotesToPwaViews(cleaned, event.sender);
 });
 
 // =============================================
@@ -5675,7 +5757,7 @@ ipcMain.handle('import-pick-file', async (_event, data) => {
   }
 });
 
-ipcMain.handle('import-execute', (_event, data) => {
+ipcMain.handle('import-execute', async (_event, data) => {
   const opts = data.options || {};
   let bundle = null;
 
@@ -5702,7 +5784,7 @@ ipcMain.handle('import-execute', (_event, data) => {
   // Save imported passwords directly in main process (safeStorage encrypted vault)
   let passwordsImported = 0;
   if (opts.passwords && Array.isArray(bundle.passwords) && bundle.passwords.length) {
-    const vault = loadPasswordVault();
+    const vault = await loadPasswordVault();
     const now = Date.now();
     for (const item of bundle.passwords) {
       const host = normalizeVaultHost(item.host);
@@ -5721,7 +5803,7 @@ ipcMain.handle('import-execute', (_event, data) => {
       });
       passwordsImported++;
     }
-    if (passwordsImported > 0) savePasswordVault();
+    if (passwordsImported > 0) await savePasswordVault();
   }
 
   const outSpaces = opts.spaces !== false ? bundle.spaces : [];
@@ -5929,8 +6011,208 @@ nativeIPC.handle('pwa-pdf-pick-image-file', async event => {
   return pickImageForPdfWindow(ctx.win);
 });
 
+const IMAGE_SAVE_MAX_BYTES = 100 * 1024 * 1024;
+const IMAGE_CLIPBOARD_MAX_BYTES = 50 * 1024 * 1024;
+const IMAGE_ALLOWED_EXTS = new Set(['webp', 'jpg', 'jpeg', 'png', 'ico']);
+
+function normalizeImageExt(rawExt, rawName = '') {
+  const extCand = String(rawExt || '').trim().toLowerCase().replace(/^\./, '');
+  if (IMAGE_ALLOWED_EXTS.has(extCand)) return extCand === 'jpeg' ? 'jpg' : extCand;
+  const m = String(rawName || '').match(/\.([a-z0-9]+)$/i);
+  if (m) {
+    const fromName = m[1].toLowerCase();
+    if (IMAGE_ALLOWED_EXTS.has(fromName)) return fromName === 'jpeg' ? 'jpg' : fromName;
+  }
+  return 'png';
+}
+
+function imageFilterForExt(ext) {
+  const map = {
+    webp: { name: 'Image WebP', extensions: ['webp'] },
+    jpg: { name: 'Image JPEG', extensions: ['jpg', 'jpeg'] },
+    png: { name: 'Image PNG', extensions: ['png'] },
+    ico: { name: 'Icône ICO', extensions: ['ico'] }
+  };
+  return map[ext] ? [map[ext]] : [{ name: 'Images', extensions: ['webp', 'jpg', 'jpeg', 'png', 'ico'] }];
+}
+
+async function saveImageFileForWindow(win, payload) {
+  if (!payload || typeof payload !== 'object') return { ok: false, error: 'invalid-payload' };
+  if (!(payload.bytes instanceof Uint8Array) || payload.bytes.byteLength <= 0 || payload.bytes.byteLength > IMAGE_SAVE_MAX_BYTES) {
+    return { ok: false, error: 'invalid-bytes' };
+  }
+  try {
+    const ext = normalizeImageExt(payload.ext, payload.defaultName);
+    let rawName = typeof payload.defaultName === 'string' && payload.defaultName.trim()
+      ? security.safeFilename(payload.defaultName.trim())
+      : `image.${ext}`;
+    if (!/\.(webp|jpe?g|png|ico)$/i.test(rawName)) rawName = `${rawName}.${ext}`;
+
+    const dlDir = getDownloadDir();
+    let targetPath = '';
+    if (payload.saveAs === false) {
+      targetPath = resolveUniqueSavePath(dlDir, rawName);
+    } else {
+      const opts = {
+        title: 'Exporter l’image',
+        defaultPath: path.join(dlDir, rawName),
+        filters: imageFilterForExt(ext)
+      };
+      const res = (win && !win.isDestroyed())
+        ? await dialog.showSaveDialog(win, opts)
+        : await dialog.showSaveDialog(opts);
+      if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+      targetPath = /\.(webp|jpe?g|png|ico)$/i.test(res.filePath) ? res.filePath : `${res.filePath}.${ext}`;
+    }
+
+    const resolved = path.resolve(targetPath);
+    const outBuf = Buffer.from(payload.bytes.buffer, payload.bytes.byteOffset, payload.bytes.byteLength);
+    await fs.promises.writeFile(resolved, outBuf);
+    const finalName = path.basename(resolved);
+    const entry = {
+      id: 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      filename: finalName,
+      savePath: resolved,
+      totalBytes: outBuf.byteLength,
+      receivedBytes: outBuf.byteLength,
+      paused: false,
+      state: 'completed',
+      startTime: Date.now()
+    };
+    downloads.unshift(entry);
+    saveDownloadsToDisk();
+    sendDownloadUpdate(entry);
+    return { ok: true, path: resolved, name: finalName };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'write-failed' };
+  }
+}
+
+function copyImageBytesToClipboard(payload) {
+  if (!payload || typeof payload !== 'object') return { ok: false, error: 'invalid-payload' };
+  if (!(payload.bytes instanceof Uint8Array) || payload.bytes.byteLength <= 0 || payload.bytes.byteLength > IMAGE_CLIPBOARD_MAX_BYTES) {
+    return { ok: false, error: 'invalid-bytes' };
+  }
+  try {
+    const buf = Buffer.from(payload.bytes.buffer, payload.bytes.byteOffset, payload.bytes.byteLength);
+    const img = nativeImage.createFromBuffer(buf);
+    if (!img || img.isEmpty()) return { ok: false, error: 'invalid-image' };
+    clipboard.writeImage(img);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'clipboard-failed' };
+  }
+}
+
+const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg|ico|avif|jfif)$/i;
+const IMAGE_MIME_BY_EXT = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  jfif: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  avif: 'image/avif'
+};
+
+function isValidLocalImagePath(filePath) {
+  return (
+    typeof filePath === 'string' &&
+    filePath.length > 0 &&
+    filePath.length <= 1024 &&
+    !/[\x00-\x1f]/.test(filePath) &&
+    IMAGE_FILE_EXT_RE.test(filePath)
+  );
+}
+
+async function readLocalImageFile(filePath) {
+  if (!isValidLocalImagePath(filePath)) return { ok: false, error: 'invalid-path' };
+  try {
+    const resolved = path.resolve(filePath);
+    const stat = await fs.promises.stat(resolved);
+    if (!stat.isFile()) return { ok: false, error: 'not-a-file' };
+    if (stat.size <= 0) return { ok: false, error: 'empty-file' };
+    if (stat.size > IMAGE_SAVE_MAX_BYTES) return { ok: false, error: 'file-too-large' };
+    const buf = await fs.promises.readFile(resolved);
+    const ext = (path.extname(resolved).replace(/^\./, '') || 'png').toLowerCase();
+    return {
+      ok: true,
+      path: resolved,
+      name: path.basename(resolved),
+      size: stat.size,
+      mime: IMAGE_MIME_BY_EXT[ext] || 'image/png',
+      bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+    };
+  } catch (err) {
+    return { ok: false, error: err?.code === 'ENOENT' ? 'not-found' : 'read-failed' };
+  }
+}
+
+function readImageFromClipboard() {
+  try {
+    const img = clipboard.readImage();
+    if (!img || img.isEmpty()) return { ok: false, empty: true };
+    const buf = img.toPNG();
+    if (!buf || !buf.byteLength) return { ok: false, empty: true };
+    return {
+      ok: true,
+      name: 'Presse-papiers.png',
+      size: buf.byteLength,
+      mime: 'image/png',
+      bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'clipboard-failed' };
+  }
+}
+
+ipcMain.handle('image-save-file', (_event, data) => saveImageFileForWindow(mainWindow, data));
+ipcMain.handle('image-copy-clipboard', (_event, data) => copyImageBytesToClipboard(data));
+ipcMain.handle('image-read-file', (_event, data) => readLocalImageFile(data?.filePath));
+ipcMain.handle('image-read-clipboard', () => readImageFromClipboard());
+
+nativeIPC.handle('pwa-image-save-file', async (event, data) => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'images') return { ok: false, error: 'unauthorized' };
+  if (!data || typeof data !== 'object' || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > IMAGE_SAVE_MAX_BYTES) {
+    return { ok: false, error: 'invalid-bytes' };
+  }
+  if (data.defaultName !== undefined && (typeof data.defaultName !== 'string' || data.defaultName.length > 255 || /[\x00-\x1f]/.test(data.defaultName))) {
+    return { ok: false, error: 'invalid-name' };
+  }
+  if (data.ext !== undefined && !IMAGE_ALLOWED_EXTS.has(String(data.ext).toLowerCase())) {
+    return { ok: false, error: 'invalid-ext' };
+  }
+  if (data.saveAs !== undefined && typeof data.saveAs !== 'boolean') {
+    return { ok: false, error: 'invalid-save-as' };
+  }
+  return saveImageFileForWindow(ctx.win, data);
+});
+
+nativeIPC.handle('pwa-image-copy-clipboard', (event, data) => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'images') return { ok: false, error: 'unauthorized' };
+  return copyImageBytesToClipboard(data);
+});
+
+nativeIPC.handle('pwa-image-read-file', async (event, data) => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'images') return { ok: false, error: 'unauthorized' };
+  return readLocalImageFile(data?.filePath);
+});
+
+nativeIPC.handle('pwa-image-read-clipboard', event => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'images') return { ok: false, error: 'unauthorized' };
+  return readImageFromClipboard();
+});
+
 ipcMain.handle('weather-search', (_event, { query }) => weatherService.searchCities(query));
 ipcMain.handle('weather-forecast', (_event, { lat, lon }) => weatherService.fetchForecast(lat, lon));
+ipcMain.handle('weather-locate', () => weatherService.locateCurrentCity());
 
 nativeIPC.handle('pwa-weather-search', (event, data) => {
   const ctx = resolvePwaSender(event);
@@ -5949,6 +6231,12 @@ nativeIPC.handle('pwa-weather-forecast', (event, data) => {
     return { ok: false, error: 'Coordonnées invalides' };
   }
   return weatherService.fetchForecast(lat, lon);
+});
+
+nativeIPC.handle('pwa-weather-locate', event => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'meteo') return { ok: false, error: 'unauthorized' };
+  return weatherService.locateCurrentCity();
 });
 
 // =============================================
@@ -5978,7 +6266,8 @@ if (!gotSingleLock) {
   }
 
   app.whenReady().then(() => {
-    ensureAiKeyHydrated();
+    ensureAiKeyHydrated().catch(() => {});
+    loadPasswordVault().catch(() => {});
     BUILT_IN_PATTERNS.forEach(p => blockPatterns.add(p));
     configureGuestSession(session.defaultSession);
     preconnectOrigin(session.defaultSession, searchEngineOriginFor(initialSettings?.searchEngine));

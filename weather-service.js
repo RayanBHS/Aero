@@ -129,9 +129,9 @@ async function fetchForecast(lat, lon, opts = {}) {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(latitude.toFixed(4))}` +
     `&longitude=${encodeURIComponent(longitude.toFixed(4))}` +
-    `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,is_day` +
+    `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure,visibility,is_day` +
     `&hourly=temperature_2m,weather_code,uv_index,precipitation_probability` +
-    `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,uv_index_max,sunrise,sunset` +
     `&forecast_days=7&timezone=auto`;
   const res = await getJson(url, MAX_FORECAST_BYTES, opts);
   if (!res.ok) return { ok: false, error: res.error || 'Météo indisponible' };
@@ -169,6 +169,8 @@ async function fetchForecast(lat, lon, opts = {}) {
   const dailyCodes = Array.isArray(d.daily?.weather_code) ? d.daily.weather_code : [];
   const dailyPrecip = Array.isArray(d.daily?.precipitation_probability_max) ? d.daily.precipitation_probability_max : [];
   const dailyUv = Array.isArray(d.daily?.uv_index_max) ? d.daily.uv_index_max : [];
+  const dailySunrise = Array.isArray(d.daily?.sunrise) ? d.daily.sunrise : [];
+  const dailySunset = Array.isArray(d.daily?.sunset) ? d.daily.sunset : [];
 
   const daily = [];
   for (let i = 0; i < Math.min(7, dailyTimes.length); i++) {
@@ -180,7 +182,9 @@ async function fetchForecast(lat, lon, opts = {}) {
       code: Number(dailyCodes[i]) || 0,
       label: desc.label,
       icon: desc.icon,
-      precipProb: Number.isFinite(Number(dailyPrecip[i])) ? Math.round(Number(dailyPrecip[i])) : 0
+      precipProb: Number.isFinite(Number(dailyPrecip[i])) ? Math.round(Number(dailyPrecip[i])) : 0,
+      sunrise: String(dailySunrise[i] || ''),
+      sunset: String(dailySunset[i] || '')
     });
   }
 
@@ -196,6 +200,15 @@ async function fetchForecast(lat, lon, opts = {}) {
       feelsLike: Number.isFinite(Number(cur.apparent_temperature)) ? Math.round(Number(cur.apparent_temperature)) : null,
       humidity: Number.isFinite(Number(cur.relative_humidity_2m)) ? Math.round(Number(cur.relative_humidity_2m)) : null,
       windSpeed: Number.isFinite(Number(cur.wind_speed_10m)) ? Math.round(Number(cur.wind_speed_10m)) : null,
+      windDir: cur.wind_direction_10m !== undefined && cur.wind_direction_10m !== null && Number.isFinite(Number(cur.wind_direction_10m))
+        ? ((Math.round(Number(cur.wind_direction_10m)) % 360) + 360) % 360
+        : null,
+      pressure: cur.surface_pressure !== undefined && cur.surface_pressure !== null && Number.isFinite(Number(cur.surface_pressure))
+        ? Math.round(Number(cur.surface_pressure))
+        : null,
+      visibilityKm: cur.visibility !== undefined && cur.visibility !== null && Number.isFinite(Number(cur.visibility))
+        ? Math.round(Number(cur.visibility) / 100) / 10
+        : null,
       uvIndex: currentUv,
       isDay: cur.is_day !== 0,
       code: Number(cur.weather_code) || 0,
@@ -207,9 +220,45 @@ async function fetchForecast(lat, lon, opts = {}) {
   };
 }
 
+function parseGeoCity(data) {
+  if (!data || typeof data !== 'object') return null;
+  if (data.success === false) return null;
+  const lat = Number(data.latitude);
+  const lon = Number(data.longitude);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lon) || lon < -180 || lon > 180) {
+    return null;
+  }
+  const rawName = typeof data.city === 'string' ? data.city.trim() : '';
+  const rawRegion = typeof data.region === 'string' ? data.region.trim() : '';
+  const rawCountry = typeof data.country === 'string' ? data.country.trim() : '';
+  return {
+    name: (rawName || rawRegion || 'Ma position').slice(0, 80),
+    country: rawCountry.slice(0, 80),
+    latitude: lat,
+    longitude: lon,
+    isCurrentLocation: true
+  };
+}
+
+async function locateCurrentCity(opts = {}) {
+  const primary = await getJson('https://get.geojs.io/v1/ip/geo.json', 32 * 1024, opts);
+  if (primary.ok) {
+    const city = parseGeoCity(primary.data);
+    if (city) return { ok: true, city };
+  }
+  const fallback = await getJson('https://ipwho.is/', 32 * 1024, opts);
+  if (fallback.ok) {
+    const city = parseGeoCity(fallback.data);
+    if (city) return { ok: true, city };
+  }
+  return { ok: false, error: 'Localisation indisponible' };
+}
+
 module.exports = {
   WMO_WEATHER_MAP,
   describeWmoCode,
   searchCities,
-  fetchForecast
+  fetchForecast,
+  locateCurrentCity
 };

@@ -1,6 +1,6 @@
 {
   "name": "aero-browser",
-  "version": "2.3.0",
+  "version": "2.5.0",
   "description": "Navigateur Chromium ultra-rapide — Aero Browser",
   "author": "RayanBHS",
   "homepage": "https://github.com/RayanBHS/Aero",
@@ -45,12 +45,26 @@
     "protocols": [
       {
         "name": "Aero HTTP",
-        "schemes": ["http", "https"]
+        "schemes": [
+          "http",
+          "https"
+        ]
       }
     ],
     "fileAssociations": [
-      { "ext": "pdf", "name": "Document PDF", "role": "Viewer" },
-      { "ext": ["html", "htm"], "name": "Page web HTML", "role": "Viewer" }
+      {
+        "ext": "pdf",
+        "name": "Document PDF",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "html",
+          "htm"
+        ],
+        "name": "Page web HTML",
+        "role": "Viewer"
+      }
     ],
     "publish": [
       {
@@ -65,11 +79,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

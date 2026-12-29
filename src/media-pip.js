@@ -7,6 +7,7 @@ let activePipTabId = null;
 const pipTabs = new Set();
 const mediaSessions = new Map();
 let mediaPollTimer = null;
+let lastMediaPollAt = 0;
 let mediaExpiryTimer = null;
 const MEDIA_PAUSE_EXPIRE_MS = 30000;
 
@@ -180,6 +181,17 @@ function pickActiveMediaTabId() {
   return bestId;
 }
 
+function isMediaUiVisible() {
+  if (document.getElementById('media-manager-panel')?.classList.contains('show')) return true;
+  if (document.getElementById('top-media-popover')?.classList.contains('show')) return true;
+  if (!document.body.classList.contains('top-tabs-mode') &&
+      !document.getElementById('sidebar')?.classList.contains('collapsed')) {
+    const card = document.getElementById('sidebar-media-card');
+    if (card && !card.classList.contains('hidden')) return true;
+  }
+  return false;
+}
+
 function ensureMediaPolling() {
   const hasPlaying = state.audibleTabs.size > 0;
   if (hasPlaying && !mediaPollTimer) {
@@ -189,6 +201,11 @@ function ensureMediaPolling() {
         mediaPollTimer = null;
         return;
       }
+      if (document.hidden) return;
+      const now = Date.now();
+      const minGap = isMediaUiVisible() ? 900 : 4000;
+      if (now - lastMediaPollAt < minGap) return;
+      lastMediaPollAt = now;
       const mgrOpen = document.getElementById('media-manager-panel')?.classList.contains('show');
       if (mgrOpen) {
         for (const id of state.audibleTabs) refreshMediaState(id);

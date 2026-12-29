@@ -914,6 +914,49 @@ html.theme-light .ntp-aerologie-cue:hover {
   width: 100%;
 }
 
+/* Built-in Aérologie favicons & isolated app webviews */
+.aero-app-fav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: var(--sb-text);
+}
+.aero-app-fav svg {
+  width: 100%;
+  height: 100%;
+}
+.top-tab-fav .aero-app-fav {
+  width: 14px;
+  height: 14px;
+}
+.fav-item .aero-app-fav,
+.switcher-card-icon .aero-app-fav {
+  width: 19px;
+  height: 19px;
+}
+
+.aerologie-webview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  z-index: 11;
+  background: var(--content-bg, #000000);
+}
+.panel-header:not(.hidden) ~ .aerologie-webview {
+  top: 34px;
+  height: calc(100% - 34px);
+}
+.aerologie-webview.offscreen-tab {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
 .aerologie-card-wrap {
   position: relative;
   display: inline-flex;
@@ -1073,7 +1116,6 @@ html.theme-light .aero-ntp {
   position: absolute;
   border-radius: 50%;
   opacity: 0.44;
-  will-change: transform;
 }
 html.theme-light .ntp-halo-orb {
   opacity: 0.36;
@@ -1561,6 +1603,9 @@ webview.offscreen-tab {
   opacity: 0 !important;
   pointer-events: none !important;
   z-index: 0 !important;
+}
+webview.offscreen-tab:not(.is-transition-hold):not(.is-keep-active-webview) {
+  visibility: hidden !important;
 }
 webview.offscreen-tab.is-transition-hold {
   opacity: 1 !important;

@@ -10,7 +10,6 @@
   <link rel="stylesheet" href="src/css/sidebar.css">
   <link rel="stylesheet" href="src/css/tabs.css">
   <link rel="stylesheet" href="src/css/content.css">
-  <link rel="stylesheet" href="src/css/aerologie.css">
   <link rel="stylesheet" href="src/css/top-tabs.css">
   <link rel="stylesheet" href="src/css/modals.css">
 </head>
@@ -1396,6 +1395,24 @@
                 </div>
 
                 <div class="reglages-ligne setting-item">
+                  <div class="reglages-ligne__gauche">
+                    <span class="reglages-icone reglages-icone--violet">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/></svg>
+                    </span>
+                    <span class="reglages-ligne__texte">
+                      <strong>Au démarrage</strong>
+                      <small>Ne charge aucun site tant que vous ne cliquez pas sur un onglet</small>
+                    </span>
+                  </div>
+                  <div class="selecteur-pilule" data-pills-for="setting-startup-behavior"></div>
+                  <select id="setting-startup-behavior" class="sr-only-select">
+                    <option value="ntp">Page d’accueil</option>
+                    <option value="clean">Repartir à zéro</option>
+                    <option value="restore">Reprendre</option>
+                  </select>
+                </div>
+
+                <div class="reglages-ligne setting-item">
                   <span class="reglages-icone reglages-icone--bleu">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
                   </span>
@@ -2588,10 +2605,6 @@
   <script defer src="src/utils.js"></script>
   <script defer src="src/persistence.js"></script>
   <script defer src="src/popovers.js"></script>
-  <script defer src="src/calc-engine.js"></script>
-  <script defer src="src/pdf-editor.js"></script>
-  <script defer src="src/pdf-reader.js"></script>
-  <script defer src="src/aerologie-trio.js"></script>
   <script defer src="src/aerologie.js"></script>
   <script defer src="src/tabs.js"></script>
   <script defer src="src/find-bar.js"></script>

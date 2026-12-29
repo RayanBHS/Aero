@@ -12,6 +12,44 @@ const devtoolsState = {
 };
 
 let devtoolsBoundsRaf = null;
+let devtoolsResizeObserver = null;
+let devtoolsMutationObserver = null;
+let devtoolsObserversActive = false;
+
+function startDevToolsObservers() {
+  if (devtoolsObserversActive) return;
+  const frame = document.getElementById('webview-frame');
+  const body = document.getElementById('devtools-body');
+  if (!frame) return;
+  devtoolsObserversActive = true;
+  if (typeof ResizeObserver === 'function') {
+    devtoolsResizeObserver = new ResizeObserver(syncDevToolsBounds);
+    if (body) devtoolsResizeObserver.observe(body);
+    devtoolsResizeObserver.observe(frame);
+  }
+  window.addEventListener('resize', syncDevToolsBounds);
+  if (typeof MutationObserver === 'function') {
+    devtoolsMutationObserver = new MutationObserver(syncDevToolsBounds);
+    for (const sel of DEVTOOLS_OBSERVED_SELECTORS) {
+      document.querySelectorAll(sel).forEach(el => {
+        devtoolsMutationObserver.observe(el, { attributes: true, attributeFilter: ['class'] });
+      });
+    }
+  }
+}
+
+function stopDevToolsObservers() {
+  if (devtoolsResizeObserver) {
+    devtoolsResizeObserver.disconnect();
+    devtoolsResizeObserver = null;
+  }
+  if (devtoolsMutationObserver) {
+    devtoolsMutationObserver.disconnect();
+    devtoolsMutationObserver = null;
+  }
+  window.removeEventListener('resize', syncDevToolsBounds);
+  devtoolsObserversActive = false;
+}
 
 const DEVTOOLS_BLOCKING_SELECTORS = [
   '#settings-modal.show',
@@ -152,6 +190,7 @@ function openDevToolsForTab(tabId = null, opts = {}) {
   devtoolsState.open = true;
   devtoolsState.tabId = targetId;
   devtoolsState.pageId = pageId;
+  startDevToolsObservers();
 
   if (hostEl) hostEl.textContent = getHostLabelForTab(tab);
   applyDevToolsDockUI();
@@ -197,6 +236,7 @@ function closeDevTools() {
     cancelAnimationFrame(devtoolsBoundsRaf);
     devtoolsBoundsRaf = null;
   }
+  stopDevToolsObservers();
   drawer?.classList.add('hidden');
   resizer?.classList.add('hidden');
   window.api.invoke('detach-devtools', oldPageId ?? undefined).catch(() => {});
@@ -238,26 +278,7 @@ function setupDevTools() {
 
   const resizer = document.getElementById('devtools-resizer');
   const frame = document.getElementById('webview-frame');
-  const body = document.getElementById('devtools-body');
   if (!resizer || !frame) return;
-
-  // Keep native WebContentsView bounds glued to #devtools-body
-  if (typeof ResizeObserver === 'function') {
-    const ro = new ResizeObserver(syncDevToolsBounds);
-    if (body) ro.observe(body);
-    ro.observe(frame);
-  }
-  window.addEventListener('resize', syncDevToolsBounds);
-
-  // Hide native WebContentsView whenever any modal, overlay or overlapping popover opens
-  if (typeof MutationObserver === 'function') {
-    const mo = new MutationObserver(syncDevToolsBounds);
-    for (const sel of DEVTOOLS_OBSERVED_SELECTORS) {
-      document.querySelectorAll(sel).forEach(el => {
-        mo.observe(el, { attributes: true, attributeFilter: ['class'] });
-      });
-    }
-  }
 
   let dragging = null;
   resizer.addEventListener('pointerdown', e => {

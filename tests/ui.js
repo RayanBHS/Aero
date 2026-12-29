@@ -1,4 +1,4 @@
-const {app, BrowserWindow, ipcMain, session} = require('electron');
+const {app, BrowserWindow, ipcMain, session, webContents} = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -8,13 +8,24 @@ app.setPath('userData', profile);
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 app.whenReady().then(async () => {
+  app.on('web-contents-created', (_ev, contents) => {
+    try { contents.setAudioMuted(true); } catch {}
+  });
+  for (const ses of [session.defaultSession, session.fromPartition('persist:aero-interface')]) {
+    try {
+      ses.setPermissionCheckHandler((_wc, permission) => permission !== 'notifications');
+      ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission !== 'notifications'));
+    } catch {}
+  }
   session.defaultSession.webRequest.onBeforeRequest({urls: ['http://*/*','https://*/*']}, (_, done) => done({cancel:true}));
   const win = new BrowserWindow({show:false, width:1200,height:700,frame:false,webPreferences:{
     partition:'persist:aero-interface', sandbox:true, backgroundThrottling:false, webviewTag:true, preload:path.join(root, 'preload.js')
   }});
   const wc = win.webContents;
+  try { wc.setAudioMuted(true); } catch {}
   require('../page-events')(wc);
   win.setOpacity(0.05);
+  try { win.setIgnoreMouseEvents(true); } catch {}
   win.showInactive();
   const errors = [];
   wc.on('console-message', event => {if(event.level === 'error') errors.push(event.message)});
@@ -58,6 +69,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-update-info',()=>({appVersion:'1.0.0',electronVersion:'45.8.2',chromeVersion:'156.0.8078.159',isPackaged:false,status:'up-to-date',availableVersion:null,latestElectron:'45.8.2',progress:0,message:''}));
   ipcMain.handle('check-for-updates',()=>({appVersion:'1.0.0',electronVersion:'45.8.2',chromeVersion:'156.0.8078.159',isPackaged:false,status:'available',availableVersion:null,latestElectron:'45.9.0',progress:0,message:''}));
   ipcMain.handle('load-settings',()=>({sidebarWidth:400}));
+  ipcMain.handle('load-startup-bundle', () => ({ settings: { sidebarWidth: 400 }, spaces: [], folders: [], tabs }));
   ipcMain.handle('get-initial-stats',()=>({blockedCount:0}));
   ipcMain.handle('capture-rect', async (_, rect) => {
     try {
@@ -148,7 +160,31 @@ app.whenReady().then(async () => {
   let mockFullCaptureCalls = 0;
   ipcMain.handle('capture-full-page', () => { mockFullCaptureCalls++; return { ok: true, filePath: 'C:\\Users\\test\\capture.png', copied: true }; });
   ipcMain.handle('weather-search', () => ({ ok: true, results: [{ name: 'Lyon', admin1: 'Auvergne-Rhône-Alpes', country: 'France', latitude: 45.75, longitude: 4.85 }] }));
+  ipcMain.handle('weather-locate', () => ({
+    ok: true,
+    city: { name: 'Créteil', country: 'France', latitude: 48.79, longitude: 2.47, isCurrentLocation: true }
+  }));
   ipcMain.handle('weather-forecast', () => ({
+    ok: true,
+    timezone: 'Europe/Paris',
+    current: { temp: 12, feelsLike: 10, humidity: 60, windSpeed: 11, uvIndex: 2, isDay: true, code: 0, label: 'Ciel dégagé', icon: 'sun' },
+    hourly: [{ time: '2026-12-29T15:00', temp: 12, code: 0, label: 'Ciel dégagé', icon: 'sun', precipProb: 0 }],
+    daily: [{ date: '2026-12-29', min: 5, max: 13, code: 0, label: 'Ciel dégagé', icon: 'sun', precipProb: 0 }]
+  }));
+  // Mock PWA IPCs for isolated embedded Aérologie <webview> apps
+  let mockPwaNotes = [];
+  ipcMain.handle('pwa-load-notes', () => mockPwaNotes);
+  ipcMain.on('pwa-save-notes', (_ev, notes) => {
+    if (Array.isArray(notes)) {
+      mockPwaNotes = notes;
+      try { wc.send('notes-synced', notes); } catch {}
+    }
+  });
+  ipcMain.handle('pwa-pdf-get-printers', () => []);
+  ipcMain.handle('pwa-pdf-download-file', (_, data) => ({ ok: true, path: 'C:\\Users\\test\\Downloads\\' + (data?.name || 'Document.pdf'), name: data?.name || 'Document.pdf' }));
+  ipcMain.handle('pwa-weather-search', () => ({ ok: true, results: [{ name: 'Lyon', admin1: 'Auvergne-Rhône-Alpes', country: 'France', latitude: 45.75, longitude: 4.85 }] }));
+  ipcMain.handle('pwa-weather-locate', () => ({ ok: true, city: { name: 'Créteil', country: 'France', latitude: 48.79, longitude: 2.47, isCurrentLocation: true } }));
+  ipcMain.handle('pwa-weather-forecast', () => ({
     ok: true,
     timezone: 'Europe/Paris',
     current: { temp: 12, feelsLike: 10, humidity: 60, windSpeed: 11, uvIndex: 2, isDay: true, code: 0, label: 'Ciel dégagé', icon: 'sun' },
@@ -329,10 +365,40 @@ app.whenReady().then(async () => {
     }
     return { ok: false, error: 'not-found' };
   });
+  ipcMain.handle('pwa-pdf-read-file', (_, payload) => {
+    const filePath = String(payload?.filePath || '');
+    if (filePath.includes('2526-SM503M-DE.pdf')) {
+      return { ok: true, bytes: buildSamplePdfBytes(), name: '2526-SM503M-DE.pdf', path: filePath, size: 144384 };
+    }
+    return { ok: false, error: 'not-found' };
+  });
   ipcMain.on('sync-pip-meta',(_,data)=>{ lastPipMeta = data; });
   ipcMain.on('update-devtools-bounds',()=>{});
   await win.loadFile(path.join(root,'index.html'));
   const run = script => wc.executeJavaScript(script);
+  async function waitForAeroWc(appId, timeoutMs = 8000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const id = await run(`(() => {
+        const w = document.querySelector('#left-panel webview.aerologie-webview[data-app-id=${JSON.stringify(appId)}]:not(.offscreen-tab)');
+        if (!w || typeof w.getWebContentsId !== 'function') return 0;
+        try { return w.getWebContentsId() || 0; } catch { return 0; }
+      })()`);
+      if (id > 0) {
+        const gwc = webContents.fromId(id);
+        if (gwc && !gwc.isDestroyed()) {
+          const ready = await gwc.executeJavaScript(`Boolean(document.querySelector('.aerologie-surface[data-app-id=${JSON.stringify(appId)}]'))`).catch(() => false);
+          if (ready) return gwc;
+        }
+      }
+      await wait(60);
+    }
+    throw new Error('Timed out waiting for isolated Aérologie webview: ' + appId);
+  }
+  const runInAero = async (appId, script) => {
+    const gwc = await waitForAeroWc(appId);
+    return await gwc.executeJavaScript(script);
+  };
   await wait(500);
   const width = () => run('document.querySelector("#sidebar").offsetWidth');
   const box = selector => run('document.querySelector('+JSON.stringify(selector)+').getBoundingClientRect().toJSON()');
@@ -369,6 +435,19 @@ app.whenReady().then(async () => {
   }
   console.log('Initial', await width(),errors);
   assert.equal(await width(),400);
+  const startupCheck = await run(`(() => {
+    const sel = document.getElementById('setting-startup-behavior');
+    const opts = sel ? [...sel.options].map(o => o.value) : [];
+    const autoWebviews = document.querySelectorAll('webview:not(.aero-spare-webview):not(.aerologie-webview)').length;
+    const ntpVisible = !document.getElementById('aero-ntp')?.classList.contains('hidden');
+    return { opts, val: sel?.value, autoWebviews, ntpVisible };
+  })()`);
+  assert.deepEqual(startupCheck, {
+    opts: ['ntp', 'clean', 'restore'],
+    val: 'ntp',
+    autoWebviews: 0,
+    ntpVisible: true
+  });
   win.setSize(800,600);
   await wait(400);
   assert.ok(Math.abs(await width() - await run('innerWidth * .38')) <= 1);
@@ -574,7 +653,7 @@ app.whenReady().then(async () => {
   }
   // Verify thin scrollbars, touchpad/mouse sidebar space switching, and unified mode picker popup
   const mainSrc = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
-  assert.ok(mainSrc.includes('width: 2px;') && mainSrc.includes("thumb.style.boxShadow = 'none'"));
+  assert.ok(mainSrc.includes('*::-webkit-scrollbar-thumb') && !mainSrc.includes('OVERLAY_SCROLLBAR_SCRIPT'));
   const gestAndModeCheck = await run(`(() => {
     const collectRules = sheet => {
       try {
@@ -2288,7 +2367,7 @@ app.whenReady().then(async () => {
     hoverPad: '13px'
   });
 
-  // Warm tabs (opacity instead of visibility:hidden + inert), 15-min default suspend, configurable settings, and MRU closeTab
+  // Warm tabs (visibility:hidden for true Chromium background occlusion + inert, keeping webview instance alive), 15-min default suspend, configurable settings, and MRU closeTab
   const warmTabsCheck = await run(`(() => {
     const defaultSuspend = state.settings.suspendTimeMinutes;
     const suspendOpts = [...document.querySelectorAll('#setting-suspend-time option')].map(o => o.value);
@@ -2337,7 +2416,7 @@ app.whenReady().then(async () => {
     limitOpts: ['5', '10', '15', '25', '0'],
     archiveOpts: ['1', '12', '24', '168', '0'],
     offscreenOpacity: '0',
-    offscreenVisibility: 'visible',
+    offscreenVisibility: 'hidden',
     offscreenInert: true,
     offscreenEvents: 'none',
     returnedToA: true,
@@ -2703,41 +2782,50 @@ app.whenReady().then(async () => {
     const cmdJamalMatch = Array.from(document.querySelectorAll('#command-results .result-item')).some(el => el.textContent.includes('Musique'));
     closeCommandBar();
 
-    // Open calculator via aero.calculatrice and wait 220ms to ensure offscreen <webview> does not clobber tab.url
+    // Open calculator via aero.calculatrice and wait 220ms to ensure isolated <webview> mounts cleanly
     const ntId = state.activeTabId.left;
     navigateTab(ntId, 'aero.calculatrice', 'left');
     await new Promise(r => setTimeout(r, 220));
     const ntpResetAfterLeave = document.getElementById('ntp-scroll').scrollTop === 0;
     const calcTabUrl = state.tabs.find(t => t.id === ntId)?.url || '';
     const hasCalcTabFav = Boolean(document.querySelector('.tab-item[data-id="' + ntId + '"] .tab-fav .aero-app-fav'));
-    const calcSurface = document.querySelector('#left-panel .aerologie-surface[data-app-id="calculatrice"]');
+    const hasCalcWebview = Boolean(document.querySelector('#left-panel webview.aerologie-webview[data-app-id="calculatrice"]:not(.offscreen-tab)'));
+    const shellClean = !document.querySelector('.aerologie-surface') &&
+      !document.querySelector('link[href*="aerologie.css"]') &&
+      !document.querySelector('script[src*="pdf-reader.js"]') &&
+      !document.querySelector('script[src*="meteo-globe.js"]');
     const omniAddr = document.getElementById('omnibox-text').innerText.trim();
     const ntpHiddenOnCalc = document.getElementById('aero-ntp').classList.contains('hidden');
 
-    // Verify empty initial result (NO bogus 0!), real interactive <input>, fixed display height, live preview, and exact S⇔D
+    return {
+      musicUrl, jamalUrl, calcUrl, calcAliasUrl,
+      shelfCards, ntpAeroMatches, cmdJamalMatch,
+      calcTabUrl, hasCalcTabFav, hasCalcWebview, shellClean,
+      omniAddr, ntpHiddenOnCalc,
+      ntpPlaceholder, scrolledDown, ntpResetAfterLeave, calcTabId: ntId
+    };
+  })()`);
+  assert.equal(aerologieCheck.shellClean, true, 'Main browser shell must not load Aérologie CSS/JS/DOM');
+  assert.equal(aerologieCheck.hasCalcWebview, true);
+  const calcInner = await runInAero('calculatrice', `(async () => {
+    const calcSurface = document.querySelector('.aerologie-surface[data-app-id="calculatrice"]');
     const initialResult = calcSurface.querySelector('.fx-lcd-result').textContent;
     const exprInputEl = calcSurface.querySelector('.fx-expr-input');
     const isRealInput = Boolean(exprInputEl?.classList.contains('fx-math-field') && exprInputEl?.tabIndex === 0);
     const displayH0 = calcSurface.querySelector('.fx-display').getBoundingClientRect().height;
-
     const clickKey = txt => Array.from(calcSurface.querySelectorAll('.fx-key')).find(b => b.textContent === txt)?.click();
     clickKey('2'); clickKey('+'); clickKey('3');
     const livePreview = calcSurface.querySelector('.fx-lcd-result').textContent;
     clickKey('AC');
-
-    // Evaluate sin(30) in DEG -> exact 1/2 -> S⇔D -> 0.5
     clickKey('sin'); clickKey('3'); clickKey('0'); clickKey(')'); clickKey('EXE');
     const exactRes = calcSurface.querySelector('.fx-lcd-result').textContent;
     clickKey('S⇔D');
     const decRes = calcSurface.querySelector('.fx-lcd-result').textContent;
     clickKey('S⇔D');
-    // Leave a cool expression + result visible for preview capture
     clickKey('cos'); clickKey('4'); clickKey('5'); clickKey(')'); clickKey('EXE');
     const cos45Exact = calcSurface.querySelector('.fx-lcd-result').textContent;
     const displayH1 = calcSurface.querySelector('.fx-display').getBoundingClientRect().height;
     const displayHeightStable = Math.abs(displayH1 - displayH0) <= 1;
-
-    // Switch to f(x) Graph mode and check spacious canvas + mouse wheel zoom
     calcSurface.querySelector('[data-mode-btn="graph"]').click();
     await new Promise(r => setTimeout(r, 120));
     const graphShown = !calcSurface.querySelector('.fx-lcd-graph').classList.contains('hidden');
@@ -2748,20 +2836,11 @@ app.whenReady().then(async () => {
       graphCanvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
       await new Promise(r => setTimeout(r, 40));
     }
-    // Switch back to Calcul mode for preview
     calcSurface.querySelector('[data-mode-btn="calc"]').click();
     await new Promise(r => setTimeout(r, 60));
-
-    return {
-      musicUrl, jamalUrl, calcUrl, calcAliasUrl,
-      shelfCards, ntpAeroMatches, cmdJamalMatch,
-      calcTabUrl, hasCalcTabFav,
-      calcMounted: Boolean(calcSurface), omniAddr, ntpHiddenOnCalc,
-      ntpPlaceholder, scrolledDown, ntpResetAfterLeave,
-      initialResult, isRealInput, livePreview, displayHeightStable,
-      exactRes, decRes, cos45Exact, graphShown, hasCanvas, graphHeightOk: graphHeight >= 350, calcTabId: ntId
-    };
+    return { calcMounted: Boolean(calcSurface), initialResult, isRealInput, livePreview, displayHeightStable, exactRes, decRes, cos45Exact, graphShown, hasCanvas, graphHeightOk: graphHeight >= 350 };
   })()`);
+  Object.assign(aerologieCheck, calcInner);
   assert.deepEqual(
     {
       musicUrl: aerologieCheck.musicUrl,
@@ -2832,16 +2911,20 @@ app.whenReady().then(async () => {
   }
   await run(`closeTab(${JSON.stringify(aerologieCheck.calcTabId)});`);
 
-  // L'Aérologie: aero.notes full-pane app synced with #studio-overlay (Jamal « verre noir »)
-  const notesAppCheck = await run(`(async () => {
+  // L'Aérologie: aero.notes full-pane app synced with #studio-overlay (isolated webview)
+  const notesAppMeta = await run(`(async () => {
     const notesUrl = formatUrl('aero.notes');
     const noteAlias = formatUrl('aero.note');
     const easelAlias = formatUrl('aero.easel');
     const tab = createNewTab('about:blank', false, state.activeSpace, 'Nouvel onglet');
     selectTab(tab.id, 'left');
     navigateTab(tab.id, 'aero.notes', 'left');
-    await new Promise(r => setTimeout(r, 220));
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="notes"]');
+    await new Promise(r => setTimeout(r, 120));
+    const hasTabFav = Boolean(document.querySelector('.tab-item[data-id="' + tab.id + '"] .tab-fav .aero-app-fav'));
+    return { notesUrl, noteAlias, easelAlias, hasTabFav, notesTabId: tab.id };
+  })()`);
+  const notesInner = await runInAero('notes', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="notes"]');
     const hasFilterSel = Boolean(surface?.querySelector('.an-filter-sel .jam-selecteur__lentille'));
     const editor = surface?.querySelector('.an-editor');
     const titleInp = surface?.querySelector('.an-title-input');
@@ -2853,19 +2936,12 @@ app.whenReady().then(async () => {
       editor.value = testNoteBody;
       editor.dispatchEvent(new Event('input', { bubbles: true }));
     }
+    await new Promise(r => setTimeout(r, 260));
     const metaText = surface?.querySelector('.an-meta')?.textContent || '';
-    const syncedInState = state.notes.some(n => n.title === testNoteTitle && n.content === testNoteBody);
-    const hasTabFav = Boolean(document.querySelector('.tab-item[data-id="' + tab.id + '"] .tab-fav .aero-app-fav'));
-    return {
-      notesUrl, noteAlias, easelAlias,
-      mounted: Boolean(surface),
-      hasFilterSel,
-      metaText,
-      syncedInState,
-      hasTabFav,
-      notesTabId: tab.id
-    };
+    return { mounted: Boolean(surface), hasFilterSel, metaText };
   })()`);
+  const syncedInState = await run(`state.notes.some(n => n.title === 'Idées Aero' && n.content === 'Design verre noir minimaliste et fluide.')`);
+  const notesAppCheck = { ...notesAppMeta, ...notesInner, syncedInState };
   assert.deepEqual(
     {
       notesUrl: notesAppCheck.notesUrl,
@@ -2894,21 +2970,131 @@ app.whenReady().then(async () => {
     fs.mkdirSync(path.dirname(process.env.AERO_NOTES_PREVIEW), { recursive: true });
     fs.writeFileSync(process.env.AERO_NOTES_PREVIEW, (await wc.capturePage()).toPNG());
   }
+  const notesAdvanced = await runInAero('notes', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="notes"]');
+    const shell = surface?.querySelector('.aero-notes-shell');
+    const surfCS = surface ? getComputedStyle(surface) : null;
+    const fullScreen = Boolean(surfCS && surfCS.paddingTop === '0px');
+    const hasFormatDock = Boolean(surface?.querySelector('.an-format-dock'));
+    const hasViewSel = Boolean(surface?.querySelector('.an-view-sel'));
+
+    // Test Markdown rendering + interactive checklist toggle
+    const editor = surface?.querySelector('.an-editor');
+    if (editor) {
+      editor.value = '# Titre\\n- [ ] Faire les courses\\n- [x] Fait';
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    surface?.querySelector('.an-view-sel__tab[data-view-mode="read"]')?.click();
+    await new Promise(r => setTimeout(r, 120));
+    const h1Text = surface?.querySelector('.an-preview h1')?.textContent || '';
+    const cbs = surface?.querySelectorAll('.an-preview .an-md-checkbox') || [];
+    const checkboxCount = cbs.length;
+    if (cbs[0]) {
+      cbs[0].checked = true;
+      cbs[0].dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    await new Promise(r => setTimeout(r, 40));
+    const checklistToggled = Boolean(editor && editor.value.includes('- [x] Faire les courses'));
+
+    // Test pinning
+    surface?.querySelector('.an-pin-btn')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const pinnedOk = Boolean(surface?.querySelector('.an-pin-btn.is-active') && surface?.querySelector('.an-item.is-pinned'));
+
+    // Test adding a tag
+    const tagInp = surface?.querySelector('.an-tag-input');
+    if (tagInp) {
+      tagInp.value = 'projet';
+      tagInp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    await new Promise(r => setTimeout(r, 40));
+    const tagAdded = Boolean(surface?.querySelector('.an-tag-pill')?.textContent?.includes('#projet'));
+
+    // Test Templates popover
+    surface?.querySelector('.an-templates-btn')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const templatesOpen = Boolean(surface?.querySelector('.an-popover .an-pop-item'));
+    document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+
+    // Test Focus mode toggle
+    surface?.querySelector('.an-focus-btn')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const focusModeOk = Boolean(shell?.classList.contains('is-focus'));
+
+    // Restore sidebar to verify zero topbar overlap and dock containment
+    surface?.querySelector('.an-focus-btn')?.click();
+    await new Promise(r => setTimeout(r, 280));
+    const mainEl = surface?.querySelector('.an-main');
+    const mainR = mainEl?.getBoundingClientRect();
+    const leftR = surface?.querySelector('.an-topbar-left')?.getBoundingClientRect();
+    const midR = surface?.querySelector('.an-view-sel')?.getBoundingClientRect();
+    const rightR = surface?.querySelector('.an-topbar-right')?.getBoundingClientRect();
+    const topbarNoOverlap = Boolean(
+      mainR && leftR && midR && rightR &&
+      leftR.right <= midR.left - 2 &&
+      midR.right <= rightR.left - 2 &&
+      rightR.right <= mainR.right + 1
+    );
+    surface?.querySelector('.an-view-sel__tab[data-view-mode="write"]')?.click();
+    await new Promise(r => setTimeout(r, 60));
+    const dockR = surface?.querySelector('.an-format-dock')?.getBoundingClientRect();
+    const dockFitsInside = Boolean(mainR && dockR && dockR.left >= mainR.left && dockR.right <= mainR.right + 1);
+
+    // Check back button toggles menu-open and clicking an item closes it
+    const backBtn = surface?.querySelector('.an-back-btn');
+    backBtn?.click();
+    const menuOpened = Boolean(shell?.classList.contains('is-menu-open'));
+    surface?.querySelector('.an-item')?.click();
+    const menuClosed = Boolean(shell && !shell.classList.contains('is-menu-open'));
+
+    // Ensure .an-btn-glass never renders white-on-white
+    const glassBtn = surface?.querySelector('.an-btn-glass');
+    const glassCS = glassBtn ? getComputedStyle(glassBtn) : null;
+    const glassContrastOk = Boolean(
+      glassCS &&
+      glassCS.backgroundColor !== glassCS.color &&
+      glassCS.backgroundColor !== 'rgb(255, 255, 255)' &&
+      glassCS.backgroundColor !== 'rgb(239, 239, 239)'
+    );
+
+    return { fullScreen, hasFormatDock, hasViewSel, h1Text, checkboxCount, checklistToggled, pinnedOk, tagAdded, templatesOpen, focusModeOk, topbarNoOverlap, dockFitsInside, menuOpened, menuClosed, glassContrastOk };
+  })()`);
+  assert.deepEqual(notesAdvanced, {
+    fullScreen: true,
+    hasFormatDock: true,
+    hasViewSel: true,
+    h1Text: 'Titre',
+    checkboxCount: 2,
+    checklistToggled: true,
+    pinnedOk: true,
+    tagAdded: true,
+    templatesOpen: true,
+    focusModeOk: true,
+    topbarNoOverlap: true,
+    dockFitsInside: true,
+    menuOpened: true,
+    menuClosed: true,
+    glassContrastOk: true
+  });
   await run(`closeTab(${JSON.stringify(notesAppCheck.notesTabId)});`);
 
-  // L'Aérologie: aero.pdf (Mozilla PDF.js, Jamal OLED + borderless liquid glass)
-  const pdfEmptyCheck = await run(`(async () => {
+  // L'Aérologie: aero.pdf (Mozilla PDF.js, isolated webview)
+  const pdfEmptyMeta = await run(`(async () => {
     const pdfUrl = formatUrl('aero.pdf');
     const lecteurAlias = formatUrl('aero.lecteur');
     const tab = createNewTab('about:blank', false, state.activeSpace, 'PDF');
     selectTab(tab.id, 'left');
     navigateTab(tab.id, 'aero.pdf', 'left');
-    await new Promise(r => setTimeout(r, 200));
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
-    const hasEmptyCta = Boolean(surface?.querySelector('.pdf-primary-btn'));
+    await new Promise(r => setTimeout(r, 140));
     const hasTabFav = Boolean(document.querySelector('.tab-item[data-id="' + tab.id + '"] .tab-fav .aero-app-fav'));
-    return { pdfUrl, lecteurAlias, mounted: Boolean(surface), hasEmptyCta, hasTabFav, pdfTabId: tab.id };
+    return { pdfUrl, lecteurAlias, hasTabFav, pdfTabId: tab.id };
   })()`);
+  const pdfEmptyInner = await runInAero('pdf', `(() => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
+    const hasEmptyCta = Boolean(surface?.querySelector('.pdf-primary-btn'));
+    return { mounted: Boolean(surface), hasEmptyCta };
+  })()`);
+  const pdfEmptyCheck = { ...pdfEmptyMeta, ...pdfEmptyInner };
   assert.deepEqual(
     {
       pdfUrl: pdfEmptyCheck.pdfUrl,
@@ -2976,8 +3162,8 @@ app.whenReady().then(async () => {
   }
 
   const samplePdfB64 = buildSamplePdfBytes().toString('base64');
-  const pdfLoadedCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfLoadedCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     const bin = atob(${JSON.stringify(samplePdfB64)});
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -2996,11 +3182,13 @@ app.whenReady().then(async () => {
     searchInput.dispatchEvent(new Event('input', { bubbles: true }));
     await new Promise(r => setTimeout(r, 250));
     const matchCount = surface.querySelector('.pdf-search-count')?.textContent?.trim();
-    const aiText = await getActivePdfTextForAi(${JSON.stringify(pdfEmptyCheck.pdfTabId)});
+    const aiText = await getActivePdfTextForAi('pwa_pdf');
     surface.querySelector('[data-val="oled"]')?.click();
     const themeAttr = surface.querySelector('.aero-pdf-shell')?.dataset.readingTheme;
     return { loaded, pageTotal, canvasOk, textSpans, thumbCount, matchCount, aiHasTitle: aiText.includes('Guide Aero PDF'), themeAttr };
   })()`);
+  const hostAiText = await run(`getActivePdfTextForAi(${JSON.stringify(pdfEmptyCheck.pdfTabId)})`);
+  assert.equal(hostAiText.includes('Guide Aero PDF'), true, 'Host bridge getActivePdfTextForAi must read across isolated webview');
   assert.equal(pdfLoadedCheck.loaded, true);
   assert.equal(pdfLoadedCheck.pageTotal, '/ 2');
   assert.equal(pdfLoadedCheck.canvasOk, true);
@@ -3011,8 +3199,8 @@ app.whenReady().then(async () => {
   assert.equal(pdfLoadedCheck.themeAttr, 'oled');
 
   // Verify the 7 polish fixes: % only zoom & no title, text search input, no rail horiz overflow, right-click menus, instant print modal
-  const pdfPolishCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfPolishCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     const zoomBtn = surface.querySelector('.pdf-zoom-btn');
     const zoomText = zoomBtn?.textContent?.trim() || '';
     const zoomHasTitle = Boolean(zoomBtn?.getAttribute('title'));
@@ -3054,8 +3242,8 @@ app.whenReady().then(async () => {
   });
 
   // Verify global keyboard navigation (Tab / Shift+Tab page jump, ArrowDown / ArrowUp scroll) without focusing shell
-  const pdfKeysCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfKeysCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     const stage = surface.querySelector('.pdf-stage');
     const pageInput = surface.querySelector('.pdf-page-input');
     document.body.focus();
@@ -3091,8 +3279,8 @@ app.whenReady().then(async () => {
   }
 
   // Test instant Jamal OLED Print modal (zero freeze / zero Windows waiting dialog)
-  const pdfPrintModalCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfPrintModalCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     surface.querySelector('[aria-label="Imprimer (Ctrl+P)"]')?.click();
     await new Promise(r => setTimeout(r, 120));
     const modalTitle = surface.querySelector('.pdf-modal-title')?.textContent?.trim() || '';
@@ -3107,11 +3295,11 @@ app.whenReady().then(async () => {
     fs.mkdirSync(path.dirname(process.env.AERO_PDF_PRINT_PREVIEW), { recursive: true });
     fs.writeFileSync(process.env.AERO_PDF_PRINT_PREVIEW, (await wc.capturePage()).toPNG());
   }
-  await run("document.querySelector('#left-panel .aerologie-surface[data-app-id=\"pdf\"] .pdf-modal-head .pdf-icon-btn')?.click();");
+  await runInAero('pdf', "document.querySelector('.aerologie-surface[data-app-id=\"pdf\"] .pdf-modal-head .pdf-icon-btn')?.click();");
 
   // Test minimalist Edit Mode button & full pdf-lib studio editing flow
-  const pdfEditCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfEditCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     const editBtn = surface.querySelector('.pdf-edit-toggle-btn');
     if (!editBtn) return { hasEditBtn: false };
     editBtn.click();
@@ -3149,15 +3337,15 @@ app.whenReady().then(async () => {
   }
 
   // Insert blank page (2 -> 3), compile with pdf-lib, reload & confirm baked text exists in PDF.js
-  const pdfCompileCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfCompileCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     const api = surface._aeroPdfEditorApi;
     await api.insertBlankPage(1);
     const compiled = await api.compileBytes();
     await surface._aeroPdfLoadBytes(compiled, 'Guide Aero Modifie.pdf');
     await new Promise(r => setTimeout(r, 380));
     const pageTotal = surface.querySelector('.pdf-page-total')?.textContent?.trim();
-    const aiText = await getActivePdfTextForAi(${JSON.stringify(pdfEmptyCheck.pdfTabId)});
+    const aiText = await getActivePdfTextForAi('pwa_pdf');
     return {
       pageTotal,
       hasCompiledBytes: Boolean(compiled && compiled.byteLength > 200),
@@ -3173,8 +3361,8 @@ app.whenReady().then(async () => {
   });
 
   // Test double-click inline page number reorder + dynamic pointer-based slide drag
-  const pdfReorderCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfReorderCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     const editBtn = surface.querySelector('.pdf-edit-toggle-btn');
     if (editBtn && !surface.querySelector('.aero-pdf-shell').classList.contains('is-editing')) {
       editBtn.click();
@@ -3188,11 +3376,13 @@ app.whenReady().then(async () => {
       numInput.value = '3';
       numInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     }
-    await new Promise(r => setTimeout(r, 380));
-    // After moving page 1 ('Guide Aero PDF') to position 3, page 3 text should contain 'Guide Aero PDF'
-    const aiAfterMove = await getActivePdfTextForAi(${JSON.stringify(pdfEmptyCheck.pdfTabId)});
-    const p3Block = aiAfterMove.split('[Page 3]')[1] || '';
-    const movedToPage3 = p3Block.includes('Guide Aero PDF');
+    let movedToPage3 = false;
+    for (let i = 0; i < 12; i++) {
+      await new Promise(r => setTimeout(r, 150));
+      const aiAfterMove = await getActivePdfTextForAi('pwa_pdf');
+      const p3Block = aiAfterMove.split('[Page 3]')[1] || '';
+      if (p3Block.includes('Guide Aero PDF')) { movedToPage3 = true; break; }
+    }
 
     // Now test dynamic pointer slide drag from thumbnail 1 down across thumbnail 2
     const thumb1 = surface.querySelector('.pdf-thumb-item[data-page-num="1"]');
@@ -3218,8 +3408,8 @@ app.whenReady().then(async () => {
   });
 
   // Verify BOTH global bottom-dock rotate button AND per-page thumbnail rotate button visibly swap portrait -> landscape
-  const pdfRotateCheck = await run(`(async () => {
-    const surface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
+  const pdfRotateCheck = await runInAero('pdf', `(async () => {
+    const surface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
     const c1 = () => surface.querySelector('.pdf-page[data-page-num="1"] .pdf-page-canvas');
     const c2 = () => surface.querySelector('.pdf-page[data-page-num="2"] .pdf-page-canvas');
     const t1 = () => surface.querySelector('.pdf-thumb-item[data-page-num="1"] .pdf-thumb-canvas');
@@ -3271,8 +3461,12 @@ app.whenReady().then(async () => {
     menuBtn.click();
     const labelsBefore = [...document.querySelectorAll('#page-context-menu .ctx-item')].map(el => el.textContent.trim());
     document.querySelector('#page-context-menu [data-aero-action="toggle-start-menu"]').click();
-    await new Promise(r => setTimeout(r, 120));
-    const hasDotAfter = document.querySelector('#ntp-aerologie-grid .aerologie-card[data-app-id="calculatrice"]').classList.contains('has-win-shortcut');
+    let hasDotAfter = false;
+    for (let i = 0; i < 67; i++) {
+      await new Promise(r => setTimeout(r, 30));
+      hasDotAfter = document.querySelector('#ntp-aerologie-grid .aerologie-card[data-app-id="calculatrice"]').classList.contains('has-win-shortcut');
+      if (hasDotAfter) break;
+    }
     menuBtn.click();
     const labelsAfter = [...document.querySelectorAll('#page-context-menu .ctx-item')].map(el => el.textContent.trim());
     return {
@@ -3870,12 +4064,14 @@ app.whenReady().then(async () => {
     pillActiveAfterSelect: true
   });
 
-  // Calculator Equation Solver UI (inline natural math powers & fractions + '=' key + 2x2 system)
-  const eqCheck = await run(`(async () => {
+  // Calculator Equation Solver UI (isolated webview)
+  const eqCalcTabId = await run(`(() => {
     const tCalc = createNewTab('aero:calculatrice', false, state.activeSpace, 'Calculatrice');
     selectTab(tCalc.id);
-    await new Promise(r => setTimeout(r, 150));
-    const host = document.querySelector('#left-panel .aerologie-surface[data-app-id="calculatrice"]');
+    return tCalc.id;
+  })()`);
+  const eqCheck = await runInAero('calculatrice', `(async () => {
+    const host = document.querySelector('.aerologie-surface[data-app-id="calculatrice"]');
     const calcHasRep = Array.from(host?.querySelectorAll('.fx-key.is-ans') || []).some(b => b.textContent === 'Rép');
 
     // Test power key glyph (no literal '^') and inline exponent in Calcul mode: 7⁴ = 2401
@@ -3966,7 +4162,6 @@ app.whenReady().then(async () => {
     host?.querySelector('.fx-eq-sys .fx-eq-solve-btn')?.click();
     const sysCards = Array.from(host?.querySelectorAll('.fx-eq-card-val') || []).map(el => el.textContent.trim());
 
-    closeTab(tCalc.id);
     return {
       calcHasRep,
       hasPowGlyph,
@@ -3989,6 +4184,7 @@ app.whenReady().then(async () => {
       sysCards
     };
   })()`);
+  await run(`closeTab(${JSON.stringify(eqCalcTabId)});`);
   assert.deepEqual(eqCheck, {
     calcHasRep: true,
     hasPowGlyph: true,
@@ -4051,22 +4247,26 @@ app.whenReady().then(async () => {
     respondPdfDownloadPrompt('cancel');
     const promptClosed = Boolean(pdfPrompt?.classList.contains('hidden'));
 
-    // PDF reader topbar: Download button present, folder open button absent
+    // PDF reader topbar: Download button present, folder open button absent (isolated webview)
     const tPdf = createNewTab('aero:pdf', false, state.activeSpace, 'PDF');
     selectTab(tPdf.id);
-    await new Promise(r => setTimeout(r, 120));
-    const pdfSurface = document.querySelector('#left-panel .aerologie-surface[data-app-id="pdf"]');
-    const topbarHasDownload = Boolean(pdfSurface?.querySelector('.pdf-topbar [data-pdf-action="download"]'));
-    const topbarHasOpenFolder = Boolean(pdfSurface?.querySelector('.pdf-topbar button[title*="Ouvrir un PDF"]'));
-    closeTab(tPdf.id);
-
     return {
       hasDirSetting, hasAutoPopSetting, toggledOff, toggledOn,
       hasDeleteFileBtn, hasRemoveEntryBtn,
       promptVisible, promptName, promptHasActions, promptClosed,
-      topbarHasDownload, topbarHasOpenFolder
+      __tmpPdfTabId: tPdf.id
     };
   })()`);
+  const dlPdfTopbar = await runInAero('pdf', `(() => {
+    const pdfSurface = document.querySelector('.aerologie-surface[data-app-id="pdf"]');
+    return {
+      topbarHasDownload: Boolean(pdfSurface?.querySelector('.pdf-topbar [data-pdf-action="download"]')),
+      topbarHasOpenFolder: Boolean(pdfSurface?.querySelector('.pdf-topbar button[title*="Ouvrir un PDF"]'))
+    };
+  })()`);
+  await run(`closeTab(${JSON.stringify(downloadsAndPdfCheck.__tmpPdfTabId)});`);
+  delete downloadsAndPdfCheck.__tmpPdfTabId;
+  Object.assign(downloadsAndPdfCheck, dlPdfTopbar);
   assert.deepEqual(downloadsAndPdfCheck, {
     hasDirSetting: true, hasAutoPopSetting: true, toggledOff: true, toggledOn: true,
     hasDeleteFileBtn: true, hasRemoveEntryBtn: true,
@@ -4547,15 +4747,17 @@ app.whenReady().then(async () => {
   assert.equal(mockFullCaptureCalls, 1);
 
   // L'Aérologie Trio: Chrono, Studio Image, Météo
-  const aeroTrioCheck = await run(`(async () => {
+  const trioMeta = await run(`(() => {
     const chronoUrl = resolveAerologieAddress('aero.chrono');
     const imagesUrl = resolveAerologieAddress('aero.images');
     const meteoUrl = resolveAerologieAddress('aero.meteo');
-
-    // Open Chrono
     const tChrono = openAerologieApp('chrono', { newTab: true });
-    await new Promise(r => setTimeout(r, 120));
-    const chronoSurf = document.querySelector('#left-panel .aerologie-surface[data-app-id="chrono"]');
+    return { chronoUrl, imagesUrl, meteoUrl, tChronoId: tChrono.id };
+  })()`);
+  const chronoRes = await runInAero('chrono', `(async () => {
+    const chronoSurf = document.querySelector('.aerologie-surface[data-app-id="chrono"]');
+    const chronoSurfCS = chronoSurf ? getComputedStyle(chronoSurf) : null;
+    const chronoFullScreen = Boolean(chronoSurfCS && chronoSurfCS.paddingTop === '0px');
     const chronoOk = Boolean(chronoSurf?.querySelector('.aero-chrono-time'));
     chronoSurf?.querySelector('.aero-btn--primary')?.click();
     await new Promise(r => setTimeout(r, 50));
@@ -4563,34 +4765,216 @@ app.whenReady().then(async () => {
     lapBtn?.click();
     const lapCount = chronoSurf?.querySelectorAll('.aero-lap-row').length || 0;
     chronoSurf?.querySelector('.aero-btn--primary')?.click();
-
-    // Open Studio Image
-    const tImages = openAerologieApp('images', { newTab: true });
-    await new Promise(r => setTimeout(r, 120));
-    const imgSurf = document.querySelector('#left-panel .aerologie-surface[data-app-id="images"]');
+    const hasDockLens = Boolean(chronoSurf?.querySelector('.aero-chrono-dock .lentille'));
+    chronoSurf?.querySelector('.aero-chrono-dock__tab[data-chrono-mode="timer"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const chronoDockOk = hasDockLens && chronoSurf?.querySelector('.aero-chrono')?.dataset?.mode === 'timer';
+    const chronoWrap = chronoSurf?.querySelector('.aero-chrono');
+    const testSoundBtn = chronoSurf?.querySelector('.aero-chrono-test-sound');
+    let testSoundOk = false;
+    try {
+      if (testSoundBtn) {
+        testSoundBtn.click();
+        testSoundOk = true;
+      }
+    } catch { testSoundOk = false; }
+    // Test background timer completion while hidden
+    const dbg = chronoWrap?._aeroChronoDebug;
+    window.__aeroAppHidden = true;
+    window.dispatchEvent(new Event('aero-visibility-change'));
+    dbg?.startTimerMs(180);
+    await new Promise(r => setTimeout(r, 340));
+    const bgTimerFinished = Boolean(dbg && !dbg.isTimerRunning());
+    const bgTimerRinging = Boolean(dbg && dbg.isRinging() && chronoWrap?.dataset?.ringing === 'true');
+    window.__aeroAppHidden = false;
+    window.dispatchEvent(new Event('aero-visibility-change'));
+    await new Promise(r => setTimeout(r, 40));
+    chronoSurf?.querySelector('.aero-chrono-stop-alarm')?.click();
+    const stoppedCleanly = Boolean(dbg && !dbg.isRinging() && chronoWrap?.dataset?.ringing === 'false');
+    return { chronoOk, chronoFullScreen, chronoDockOk, lapCount, testSoundOk, bgTimerFinished, bgTimerRinging, stoppedCleanly };
+  })()`);
+  const tImagesId = await run(`openAerologieApp('images', { newTab: true }).id`);
+  const imgRes = await runInAero('images', `(async () => {
+    const imgSurf = document.querySelector('.aerologie-surface[data-app-id="images"]');
+    const imgSurfCS = imgSurf ? getComputedStyle(imgSurf) : null;
+    const imgFullScreen = Boolean(imgSurfCS && imgSurfCS.paddingTop === '0px');
     const imgFormatCount = imgSurf?.querySelectorAll('[data-img-format]').length || 0;
-
-    // Open Météo
-    const tMeteo = openAerologieApp('meteo', { newTab: true });
-    await new Promise(r => setTimeout(r, 200));
-    const meteoSurf = document.querySelector('#left-panel .aerologie-surface[data-app-id="meteo"]');
+    const hasImgDockLens = Boolean(imgSurf?.querySelector('.aero-img-dock .lentille'));
+    imgSurf?.querySelector('.aero-img-dock__tab[data-img-tool="adjust"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const adjPane = imgSurf?.querySelector('[data-img-pane="adjust"]');
+    const imgDockOk = Boolean(hasImgDockLens && adjPane && !adjPane.classList.contains('hidden'));
+    const b64Png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const rawBin = atob(b64Png);
+    const bytes = new Uint8Array(rawBin.length);
+    for (let i = 0; i < rawBin.length; i++) bytes[i] = rawBin.charCodeAt(i);
+    const testFile = new File([bytes], 'test.png', { type: 'image/png' });
+    const dt = new DataTransfer();
+    dt.items.add(testFile);
+    const fInp = imgSurf?.querySelector('input[type="file"]');
+    if (fInp) { fInp.files = dt.files; fInp.dispatchEvent(new Event('change')); }
+    await new Promise(r => setTimeout(r, 180));
+    const imgVp = imgSurf?.querySelector('.aero-img-viewport');
+    const imgCanvas = imgSurf?.querySelector('.aero-img-canvas');
+    const imgExportBtn = imgSurf?.querySelector('.aero-img-export-btn');
+    const imgImportedOk = Boolean(imgVp && !imgVp.classList.contains('hidden') && imgCanvas && imgCanvas.width === 1 && imgCanvas.height === 1 && imgExportBtn && !imgExportBtn.disabled);
+    const makePngFile = (w, h, color, name) => new Promise(resolve => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d'); ctx.fillStyle = color; ctx.fillRect(0, 0, w, h);
+      c.toBlob(b => resolve(new File([b], name, { type: 'image/png' })), 'image/png');
+    });
+    const sendFile = async file => {
+      const d = new DataTransfer(); d.items.add(file); fInp.files = d.files; fInp.dispatchEvent(new Event('change'));
+      await new Promise(r => setTimeout(r, 220));
+    };
+    await sendFile(await makePngFile(2048, 1536, '#3b82f6', 'large.png'));
+    const imgFrame = imgSurf?.querySelector('.aero-img-frame');
+    const vpRect = imgVp?.getBoundingClientRect();
+    const frRect = imgFrame?.getBoundingClientRect();
+    const imgFitOk = Boolean(vpRect && frRect && frRect.width > 0 && frRect.height > 0 && frRect.width <= vpRect.width && frRect.height <= vpRect.height);
+    await sendFile(await makePngFile(20, 10, '#f07828', 'orange.png'));
+    const readZoomPct = () => parseInt(imgSurf?.querySelector('.aero-img-zoom-val')?.textContent || '0', 10);
+    const zBefore = readZoomPct();
+    imgSurf?.querySelector('.aero-img-zoom-btn[aria-label="Zoomer"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const imgZoomOk = readZoomPct() > zBefore;
+    imgSurf?.querySelector('.aero-img-dock__tab[data-img-tool="transform"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    imgSurf?.querySelector('[data-img-transform="rot-r"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const imgRotateOk = Boolean(imgCanvas && imgCanvas.width === 10 && imgCanvas.height === 20);
+    imgSurf?.querySelector('.aero-img-dock__tab[data-img-tool="size"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    imgSurf?.querySelector('[data-img-scale="50"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const imgResizeOk = Boolean(imgCanvas && imgCanvas.width === 5 && imgCanvas.height === 10);
+    imgSurf?.querySelector('.aero-img-dock__tab[data-img-tool="adjust"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    imgSurf?.querySelector('[data-img-preset="bw"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const px = imgCanvas?.getContext('2d')?.getImageData(2, 5, 1, 1)?.data || [0, 0, 0, 0];
+    const imgFilterOk = px[3] > 200 && Math.abs(px[0] - px[1]) <= 2 && Math.abs(px[1] - px[2]) <= 2;
+    imgSurf?.querySelector('.aero-img-dock__tab[data-img-tool="crop"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    imgSurf?.querySelector('[data-crop-ratio="1:1"]')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    imgSurf?.querySelector('.aero-img-chip-primary')?.click();
+    await new Promise(r => setTimeout(r, 40));
+    const imgCropOk = Boolean(imgCanvas && imgCanvas.width === imgCanvas.height && imgCanvas.width === 10);
+    const zb = imgSurf?.querySelector('.aero-img-zoombar');
+    const zbRect = zb?.getBoundingClientRect();
+    const imgZoomBarOk = Boolean(zb && vpRect && zbRect && getComputedStyle(zb).position === 'absolute' && zbRect.left >= vpRect.left && zbRect.top >= vpRect.top && zbRect.right <= vpRect.right && zbRect.bottom <= vpRect.bottom);
+    if (imgVp) {
+      imgVp.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 77, button: 0, clientX: 200, clientY: 200, bubbles: true }));
+      imgVp.dispatchEvent(new PointerEvent('pointermove', { pointerId: 77, button: 0, clientX: 5200, clientY: 5200, bubbles: true }));
+      imgVp.dispatchEvent(new PointerEvent('pointerup', { pointerId: 77, button: 0, clientX: 5200, clientY: 5200, bubbles: true }));
+    }
+    await new Promise(r => setTimeout(r, 40));
+    const panFr = imgFrame?.getBoundingClientRect();
+    const imgPanClampOk = Boolean(vpRect && panFr && panFr.left < vpRect.right - 10 && panFr.right > vpRect.left + 10 && panFr.top < vpRect.bottom - 10 && panFr.bottom > vpRect.top + 10);
+    imgSurf?.querySelector('.aero-img-home-back')?.click();
+    await new Promise(r => setTimeout(r, 60));
+    const imgHomeEmpty = imgSurf?.querySelector('.aero-img-empty');
+    const imgRecentsSec = imgSurf?.querySelector('.aero-img-recents');
+    const imgDropzone = imgSurf?.querySelector('.aero-img-dropzone');
+    const imgRecentCards = imgSurf?.querySelectorAll('.aero-img-recent-card') || [];
+    const imgRecentThumb = imgSurf?.querySelector('.aero-img-recent-thumb');
+    const imgHomeRecentsOk = Boolean(imgHomeEmpty && !imgHomeEmpty.classList.contains('hidden') && imgSurf?.querySelector('.aero-img-home-header') && imgRecentsSec && !imgRecentsSec.classList.contains('hidden') && imgRecentCards.length >= 1 && imgRecentThumb && imgRecentThumb.getAttribute('src')?.startsWith('data:image/') && imgDropzone && imgDropzone.classList.contains('is-compact'));
+    return { imgFormatCount, imgFullScreen, imgDockOk, imgImportedOk, imgFitOk, imgZoomOk, imgRotateOk, imgResizeOk, imgFilterOk, imgCropOk, imgZoomBarOk, imgPanClampOk, imgHomeRecentsOk };
+  })()`);
+  const tMeteoId = await run(`openAerologieApp('meteo', { newTab: true }).id`);
+  const meteoRes = await runInAero('meteo', `(async () => {
+    await new Promise(r => setTimeout(r, 240));
+    const meteoSurf = document.querySelector('.aerologie-surface[data-app-id="meteo"]');
+    const meteoSurfCS = meteoSurf ? getComputedStyle(meteoSurf) : null;
+    const meteoFullScreen = Boolean(meteoSurfCS && meteoSurfCS.paddingTop === '0px' && meteoSurfCS.paddingLeft === '0px');
     const meteoTemp = meteoSurf?.querySelector('.aero-meteo-temp')?.textContent || '';
     const meteoCity = meteoSurf?.querySelector('.aero-meteo-city')?.textContent || '';
-
-    closeTab(tChrono.id);
-    closeTab(tImages.id);
-    closeTab(tMeteo.id);
-    return { chronoUrl, imagesUrl, meteoUrl, chronoOk, lapCount, imgFormatCount, meteoTemp, meteoCity };
+    const meteoMood = meteoSurf?.querySelector('.aero-meteo')?.dataset?.mood || '';
+    const locateBtn = meteoSurf?.querySelector('.aero-meteo-locate-btn');
+    const refreshBtn = meteoSurf?.querySelector('.aero-meteo-refresh-btn');
+    const meteoControlsOk = Boolean(locateBtn && refreshBtn && !(refreshBtn.textContent || '').trim());
+    const globeCanvas = meteoSurf?.querySelector('.aero-meteo-globe-wrap canvas');
+    const globeRect = globeCanvas ? globeCanvas.getBoundingClientRect() : null;
+    const meteoHasGlobe = Boolean(globeCanvas && globeRect && globeRect.width >= 300 && globeRect.height >= 200);
+    const validMoods = ['sun-day', 'sun-night', 'partly-day', 'partly-night', 'cloud', 'fog', 'rain', 'snow', 'storm', 'arid'];
+    const meteoMoodValid = validMoods.includes(meteoMood);
+    return { meteoTemp, meteoCity, meteoFullScreen, meteoControlsOk, meteoHasGlobe, meteoMoodValid };
   })()`);
+  await run(`closeTab(${JSON.stringify(trioMeta.tChronoId)}); closeTab(${JSON.stringify(tImagesId)}); closeTab(${JSON.stringify(tMeteoId)});`);
+
+  // Split View + Aérologie pane sync & anchor position regression test
+  const splitAeroCheck = await run(`(async () => {
+    const pinnedOld = createNewTab('https://example.org/old-pin', true, state.activeSpace, 'Old Pin');
+    pinnedOld.sleeping = true;
+    pinnedOld.lastAccessed = 1000;
+    const recentWeb = createNewTab('https://example.org/recent-web', false, state.activeSpace, 'Recent Web');
+    recentWeb.sleeping = false;
+    recentWeb.lastAccessed = Date.now();
+    const chronoTab = openAerologieApp('chrono', { newTab: true });
+    selectTab(chronoTab.id, 'left');
+    await new Promise(r => setTimeout(r, 120));
+
+    // Verify findCandidateSplitTabId picks recent awake tab instead of old sleeping pinned tab
+    const picked = findCandidateSplitTabId([chronoTab.id]);
+    const pickedRecent = picked === recentWeb.id;
+
+    // Split pinnedOld onto left while Chrono is active on right (Chrono stays anchor!)
+    dropTabIntoSplit(pinnedOld.id, 'left', 'left');
+    await new Promise(r => setTimeout(r, 120));
+
+    const leftPanel = document.getElementById('left-panel');
+    const rightPanel = document.getElementById('right-panel');
+    const leftHasActiveAero = Boolean(leftPanel?.querySelector('.aerologie-webview.active-tab'));
+    const rightHasChronoAero = Boolean(rightPanel?.querySelector('.aerologie-webview.active-tab[data-app-id="chrono"]'));
+    const pillInTodayList = Boolean(document.querySelector('#today-tabs-list .split-tab-item'));
+    const pillInPinnedList = Boolean(document.querySelector('#pinned-tabs-list .split-tab-item'));
+
+    setSplitVisible(false);
+    closeTab(chronoTab.id);
+    closeTab(recentWeb.id);
+    closeTab(pinnedOld.id);
+    return { pickedRecent, leftHasActiveAero, rightHasChronoAero, pillInTodayList, pillInPinnedList };
+  })()`);
+  assert.deepEqual(splitAeroCheck, {
+    pickedRecent: true,
+    leftHasActiveAero: false,
+    rightHasChronoAero: true,
+    pillInTodayList: true,
+    pillInPinnedList: false
+  });
+  const aeroTrioCheck = { chronoUrl: trioMeta.chronoUrl, imagesUrl: trioMeta.imagesUrl, meteoUrl: trioMeta.meteoUrl, ...chronoRes, ...imgRes, ...meteoRes };
   assert.deepEqual(aeroTrioCheck, {
     chronoUrl: 'aero:chrono',
     imagesUrl: 'aero:images',
     meteoUrl: 'aero:meteo',
     chronoOk: true,
+    chronoFullScreen: true,
+    chronoDockOk: true,
     lapCount: 1,
+    testSoundOk: true,
+    bgTimerFinished: true,
+    bgTimerRinging: true,
+    stoppedCleanly: true,
     imgFormatCount: 4,
+    imgFullScreen: true,
+    imgDockOk: true,
+    imgImportedOk: true,
+    imgFitOk: true,
+    imgZoomOk: true,
+    imgRotateOk: true,
+    imgResizeOk: true,
+    imgFilterOk: true,
+    imgCropOk: true,
+    imgZoomBarOk: true,
+    imgPanClampOk: true,
+    imgHomeRecentsOk: true,
     meteoTemp: '12°',
-    meteoCity: 'Paris'
+    meteoCity: 'Paris',
+    meteoFullScreen: true,
+    meteoControlsOk: true,
+    meteoHasGlobe: true,
+    meteoMoodValid: true
   });
 
   assert.deepEqual(errors,[]);

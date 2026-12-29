@@ -29,6 +29,21 @@ contextBridge.exposeInMainWorld('pwaApi', {
   pickImageFile: () => ipcRenderer.invoke('pwa-pdf-pick-image-file'),
   weatherSearch: query => ipcRenderer.invoke('pwa-weather-search', { query }),
   weatherForecast: (lat, lon) => ipcRenderer.invoke('pwa-weather-forecast', { lat, lon }),
+  weatherLocate: () => ipcRenderer.invoke('pwa-weather-locate'),
+  saveImageFile: payload => ipcRenderer.invoke('pwa-image-save-file', payload),
+  copyImageClipboard: payload => ipcRenderer.invoke('pwa-image-copy-clipboard', payload),
+  readImageFile: filePath => ipcRenderer.invoke('pwa-image-read-file', { filePath }),
+  readImageClipboard: () => ipcRenderer.invoke('pwa-image-read-clipboard'),
+  notifyHost: (channel, payload) => {
+    if (['aerologie-ready', 'aerologie-title', 'aerologie-toast', 'aerologie-open-url'].includes(channel)) {
+      ipcRenderer.sendToHost(channel, payload);
+    }
+  },
+  onHostMessage: (channel, fn) => {
+    if (['aerologie-visibility', 'aerologie-theme', 'aerologie-open-pdf'].includes(channel) && typeof fn === 'function') {
+      ipcRenderer.on(channel, (_event, data) => fn(data));
+    }
+  },
   getPathForFile: file => {
     try {
       return webUtils && typeof webUtils.getPathForFile === 'function'

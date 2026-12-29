@@ -261,12 +261,15 @@ function createNewTab(url, pinned = false, space = state.activeSpace, title = 'N
     lastAccessed: Date.now()
   };
   state.tabs.push(tab);
+  if (!isPrivate && /^https?:\/\//i.test(formatted)) {
+    preconnectUrl(formatted, partitionForTab(tab));
+  }
   if (tab.favorite || tab.folderId) renderTabs();
   else if (space === state.activeSpace) {
     const list = document.getElementById(tab.pinned ? 'pinned-tabs-list' : 'today-tabs-list');
     if (list) list.append(createTabListItem(tab));
   }
-  if (!isPrivate) saveTabs();
+  if (!isPrivate && options.skipSave !== true) saveTabs();
   return tab;
 }
 
@@ -331,7 +334,7 @@ function findTabByGuestId(guestId) {
     tabIdByGuestId.delete(guestId);
     if (wv && !wv.isConnected) webviewByTabId.delete(indexedTabId);
   }
-  for (const w of document.querySelectorAll('webview')) {
+  for (const w of document.querySelectorAll('webview:not(.aerologie-webview)')) {
     if (w.id === 'peek-webview' || w.id === 'devtools-webview' || w.classList.contains('aero-spare-webview')) continue;
     try {
       const wid = w.getWebContentsId();
@@ -359,7 +362,7 @@ function scheduleSpareWebviewWarmup(delayMs = 600) {
     const host = document.getElementById('left-panel');
     if (!host) return;
     const limit = Math.max(2, Number(state.settings.liveTabLimit) || 12);
-    const liveCount = document.querySelectorAll('webview:not(.aero-spare-webview):not(#peek-webview):not(#devtools-webview)').length;
+    const liveCount = document.querySelectorAll('webview:not(.aero-spare-webview):not(.aerologie-webview):not(#peek-webview):not(#devtools-webview)').length;
     if (liveCount >= limit) return;
     const wv = document.createElement('webview');
     wv.className = 'offscreen-tab aero-spare-webview';
@@ -383,6 +386,7 @@ function createWebviewElement(tab, panel) {
     const wv = spareWebview;
     spareWebview = null;
     wv.classList.remove('aero-spare-webview');
+    wv.classList.toggle('is-keep-active-webview', Boolean(tab.keepActive));
     wv.dataset.id = tab.id;
     wv._aeroReady = false;
     wv._aeroLoading = true;
@@ -404,12 +408,15 @@ function createWebviewElement(tab, panel) {
     } catch {
       wv.setAttribute('src', tab.url);
     }
-    scheduleSpareWebviewWarmup(500);
+    if (new URLSearchParams(location.search).get('secondary') !== '1') {
+      scheduleSpareWebviewWarmup(1200);
+    }
     return wv;
   }
 
   const wv = document.createElement('webview');
   wv.dataset.id = tab.id;
+  wv.classList.toggle('is-keep-active-webview', Boolean(tab.keepActive));
   wv.setAttribute('allowpopups', '');
   wv._aeroReady = tab.url === 'about:blank';
   wv._aeroLoading = !wv._aeroReady;
@@ -523,8 +530,8 @@ function setupWebviewListeners(wv, tab) {
     notifyWebviewPainted(tab.id);
     if (typeof applyBoostToWebview === 'function') applyBoostToWebview(wv, tab.url);
     if (typeof applySavedZoomToWebview === 'function') applySavedZoomToWebview(wv, tab.url);
-    if (typeof installHoverPreviewInWebview === 'function' && !isNewTabUrl(tab.url)) {
-      setTimeout(() => { if (wv.isConnected) installHoverPreviewInWebview(wv); }, 160);
+    if (state.settings.fiveSecPreviewEnabled !== false && typeof installHoverPreviewInWebview === 'function' && !isNewTabUrl(tab.url)) {
+      setTimeout(() => { if (wv.isConnected) installHoverPreviewInWebview(wv); }, 350);
     }
     if (tab.keepActive && typeof syncTabKeepActiveToWebview === 'function') syncTabKeepActiveToWebview(tab, wv);
     if (state.splitActive) {
@@ -713,6 +720,8 @@ function hideSplitViewport() {
     clearViewport(side);
   }
   syncSplitLayoutDOM();
+  if (typeof syncAerologiePanes === 'function') syncAerologiePanes();
+  if (typeof syncNewTabPage === 'function') syncNewTabPage();
 }
 
 function activateSplitGroup(groupId, focusTabId = null) {
@@ -751,7 +760,7 @@ function activateSplitGroup(groupId, focusTabId = null) {
   state.focusedPanel = focusSide;
 
   const visible = new Set(panes.map(p => state.activeTabId[p]).filter(Boolean));
-  for (const view of document.querySelectorAll('webview:not(.offscreen-tab)')) {
+  for (const view of document.querySelectorAll('webview:not(.offscreen-tab):not(.aerologie-webview)')) {
     if (!visible.has(view.dataset.id) && !view.classList.contains('is-pip-webview')) {
       view.classList.add('offscreen-tab');
       view.inert = true;
@@ -778,7 +787,7 @@ function activateSplitGroup(groupId, focusTabId = null) {
     if (!parent) continue;
     if (typeof isAerologieUrl === 'function' && isAerologieUrl(current.url)) {
       cancelPaneTransition(side, { immediate: true });
-      parent.querySelectorAll('webview:not(.aero-spare-webview)').forEach(w => { w.className = 'offscreen-tab'; w.inert = true; });
+      parent.querySelectorAll('webview:not(.aero-spare-webview):not(.aerologie-webview)').forEach(w => { w.classList.add('offscreen-tab'); w.inert = true; });
       parent.querySelector('.panel-placeholder')?.classList.add('hidden');
       const row = document.querySelector('#sidebar [data-id="' + current.id + '"]');
       if (row && !row.classList.contains('split-tab-half')) row.classList.add('active');
@@ -803,6 +812,8 @@ function activateSplitGroup(groupId, focusTabId = null) {
   saveTabs();
   renderTabs();
   setFocusedPanel(focusSide);
+  if (typeof syncAerologiePanes === 'function') syncAerologiePanes();
+  if (typeof syncNewTabPage === 'function') syncNewTabPage();
   if (typeof syncPipPlaceholder === 'function') syncPipPlaceholder();
   if (typeof syncTranslateBarForActiveTab === 'function') syncTranslateBarForActiveTab();
   return true;
@@ -937,7 +948,7 @@ function selectTab(tabId, panel = null, opts = {}) {
     handleAutoPipOnSwitch(outgoingId, tabId);
   }
   const visible = new Set(panes.map(p => state.activeTabId[p]).filter(Boolean));
-  for (const view of document.querySelectorAll('webview:not(.offscreen-tab)')) {
+  for (const view of document.querySelectorAll('webview:not(.offscreen-tab):not(.aerologie-webview)')) {
     if (!visible.has(view.dataset.id) && !view.classList.contains('is-pip-webview')) {
       view.classList.add('offscreen-tab');
       view.inert = true;
@@ -955,7 +966,7 @@ function selectTab(tabId, panel = null, opts = {}) {
     if (!parent) continue;
     if (typeof isAerologieUrl === 'function' && isAerologieUrl(current.url)) {
       cancelPaneTransition(side, { immediate: true });
-      parent.querySelectorAll('webview:not(.aero-spare-webview)').forEach(w => { w.className = 'offscreen-tab'; w.inert = true; });
+      parent.querySelectorAll('webview:not(.aero-spare-webview):not(.aerologie-webview)').forEach(w => { w.className = 'offscreen-tab'; w.inert = true; });
       parent.querySelector('.panel-placeholder')?.classList.add('hidden');
       const row = document.querySelector('#sidebar [data-id="' + current.id + '"]');
       if (row && !row.classList.contains('split-tab-half')) row.classList.add('active');
@@ -972,6 +983,10 @@ function selectTab(tabId, panel = null, opts = {}) {
       beginPaneTransition(side, outgoingView, view, current, {
         holdNtp: wasHoldingNtp && !isNewTabUrl(current.url)
       });
+    }
+    if (current._pendingAutoTranslateCheck && view._aeroReady && typeof checkAutoTranslateForTab === 'function') {
+      current._pendingAutoTranslateCheck = false;
+      checkAutoTranslateForTab(current, view);
     }
     const row = document.querySelector('#sidebar [data-id="' + current.id + '"]');
     if (row && !row.classList.contains('split-tab-half')) row.classList.add('active');
@@ -1040,7 +1055,7 @@ function closeTab(tabId) {
 
   if (state.activeTabId.left === tabId) {
     state.activeTabId.left = null;
-    const liveIds = new Set([...document.querySelectorAll('webview')].map(w => w.dataset.id));
+    const liveIds = new Set([...document.querySelectorAll('webview:not(.aerologie-webview)')].map(w => w.dataset.id));
     const spaceTabs = state.tabs.filter(t => t.space === state.activeSpace);
     const newestSpaceTs = spaceTabs.reduce((max, t) => Math.max(max, t.lastAccessed || 0), 0);
     const recentFavs = state.tabs.filter(t => t.favorite && t.space !== state.activeSpace && (t.lastAccessed || 0) > newestSpaceTs);
@@ -1113,12 +1128,13 @@ function clearViewport(panel) {
   cancelPaneTransition(panel, { immediate: true });
   const ph = document.querySelector(`#${panel}-panel .panel-placeholder`);
   if (ph) ph.classList.toggle('hidden', panel === 'left');
-  document.querySelectorAll(`#${panel}-panel webview`).forEach(w => {
-    w.className = 'offscreen-tab';
+  document.querySelectorAll(`#${panel}-panel webview:not(.aero-spare-webview):not(.aerologie-webview)`).forEach(w => {
+    w.classList.add('offscreen-tab');
     w.inert = true;
   });
   updatePaneHeader(panel);
   if (panel === 'left') updateOmnibox(null);
+  if (typeof syncAerologiePanes === 'function') syncAerologiePanes();
   if (typeof syncNewTabPage === 'function') syncNewTabPage();
   if (typeof syncPipPlaceholder === 'function') syncPipPlaceholder();
   if (typeof syncTranslateBarForActiveTab === 'function') syncTranslateBarForActiveTab();
@@ -1148,6 +1164,8 @@ function renderTabs() {
 
       if (tab.favicon) {
         const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
         img.src = tab.favicon;
         img.onerror = () => {
           fav.innerHTML = defaultFavSVG(tab);
@@ -1284,16 +1302,22 @@ function renderTabs() {
     }
   }
 
+  const renderedGroups = new Set();
   for (const tab of state.tabs) {
     if (tab.favorite || tab.space !== state.activeSpace || rendered.has(tab.id)) continue;
     if (tab.folderId && spaceFolders.some(f => f.id === tab.folderId)) continue;
     const gid = groupByTabId.get(tab.id);
     if (gid && groupEntriesById.has(gid)) {
       const { group: g, entries } = groupEntriesById.get(gid);
+      const anchorId = (g.anchorTabId && entries.some(e => e.tab.id === g.anchorTabId))
+        ? g.anchorTabId
+        : entries[0].tab.id;
+      if (tab.id !== anchorId) continue;
       const isActiveGroup = state.splitActive && state.activeSplitGroupId === g.id;
-      const targetList = entries[0].tab.pinned ? pinnedList : todayList;
+      const targetList = tab.pinned ? pinnedList : todayList;
       if (targetList) targetList.append(createSplitTabListItem(entries, isActiveGroup, g.id));
       entries.forEach(e => rendered.add(e.tab.id));
+      renderedGroups.add(g.id);
     } else if (fallbackMerge && fallbackIds.has(tab.id)) {
       const targetList = fallbackActiveEntries[0].tab.pinned ? pinnedList : todayList;
       if (targetList) targetList.append(createSplitTabListItem(fallbackActiveEntries, true, null));
@@ -1303,6 +1327,13 @@ function renderTabs() {
       if (targetList) targetList.append(createTabListItem(tab));
       rendered.add(tab.id);
     }
+  }
+  for (const [gid, { group: g, entries }] of groupEntriesById.entries()) {
+    if (renderedGroups.has(gid)) continue;
+    const isActiveGroup = state.splitActive && state.activeSplitGroupId === g.id;
+    const targetList = entries[0].tab.pinned ? pinnedList : todayList;
+    if (targetList) targetList.append(createSplitTabListItem(entries, isActiveGroup, g.id));
+    entries.forEach(e => rendered.add(e.tab.id));
   }
   if (document.getElementById('app-shell')?.classList.contains('tabs-top')) {
     renderTopTabs(visibleIds, groupByTabId, groupEntriesById, fallbackMerge, fallbackIds, fallbackActiveEntries);
@@ -1317,6 +1348,8 @@ function createTopTabFavEl(tab) {
     fav.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
   } else if (tab.favicon) {
     const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
     img.src = tab.favicon;
     img.onerror = () => {
       fav.innerHTML = defaultFavSVG(tab);
@@ -1505,20 +1538,34 @@ function renderTopTabs(visibleIds, groupByTabId, groupEntriesById, fallbackMerge
     ...topLevelTabs.filter(t => !t.pinned)
   ];
   const renderedTop = new Set();
+  const renderedTopGroups = new Set();
   for (const tab of orderedSpaceTabs) {
     if (renderedTop.has(tab.id)) continue;
     const gid = groupByTabId?.get(tab.id);
     if (gid && groupEntriesById?.has(gid)) {
       const { group: g, entries } = groupEntriesById.get(gid);
+      const anchorId = (g.anchorTabId && entries.some(e => e.tab.id === g.anchorTabId))
+        ? g.anchorTabId
+        : entries[0].tab.id;
+      if (tab.id !== anchorId) continue;
       const isActiveGroup = state.splitActive && state.activeSplitGroupId === g.id;
       strip.appendChild(createTopSplitTabItem(entries, isActiveGroup, g.id));
       entries.forEach(e => renderedTop.add(e.tab.id));
+      renderedTopGroups.add(g.id);
     } else if (fallbackMerge && fallbackIds?.has(tab.id)) {
       strip.appendChild(createTopSplitTabItem(fallbackActiveEntries, true, null));
       fallbackActiveEntries.forEach(e => renderedTop.add(e.tab.id));
     } else {
       strip.appendChild(createTopTabItem(tab, false, visibleIds));
       renderedTop.add(tab.id);
+    }
+  }
+  if (groupEntriesById) {
+    for (const [gid, { group: g, entries }] of groupEntriesById.entries()) {
+      if (renderedTopGroups.has(gid)) continue;
+      const isActiveGroup = state.splitActive && state.activeSplitGroupId === g.id;
+      strip.appendChild(createTopSplitTabItem(entries, isActiveGroup, g.id));
+      entries.forEach(e => renderedTop.add(e.tab.id));
     }
   }
   if (typeof syncTopFoldersButton === 'function') syncTopFoldersButton();
@@ -1528,6 +1575,7 @@ function syncTabKeepActiveToWebview(tab, wv = null) {
   if (!tab) return;
   const view = wv || webviewByTabId.get(tab.id) || document.querySelector(`webview[data-id="${tab.id}"]`);
   if (!view) return;
+  view.classList.toggle('is-keep-active-webview', Boolean(tab.keepActive));
   try {
     const gid = view.getWebContentsId();
     if (!Number.isSafeInteger(gid)) return;
@@ -1551,10 +1599,8 @@ function toggleTabKeepActive(tabId) {
       const host = document.getElementById('left-panel');
       if (host) {
         wv = createWebviewElement(tab, 'left');
-        wv.classList.add('offscreen-tab');
+        wv.classList.add('offscreen-tab', 'is-keep-active-webview');
         wv.inert = true;
-        host.appendChild(wv);
-        wv.setAttribute('src', tab.url);
       }
     }
     if (wv) syncTabKeepActiveToWebview(tab, wv);
@@ -1579,6 +1625,8 @@ function createTabListItem(tab) {
     fav.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
   } else if (tab.favicon) {
     const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
     img.src = tab.favicon;
     img.onerror = () => {
       fav.innerHTML = defaultFavSVG(tab);
@@ -1741,6 +1789,8 @@ function updateTabDOM(tab) {
       if (tab.favicon && f.firstElementChild?.src !== tab.favicon) {
         f.innerHTML = '';
         const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
         img.src = tab.favicon;
         img.onerror = () => { f.innerHTML = defaultFavSVG(tab); };
         f.appendChild(img);
@@ -1775,6 +1825,8 @@ function updateTabDOM(tab) {
     if (tab.favicon && favEl.firstElementChild?.src !== tab.favicon) {
       favEl.innerHTML = '';
       const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
       img.src = tab.favicon;
       img.onerror = () => { favEl.innerHTML = defaultFavSVG(tab); };
       favEl.appendChild(img);
@@ -1879,7 +1931,6 @@ function backfillHistoryFavicon(origin, exactUrl, favicon) {
   }
   if (origin) backfilledOrigins.set(origin, favicon);
   if (exactUrl) backfilledExactUrls.set(exactUrl, favicon);
-  if (changed && typeof saveHistory === 'function') saveHistory();
   return changed;
 }
 
@@ -1897,10 +1948,13 @@ function getCachedFaviconForUrl(url, explicitFavicon = null) {
     }
   }
   if (Array.isArray(state.history)) {
-    const matchHist = state.history.find(h => isSafeFaviconUrl(h.favicon) && getUrlOriginKey(h.url) === origin);
-    if (matchHist) {
-      resolvedOriginFavicons.set(origin, matchHist.favicon);
-      return matchHist.favicon;
+    const limit = Math.min(state.history.length, 50);
+    for (let i = 0; i < limit; i++) {
+      const h = state.history[i];
+      if (h && isSafeFaviconUrl(h.favicon) && getUrlOriginKey(h.url) === origin) {
+        resolvedOriginFavicons.set(origin, h.favicon);
+        return h.favicon;
+      }
     }
   }
   return null;
@@ -1984,25 +2038,84 @@ function applyTabFavicon(tab, favicon, { resolved = false } = {}) {
   if (!tab.private) saveTabs();
 }
 
-const pendingSiteFaviconRequests = new Set();
+const FALLBACK_FAVICON_CONCURRENCY = 3;
+const fallbackFaviconByOrigin = new Map(); // origin -> dataUrl | '__fail__'
+const fallbackFaviconWaiters = new Map(); // origin -> Array<{ tab, reqUrl }>
+const fallbackFaviconQueue = [];
+let fallbackFaviconActive = 0;
+let fallbackFaviconPumpTimer = null;
+
+function pumpFallbackFaviconQueue() {
+  if (fallbackFaviconPumpTimer) {
+    clearTimeout(fallbackFaviconPumpTimer);
+    fallbackFaviconPumpTimer = null;
+  }
+  while (fallbackFaviconActive < FALLBACK_FAVICON_CONCURRENCY && fallbackFaviconQueue.length) {
+    const job = fallbackFaviconQueue.shift();
+    if (!job) continue;
+    const { origin, reqUrl } = job;
+    fallbackFaviconActive++;
+    window.api.invoke('resolve-site-favicon', reqUrl)
+      .then(dataUrl => {
+        const valid = Boolean(dataUrl && isSafeFaviconUrl(dataUrl));
+        fallbackFaviconByOrigin.set(origin, valid ? dataUrl : '__fail__');
+        const waiters = fallbackFaviconWaiters.get(origin) || [];
+        fallbackFaviconWaiters.delete(origin);
+        if (valid) {
+          for (const w of waiters) {
+            if (w.tab && w.tab.url === w.reqUrl) {
+              applyTabFavicon(w.tab, dataUrl, { resolved: true });
+            }
+          }
+        }
+      })
+      .catch(() => {
+        fallbackFaviconByOrigin.set(origin, '__fail__');
+        fallbackFaviconWaiters.delete(origin);
+      })
+      .finally(() => {
+        fallbackFaviconActive = Math.max(0, fallbackFaviconActive - 1);
+        if (fallbackFaviconQueue.length) pumpFallbackFaviconQueue();
+      });
+  }
+}
+
 function requestFallbackFaviconForTab(tab, { force = false } = {}) {
   if (!tab || tab.private || !tab.url || !/^https?:\/\//i.test(tab.url)) return;
   if (!window.api || typeof window.api.invoke !== 'function') return;
   let host = '';
-  try { host = new URL(tab.url).hostname.toLowerCase(); } catch { return; }
-  if (!host || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return;
+  let origin = '';
+  try {
+    const parsed = new URL(tab.url);
+    host = parsed.hostname.toLowerCase();
+    origin = parsed.origin.toLowerCase();
+  } catch { return; }
+  if (!host || !origin || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return;
   if (!force && tab.favicon && isSafeFaviconUrl(tab.favicon)) return;
-  const key = `${tab.id}|${tab.url}|${force ? 'f' : 'm'}`;
-  if (pendingSiteFaviconRequests.has(key)) return;
-  pendingSiteFaviconRequests.add(key);
+
   const reqUrl = tab.url;
-  window.api.invoke('resolve-site-favicon', reqUrl)
-    .then(dataUrl => {
-      if (dataUrl && isSafeFaviconUrl(dataUrl) && tab.url === reqUrl) {
-        applyTabFavicon(tab, dataUrl, { resolved: true });
-      }
-    })
-    .catch(() => {});
+  if (!force && fallbackFaviconByOrigin.has(origin)) {
+    const cached = fallbackFaviconByOrigin.get(origin);
+    if (cached && cached !== '__fail__' && tab.url === reqUrl) {
+      applyTabFavicon(tab, cached, { resolved: true });
+    }
+    return;
+  }
+  if (force) fallbackFaviconByOrigin.delete(origin);
+
+  const waiters = fallbackFaviconWaiters.get(origin);
+  if (waiters) {
+    if (!waiters.some(w => w.tab === tab && w.reqUrl === reqUrl)) {
+      waiters.push({ tab, reqUrl });
+    }
+    return;
+  }
+
+  fallbackFaviconWaiters.set(origin, [{ tab, reqUrl }]);
+  fallbackFaviconQueue.push({ origin, reqUrl });
+  if (!fallbackFaviconPumpTimer && fallbackFaviconActive < FALLBACK_FAVICON_CONCURRENCY) {
+    fallbackFaviconPumpTimer = setTimeout(pumpFallbackFaviconQueue, 220);
+  }
 }
 
 let faviconReceiverBound = false;
@@ -2036,12 +2149,7 @@ let splitColorWatchTimer = null;
 let lastNotifiedSplitActive = false;
 
 function syncSplitColorWatcher() {
-  if (state.splitActive && !splitColorWatchTimer) {
-    splitColorWatchTimer = setInterval(() => {
-      if (!state.splitActive) return syncSplitColorWatcher();
-      for (const side of activePanes()) requestPaneTopColor(side, false);
-    }, 1200);
-  } else if (!state.splitActive && splitColorWatchTimer) {
+  if (splitColorWatchTimer) {
     clearInterval(splitColorWatchTimer);
     splitColorWatchTimer = null;
   }
@@ -2062,11 +2170,18 @@ function normalizeSplitLayout(count = state.paneCount, layout = state.splitLayou
 
 function findCandidateSplitTabId(excludeIds = []) {
   const used = new Set(excludeIds.filter(Boolean));
-  const candidate =
-    state.tabs.find(t => !t.favorite && !t.folderId && t.space === state.activeSpace && !used.has(t.id)) ||
-    state.tabs.find(t => !t.favorite && t.space === state.activeSpace && !used.has(t.id)) ||
-    state.tabs.find(t => t.space === state.activeSpace && !used.has(t.id));
-  return candidate ? candidate.id : null;
+  const inSpace = state.tabs.filter(t => t.space === state.activeSpace && !used.has(t.id));
+  const pool = inSpace.filter(t => !t.favorite && !t.folderId);
+  const candidates = pool.length
+    ? pool
+    : (inSpace.filter(t => !t.favorite).length ? inSpace.filter(t => !t.favorite) : inSpace);
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => {
+    const sleepDiff = (a.sleeping ? 1 : 0) - (b.sleeping ? 1 : 0);
+    if (sleepDiff !== 0) return sleepDiff;
+    return (b.lastAccessed || 0) - (a.lastAccessed || 0);
+  });
+  return candidates[0].id;
 }
 
 function syncSplitLayoutDOM() {
@@ -2126,7 +2241,7 @@ function syncSplitLayoutDOM() {
   }
 }
 
-function applySplitConfiguration(nextLayout, paneTabIds, focusSide = 'left') {
+function applySplitConfiguration(nextLayout, paneTabIds, focusSide = 'left', options = {}) {
   const count = Math.max(2, Math.min(4, paneTabIds.length));
   const layout = normalizeSplitLayout(count, nextLayout);
   const deduped = [];
@@ -2158,12 +2273,16 @@ function applySplitConfiguration(nextLayout, paneTabIds, focusSide = 'left') {
     return t && !t.favorite && !t.folderId && t.space === state.activeSpace;
   });
   let group = getActiveSplitGroup();
+  const preferredAnchor = (options.anchorTabId && nonNullIds.includes(options.anchorTabId))
+    ? options.anchorTabId
+    : ((group && group.anchorTabId && nonNullIds.includes(group.anchorTabId)) ? group.anchorTabId : (nonNullIds[0] || null));
   if (canPersistGroup) {
     if (group && group.space === state.activeSpace) {
       group.layout = layout;
       group.ratio = state.splitRatio;
       group.rowRatio = state.splitRowRatio;
       group.tabIds = nonNullIds;
+      group.anchorTabId = preferredAnchor;
     } else {
       group = {
         id: 'spg_' + Math.random().toString(36).slice(2, 9),
@@ -2171,7 +2290,8 @@ function applySplitConfiguration(nextLayout, paneTabIds, focusSide = 'left') {
         layout,
         ratio: state.splitRatio,
         rowRatio: state.splitRowRatio,
-        tabIds: nonNullIds
+        tabIds: nonNullIds,
+        anchorTabId: preferredAnchor
       };
       state.splitGroups.push(group);
       state.activeSplitGroupId = group.id;
@@ -2183,7 +2303,7 @@ function applySplitConfiguration(nextLayout, paneTabIds, focusSide = 'left') {
 
   const panes = activePanes();
   const visible = new Set(panes.map(p => state.activeTabId[p]).filter(Boolean));
-  for (const view of document.querySelectorAll('webview:not(.offscreen-tab)')) {
+  for (const view of document.querySelectorAll('webview:not(.offscreen-tab):not(.aerologie-webview)')) {
     if (!visible.has(view.dataset.id) && !view.classList.contains('is-pip-webview')) {
       view.classList.add('offscreen-tab');
       view.inert = true;
@@ -2210,7 +2330,7 @@ function applySplitConfiguration(nextLayout, paneTabIds, focusSide = 'left') {
     if (!parent) continue;
     if (typeof isAerologieUrl === 'function' && isAerologieUrl(current.url)) {
       cancelPaneTransition(side, { immediate: true });
-      parent.querySelectorAll('webview:not(.aero-spare-webview)').forEach(w => { w.className = 'offscreen-tab'; w.inert = true; });
+      parent.querySelectorAll('webview:not(.aero-spare-webview):not(.aerologie-webview)').forEach(w => { w.classList.add('offscreen-tab'); w.inert = true; });
       parent.querySelector('.panel-placeholder')?.classList.add('hidden');
       const row = document.querySelector('#sidebar [data-id="' + current.id + '"]');
       if (row && !row.classList.contains('split-tab-half')) row.classList.add('active');
@@ -2226,8 +2346,13 @@ function applySplitConfiguration(nextLayout, paneTabIds, focusSide = 'left') {
     updatePaneHeader(side);
   }
 
+  saveTabs();
   renderTabs();
   setFocusedPanel(panes.includes(focusSide) ? focusSide : 'left');
+  if (typeof syncAerologiePanes === 'function') syncAerologiePanes();
+  if (typeof syncNewTabPage === 'function') syncNewTabPage();
+  if (typeof syncPipPlaceholder === 'function') syncPipPlaceholder();
+  if (typeof syncTranslateBarForActiveTab === 'function') syncTranslateBarForActiveTab();
 }
 
 function dropTabIntoSplit(tabId, targetPane, dir) {
@@ -2235,11 +2360,12 @@ function dropTabIntoSplit(tabId, targetPane, dir) {
   if (!state.splitActive) {
     const cur = state.activeTabId.left;
     const other = tabId === cur ? findCandidateSplitTabId([tabId]) : cur;
-    if (dir === 'left') return applySplitConfiguration('cols-2', [tabId, other], 'left');
-    if (dir === 'right') return applySplitConfiguration('cols-2', [other, tabId], 'right');
-    if (dir === 'top') return applySplitConfiguration('rows-2', [tabId, other], 'left');
-    if (dir === 'bottom') return applySplitConfiguration('rows-2', [other, tabId], 'right');
-    return applySplitConfiguration('cols-2', [other, tabId], 'right');
+    const opts = { anchorTabId: cur || tabId };
+    if (dir === 'left') return applySplitConfiguration('cols-2', [tabId, other], 'left', opts);
+    if (dir === 'right') return applySplitConfiguration('cols-2', [other, tabId], 'right', opts);
+    if (dir === 'top') return applySplitConfiguration('rows-2', [tabId, other], 'left', opts);
+    if (dir === 'bottom') return applySplitConfiguration('rows-2', [other, tabId], 'right', opts);
+    return applySplitConfiguration('cols-2', [other, tabId], 'right', opts);
   }
 
   if (dir === 'replace') {
@@ -2345,7 +2471,7 @@ function toggleSplitView() {
   if (state.splitActive) return setSplitVisible(false);
   const otherId = findCandidateSplitTabId([state.activeTabId.left]);
   if (!otherId || !state.activeTabId.left) return showToast('Ouvrez deux onglets pour partager la vue.');
-  applySplitConfiguration('cols-2', [state.activeTabId.left, otherId], 'right');
+  applySplitConfiguration('cols-2', [state.activeTabId.left, otherId], 'right', { anchorTabId: state.activeTabId.left });
 }
 
 function toggleSplitOrientation() {
@@ -2868,6 +2994,8 @@ function renderTabHoverCardContent(tab) {
     favEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
   } else if (tab.favicon) {
     const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
     img.src = tab.favicon;
     img.alt = '';
     img.onerror = () => { favEl.innerHTML = defaultFavSVG(tab); };
@@ -3573,7 +3701,9 @@ function setupNewTabPage() {
   if (typeof renderNtpAerologieShelf === 'function') renderNtpAerologieShelf();
 
   syncNewTabEngineLabel();
-  scheduleSpareWebviewWarmup(700);
+  if (new URLSearchParams(location.search).get('secondary') !== '1') {
+    scheduleSpareWebviewWarmup(1800);
+  }
 }
 
 // =============================================
@@ -3581,7 +3711,7 @@ function setupNewTabPage() {
 // =============================================
 const paneTransitions = new Map();
 const PANE_HOLD_SLOW_MS = 420;
-const PANE_HOLD_MAX_MS = 2500;
+const PANE_HOLD_MAX_MS = 1200;
 
 function ensurePaneLoadingVeil(panelEl) {
   if (!panelEl) return null;

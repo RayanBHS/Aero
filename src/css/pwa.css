@@ -18,6 +18,12 @@ body.pwa-body-root {
   flex-direction: column;
   height: 100vh;
 }
+body.pwa-body-root.is-embedded .pwa-titlebar {
+  display: none;
+}
+body.pwa-body-root.is-embedded .pwa-body {
+  height: 100vh;
+}
 
 .pwa-titlebar {
   height: 34px;

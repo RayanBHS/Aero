@@ -76,6 +76,7 @@ const customShortcutsValidator = v =>
 const options = {
   sidebarColor: color, sidebarWidth: n => Number.isFinite(n) && n >= 100 && n <= 2000,
   sidebarAlignment: oneOf('left','right','top'), blurIntensity: oneOf('0px','8px','16px','28px'),
+  startupBehavior: oneOf('ntp', 'clean', 'restore'),
   dynamicBorderEnabled: flag, hardwareAcceleration: flag, activeSpace: index,
   tabSuspendEnabled: flag, liveTabLimit: oneOf(0,3,5,6,10,15,20,25,40), suspendTimeMinutes: oneOf(5,10,15,30,60,120),
   archiveEnabled: flag, archiveTimeHours: oneOf(0,1,12,24,168),
@@ -126,7 +127,7 @@ function cleanEaselItem(card) {
   const w = Number.isFinite(card.w) ? Math.max(120, Math.min(1600, Math.round(card.w))) : 260;
   const out = { id: card.id, type: card.type, x, y, w };
   if (text(card.text, 16384)) out.text = card.text;
-  if (card.type === 'capture' && text(card.src, 2 * 1024 * 1024) && /^data:image\/png;base64,[a-z0-9+/=]+$/i.test(card.src)) {
+  if (card.type === 'capture' && text(card.src, 2 * 1024 * 1024) && /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(card.src)) {
     out.src = card.src;
   }
   if (card.url && webURL(card.url)) out.url = card.url;
@@ -179,13 +180,33 @@ function cleanEntry(type, item) {
   if (type === 'notes') {
     if (!id(item.id) || !['note', 'easel'].includes(item.kind) || !text(item.title, 256)) return null;
     const cards = Array.isArray(item.items) ? item.items.slice(0, 200).map(cleanEaselItem).filter(Boolean) : [];
+    const folderRaw = typeof item.folder === 'string' ? item.folder.trim() : '';
+    const folder = folderRaw && text(folderRaw, 48) ? folderRaw : '';
+    const tags = [];
+    if (Array.isArray(item.tags)) {
+      const seen = new Set();
+      for (const raw of item.tags) {
+        if (typeof raw !== 'string') continue;
+        const norm = raw.trim().replace(/^#+/, '').toLowerCase();
+        if (!norm || norm.length > 28 || /[\s\x00-\x1f]/.test(norm) || seen.has(norm)) continue;
+        seen.add(norm);
+        tags.push(norm);
+        if (tags.length >= 12) break;
+      }
+    }
+    const updatedAt = Number.isFinite(item.updatedAt) ? item.updatedAt : Date.now();
+    const createdAt = Number.isFinite(item.createdAt) ? item.createdAt : updatedAt;
     return {
       id: item.id,
       kind: item.kind,
       title: item.title,
       content: text(item.content, 131072) ? item.content : '',
       items: cards,
-      updatedAt: Number.isFinite(item.updatedAt) ? item.updatedAt : Date.now()
+      pinned: item.pinned === true,
+      folder,
+      tags,
+      createdAt,
+      updatedAt
     };
   }
   const validURL = type === 'tabs' ? tabURL(item.url) : (type === 'history' ? (webURL(item.url) || fileURL(item.url)) : webURL(item.url));
@@ -420,6 +441,8 @@ function guard(ipc, getHost, isExtraHost = null) {
       } else if (channel === 'weather-forecast') {
         if (!record(data) || !Number.isFinite(data.lat) || data.lat < -90 || data.lat > 90 ||
             !Number.isFinite(data.lon) || data.lon < -180 || data.lon > 180) return;
+      } else if (channel === 'weather-locate') {
+        if (data !== undefined) return;
       } else if (channel === 'pdf-open-dialog') {
         if (data !== undefined) return;
       } else if (channel === 'pdf-read-file') {
@@ -445,6 +468,17 @@ function guard(ipc, getHost, isExtraHost = null) {
       } else if (channel === 'pdf-download-file') {
         if (!record(data) || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > 150 * 1024 * 1024) return;
         if (data.name !== undefined && (!text(data.name, 255) || /[\x00-\x1f]/.test(data.name))) return;
+      } else if (channel === 'image-save-file') {
+        if (!record(data) || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > 100 * 1024 * 1024) return;
+        if (data.defaultName !== undefined && (!text(data.defaultName, 255) || /[\x00-\x1f]/.test(data.defaultName))) return;
+        if (data.ext !== undefined && !['webp', 'jpg', 'jpeg', 'png', 'ico'].includes(String(data.ext).toLowerCase())) return;
+        if (data.saveAs !== undefined && !flag(data.saveAs)) return;
+      } else if (channel === 'image-copy-clipboard') {
+        if (!record(data) || !(data.bytes instanceof Uint8Array) || data.bytes.byteLength <= 0 || data.bytes.byteLength > 50 * 1024 * 1024) return;
+      } else if (channel === 'image-read-file') {
+        if (!record(data) || !text(data.filePath, 1024) || /[\x00-\x1f]/.test(data.filePath) || !/\.(png|jpe?g|webp|gif|bmp|svg|ico|avif|jfif)$/i.test(data.filePath)) return;
+      } else if (channel === 'image-read-clipboard') {
+        if (data !== undefined) return;
       } else if (channel === 'pdf-pick-merge-files' || channel === 'pdf-pick-image-file') {
         if (data !== undefined) return;
       } else if (channel === 'import-detect-browsers') {

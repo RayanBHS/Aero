@@ -32,14 +32,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderTabs();
     const isValidInit = Boolean(secondaryInitUrl && (/^https?:\/\//i.test(secondaryInitUrl) || /^aero:[a-z0-9_-]{1,40}$/i.test(secondaryInitUrl)));
     const target = isValidInit ? secondaryInitUrl : 'about:blank';
-    const t = createNewTab(target, false, state.activeSpace, target === 'about:blank' ? 'Nouvel onglet' : secondaryInitUrl, false, { private: secondaryPrivate });
+    const t = createNewTab(target, false, state.activeSpace, target === 'about:blank' ? 'Nouvel onglet' : secondaryInitUrl, false, { private: secondaryPrivate, skipSave: true });
     selectTab(t.id, 'left');
   } else if (state.tabs.length === 0) {
     createDefaultTabs();
   } else {
+    const startupMode = state.settings.startupBehavior || 'ntp';
+    if (startupMode === 'clean') {
+      state.tabs = state.tabs.filter(t => t.favorite || t.pinned);
+      saveTabs();
+    }
+    state.tabs.forEach(t => {
+      t.sleeping = true;
+      if (startupMode !== 'restore') t.active = false;
+    });
     renderTabs();
     const spaceTabs = state.tabs.filter(t => t.space === state.activeSpace);
-    if (spaceTabs.length) {
+    if (startupMode === 'restore' && spaceTabs.length) {
       const active = spaceTabs
         .filter(t => t.active)
         .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0]
@@ -104,5 +113,5 @@ document.addEventListener('DOMContentLoaded', async () => {
         .catch(e => console.error('Failed to load downloads:', e))
     );
     Promise.allSettled(tasks);
-  }, 40);
+  }, isSecondaryWin ? 450 : 120);
 });

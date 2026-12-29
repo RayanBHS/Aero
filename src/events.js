@@ -372,6 +372,11 @@ function initEventListeners() {
     saveSettings();
     showToast('Moteur de recherche mis à jour');
   });
+  document.getElementById('setting-startup-behavior')?.addEventListener('change', e => {
+    state.settings.startupBehavior = e.target.value;
+    saveSettings();
+    showToast('Comportement au démarrage mis à jour');
+  });
   document.getElementById('setting-search-suggestions')?.addEventListener('change', e => {
     state.settings.searchSuggestionsEnabled = e.target.checked;
     saveSettings();
@@ -973,6 +978,10 @@ function initEventListeners() {
   };
   document.addEventListener('dragenter', e => {
     if (!isExternalDropEvent(e)) return;
+    if (e.target?.closest?.('.aero-imgstudio')) {
+      hideExternalDropOverlay();
+      return;
+    }
     externalDragDepth++;
     if (e.dataTransfer?.types && [...e.dataTransfer.types].includes('Files')) {
       dropOverlay?.classList.remove('hidden');
@@ -980,6 +989,10 @@ function initEventListeners() {
   });
   document.addEventListener('dragover', e => {
     if (!isExternalDropEvent(e)) return;
+    if (e.target?.closest?.('.aero-imgstudio')) {
+      hideExternalDropOverlay();
+      return;
+    }
     const types = [...(e.dataTransfer?.types || [])];
     if (types.includes('Files') || types.includes('text/uri-list')) {
       e.preventDefault();
@@ -994,6 +1007,7 @@ function initEventListeners() {
   document.addEventListener('dragend', hideExternalDropOverlay);
   document.addEventListener('drop', e => {
     hideExternalDropOverlay();
+    if (e.defaultPrevented || e.target?.closest?.('.aero-imgstudio')) return;
     if (typeof dragState !== 'undefined' && dragState?.active) return;
     const files = e.dataTransfer?.files;
     if (files && files.length) {
@@ -1445,11 +1459,14 @@ function switchSpace(idx, options = {}) {
   const remembered = rememberedId
     ? state.tabs.find(t => t.id === rememberedId && (t.favorite || t.space === idx))
     : null;
-  const activeInSpace = state.tabs
-    .filter(t => t.space === idx && t.active)
-    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] || null;
-  const firstRegular = state.tabs.find(t => !t.favorite && t.space === idx) || null;
-  const target = remembered || activeInSpace || firstRegular;
+  let target = remembered;
+  if (!target && (state.settings.startupBehavior || 'ntp') === 'restore') {
+    const activeInSpace = state.tabs
+      .filter(t => t.space === idx && t.active)
+      .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] || null;
+    const firstRegular = state.tabs.find(t => !t.favorite && t.space === idx) || null;
+    target = activeInSpace || firstRegular;
+  }
   if (target) {
     selectTab(target.id, 'left');
   } else {

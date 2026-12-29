@@ -152,7 +152,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all .12s;
+  transition: background .12s, color .12s;
 }
 .group-action-btn:hover { background: var(--sb-hover); color: var(--sb-text); }
 
@@ -425,7 +425,7 @@
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: all .1s;
+  transition: opacity .1s, background .1s, color .1s;
   flex-shrink: 0;
 }
 .tab-item:hover .tab-close-btn,
@@ -558,7 +558,7 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--sb-text);
-  will-change: transform, width;
+  will-change: transform;
   transition: width .16s cubic-bezier(0.2, 0, 0, 1), height .16s cubic-bezier(0.2, 0, 0, 1), padding .16s cubic-bezier(0.2, 0, 0, 1), border-radius .16s cubic-bezier(0.2, 0, 0, 1);
 }
 .tab-preview.is-compact {

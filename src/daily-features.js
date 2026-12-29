@@ -807,6 +807,19 @@ async function checkAutoTranslateForTab(tab, wv) {
   if (state.settings.translateAutoDetectEnabled === false) return;
   const host = normalizeDailyHost(tab.url);
   if (!host) return;
+  const isVisible = activePanes().some(p => state.activeTabId[p] === tab.id);
+  if (!isVisible) {
+    tab._pendingAutoTranslateCheck = true;
+    return;
+  }
+  tab._pendingAutoTranslateCheck = false;
+  const expectedUrl = tab.url;
+  await new Promise(resolve => setTimeout(resolve, 400));
+  if (!wv.isConnected || tab.url !== expectedUrl || !state.tabs.includes(tab)) return;
+  if (!activePanes().some(p => state.activeTabId[p] === tab.id)) {
+    tab._pendingAutoTranslateCheck = true;
+    return;
+  }
   let guestId = null;
   try { guestId = wv.getWebContentsId(); } catch {}
   if (!guestId) return;
