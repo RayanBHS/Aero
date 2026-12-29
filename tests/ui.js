@@ -147,6 +147,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('detect-guest-language', () => ({ lang: 'en' }));
   let mockFullCaptureCalls = 0;
   ipcMain.handle('capture-full-page', () => { mockFullCaptureCalls++; return { ok: true, filePath: 'C:\\Users\\test\\capture.png', copied: true }; });
+  ipcMain.handle('weather-search', () => ({ ok: true, results: [{ name: 'Lyon', admin1: 'Auvergne-Rhône-Alpes', country: 'France', latitude: 45.75, longitude: 4.85 }] }));
+  ipcMain.handle('weather-forecast', () => ({
+    ok: true,
+    timezone: 'Europe/Paris',
+    current: { temp: 12, feelsLike: 10, humidity: 60, windSpeed: 11, uvIndex: 2, isDay: true, code: 0, label: 'Ciel dégagé', icon: 'sun' },
+    hourly: [{ time: '2026-12-29T15:00', temp: 12, code: 0, label: 'Ciel dégagé', icon: 'sun', precipProb: 0 }],
+    daily: [{ date: '2026-12-29', min: 5, max: 13, code: 0, label: 'Ciel dégagé', icon: 'sun', precipProb: 0 }]
+  }));
   const mockTranslateCalls = [];
   ipcMain.handle('translate-guest-page', (_, data) => {
     mockTranslateCalls.push(['page', data]);
@@ -2787,8 +2795,8 @@ app.whenReady().then(async () => {
       jamalUrl: 'https://jamalmusic.onrender.com/',
       calcUrl: 'aero:calculatrice',
       calcAliasUrl: 'aero:calculatrice',
-      shelfCards: ['calculatrice', 'musique', 'notes', 'pdf'],
-      ntpAeroMatches: 4,
+      shelfCards: ['calculatrice', 'musique', 'notes', 'pdf', 'chrono', 'images', 'meteo'],
+      ntpAeroMatches: 7,
       cmdJamalMatch: true,
       calcTabUrl: 'aero:calculatrice',
       hasCalcTabFav: true,
@@ -4537,6 +4545,53 @@ app.whenReady().then(async () => {
     hasDropOverlay: true
   });
   assert.equal(mockFullCaptureCalls, 1);
+
+  // L'Aérologie Trio: Chrono, Studio Image, Météo
+  const aeroTrioCheck = await run(`(async () => {
+    const chronoUrl = resolveAerologieAddress('aero.chrono');
+    const imagesUrl = resolveAerologieAddress('aero.images');
+    const meteoUrl = resolveAerologieAddress('aero.meteo');
+
+    // Open Chrono
+    const tChrono = openAerologieApp('chrono', { newTab: true });
+    await new Promise(r => setTimeout(r, 120));
+    const chronoSurf = document.querySelector('#left-panel .aerologie-surface[data-app-id="chrono"]');
+    const chronoOk = Boolean(chronoSurf?.querySelector('.aero-chrono-time'));
+    chronoSurf?.querySelector('.aero-btn--primary')?.click();
+    await new Promise(r => setTimeout(r, 50));
+    const lapBtn = chronoSurf?.querySelectorAll('.aero-btn--ghost')[1];
+    lapBtn?.click();
+    const lapCount = chronoSurf?.querySelectorAll('.aero-lap-row').length || 0;
+    chronoSurf?.querySelector('.aero-btn--primary')?.click();
+
+    // Open Studio Image
+    const tImages = openAerologieApp('images', { newTab: true });
+    await new Promise(r => setTimeout(r, 120));
+    const imgSurf = document.querySelector('#left-panel .aerologie-surface[data-app-id="images"]');
+    const imgFormatCount = imgSurf?.querySelectorAll('[data-img-format]').length || 0;
+
+    // Open Météo
+    const tMeteo = openAerologieApp('meteo', { newTab: true });
+    await new Promise(r => setTimeout(r, 200));
+    const meteoSurf = document.querySelector('#left-panel .aerologie-surface[data-app-id="meteo"]');
+    const meteoTemp = meteoSurf?.querySelector('.aero-meteo-temp')?.textContent || '';
+    const meteoCity = meteoSurf?.querySelector('.aero-meteo-city')?.textContent || '';
+
+    closeTab(tChrono.id);
+    closeTab(tImages.id);
+    closeTab(tMeteo.id);
+    return { chronoUrl, imagesUrl, meteoUrl, chronoOk, lapCount, imgFormatCount, meteoTemp, meteoCity };
+  })()`);
+  assert.deepEqual(aeroTrioCheck, {
+    chronoUrl: 'aero:chrono',
+    imagesUrl: 'aero:images',
+    meteoUrl: 'aero:meteo',
+    chronoOk: true,
+    lapCount: 1,
+    imgFormatCount: 4,
+    meteoTemp: '12°',
+    meteoCity: 'Paris'
+  });
 
   assert.deepEqual(errors,[]);
   console.log('Smoke tests passed');

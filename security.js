@@ -409,12 +409,17 @@ function guard(ipc, getHost, isExtraHost = null) {
       } else if (channel === 'get-aerologie-shortcuts') {
         if (data !== undefined) return;
       } else if (channel === 'set-aerologie-shortcut') {
-        if (!record(data) || !oneOf('calculatrice', 'musique', 'notes', 'pdf')(data.appId) ||
+        if (!record(data) || !oneOf('calculatrice', 'musique', 'notes', 'pdf', 'chrono', 'images', 'meteo')(data.appId) ||
             !oneOf('start-menu', 'desktop', 'both')(data.location) || !flag(data.enabled)) return;
         if (data.iconPng !== undefined && (!text(data.iconPng, 262144) || !/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(data.iconPng))) return;
       } else if (channel === 'launch-aerologie-window') {
-        if (!record(data) || !oneOf('calculatrice', 'musique', 'notes', 'pdf')(data.appId)) return;
+        if (!record(data) || !oneOf('calculatrice', 'musique', 'notes', 'pdf', 'chrono', 'images', 'meteo')(data.appId)) return;
         if (data.iconPng !== undefined && (!text(data.iconPng, 262144) || !/^data:image\/png;base64,[a-z0-9+/=]+$/i.test(data.iconPng))) return;
+      } else if (channel === 'weather-search') {
+        if (!record(data) || !text(data.query, 120) || data.query.trim().length < 2) return;
+      } else if (channel === 'weather-forecast') {
+        if (!record(data) || !Number.isFinite(data.lat) || data.lat < -90 || data.lat > 90 ||
+            !Number.isFinite(data.lon) || data.lon < -180 || data.lon > 180) return;
       } else if (channel === 'pdf-open-dialog') {
         if (data !== undefined) return;
       } else if (channel === 'pdf-read-file') {

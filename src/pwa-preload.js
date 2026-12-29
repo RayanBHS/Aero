@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('pwaApi', {
   downloadPdfFile: payload => ipcRenderer.invoke('pwa-pdf-download-file', payload),
   pickMergePdfs: () => ipcRenderer.invoke('pwa-pdf-pick-merge-files'),
   pickImageFile: () => ipcRenderer.invoke('pwa-pdf-pick-image-file'),
+  weatherSearch: query => ipcRenderer.invoke('pwa-weather-search', { query }),
+  weatherForecast: (lat, lon) => ipcRenderer.invoke('pwa-weather-forecast', { lat, lon }),
   getPathForFile: file => {
     try {
       return webUtils && typeof webUtils.getPathForFile === 'function'

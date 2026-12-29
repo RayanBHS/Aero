@@ -122,6 +122,7 @@ let spellCheckLanguages = typeof initialSettings?.spellCheckLanguages === 'strin
   : 'fr,en-US';
 const searchSuggestions = require('./search-suggestions');
 const pageTranslator = require('./page-translator');
+const weatherService = require('./weather-service');
 const VAULT_UNLOCK_TTL_MS = 2 * 60 * 1000;
 let vaultUnlockedUntil = 0;
 let cachedWinHelloAvailable = null;
@@ -5926,6 +5927,28 @@ nativeIPC.handle('pwa-pdf-pick-image-file', async event => {
   const ctx = resolvePwaSender(event);
   if (!ctx || ctx.appId !== 'pdf') return { ok: false, error: 'unauthorized' };
   return pickImageForPdfWindow(ctx.win);
+});
+
+ipcMain.handle('weather-search', (_event, { query }) => weatherService.searchCities(query));
+ipcMain.handle('weather-forecast', (_event, { lat, lon }) => weatherService.fetchForecast(lat, lon));
+
+nativeIPC.handle('pwa-weather-search', (event, data) => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'meteo') return { ok: false, error: 'unauthorized', results: [] };
+  const q = typeof data?.query === 'string' ? data.query.trim() : '';
+  if (q.length < 2 || q.length > 120) return { ok: true, results: [] };
+  return weatherService.searchCities(q);
+});
+
+nativeIPC.handle('pwa-weather-forecast', (event, data) => {
+  const ctx = resolvePwaSender(event);
+  if (!ctx || ctx.appId !== 'meteo') return { ok: false, error: 'unauthorized' };
+  const lat = Number(data?.lat);
+  const lon = Number(data?.lon);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lon) || lon < -180 || lon > 180) {
+    return { ok: false, error: 'Coordonnées invalides' };
+  }
+  return weatherService.fetchForecast(lat, lon);
 });
 
 // =============================================

@@ -99,6 +99,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     return;
   }
 
+  if (app.id === 'chrono' || app.id === 'images' || app.id === 'meteo') {
+    const surface = document.createElement('div');
+    surface.className = 'aerologie-surface';
+    surface.dataset.tabId = `pwa_${app.id}`;
+    surface.dataset.appId = app.id;
+    body.appendChild(surface);
+    const tabStub = { id: `pwa_${app.id}`, url: app.url, title: app.name };
+    if (app.id === 'chrono' && typeof mountChronoSurface === 'function') mountChronoSurface(surface, tabStub);
+    else if (app.id === 'images' && typeof mountImagesSurface === 'function') mountImagesSurface(surface, tabStub);
+    else if (app.id === 'meteo' && typeof mountMeteoSurface === 'function') mountMeteoSurface(surface, tabStub);
+    return;
+  }
+
   if (app.kind === 'web') {
     const wv = document.createElement('webview');
     wv.setAttribute('allowpopups', '');

@@ -68,6 +68,54 @@ const AEROLOGIE_APPS = [
     ],
     iconSvg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 15h8"/><path d="M8 11h3"/></svg>',
     tileIconSvg: '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"><rect width="120" height="120" fill="#000"/><path d="M36 22h32l20 20v50a8 8 0 0 1-8 8H36a8 8 0 0 1-8-8V30a8 8 0 0 1 8-8z" fill="#fff"/><path d="M68 22v20h20" fill="#d4d4d8"/><rect x="38" y="64" width="44" height="20" rx="6" fill="#000"/><text x="60" y="78" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="800" font-size="12.5" letter-spacing="0.5" fill="#fff">PDF</text></svg>'
+  },
+  {
+    id: 'chrono',
+    kind: 'builtin',
+    url: 'aero:chrono',
+    addressLabel: 'aero.chrono',
+    name: 'Chrono',
+    subtitle: 'Chronomètre, minuteur & Pomodoro focus',
+    category: 'Productivité',
+    accent: '#ffffff',
+    aliases: [
+      'aero.chrono', 'aero.chronometre', 'aero.minuteur', 'aero.timer', 'aero.pomodoro', 'aero.focus',
+      'aero:chrono', 'aero:focus', 'aero:pomodoro'
+    ],
+    iconSvg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>',
+    tileIconSvg: '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"><rect width="120" height="120" fill="#000"/><circle cx="60" cy="66" r="34" fill="none" stroke="#fff" stroke-width="7"/><line x1="48" y1="22" x2="72" y2="22" stroke="#fff" stroke-width="7" stroke-linecap="round"/><line x1="60" y1="22" x2="60" y2="32" stroke="#fff" stroke-width="7" stroke-linecap="round"/><line x1="60" y1="66" x2="60" y2="47" stroke="#fff" stroke-width="6.5" stroke-linecap="round"/><line x1="60" y1="66" x2="74" y2="74" stroke="#fff" stroke-width="6.5" stroke-linecap="round"/></svg>'
+  },
+  {
+    id: 'images',
+    kind: 'builtin',
+    url: 'aero:images',
+    addressLabel: 'aero.images',
+    name: 'Studio Image',
+    subtitle: 'Convertir, compresser, redimensionner & ICO',
+    category: 'Outils',
+    accent: '#ffffff',
+    aliases: [
+      'aero.images', 'aero.image', 'aero.studio', 'aero.photo', 'aero.compress', 'aero.ico',
+      'aero:images', 'aero:image', 'aero:studio'
+    ],
+    iconSvg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>',
+    tileIconSvg: '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"><rect width="120" height="120" fill="#000"/><rect x="24" y="26" width="72" height="68" rx="14" fill="none" stroke="#fff" stroke-width="7"/><circle cx="46" cy="48" r="7" fill="#fff"/><path d="M26 84l24-26 18 18 12-12 14 20" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  },
+  {
+    id: 'meteo',
+    kind: 'builtin',
+    url: 'aero:meteo',
+    addressLabel: 'aero.meteo',
+    name: 'Météo',
+    subtitle: 'Prévisions 24 h & 7 jours · Sans pub',
+    category: 'Quotidien',
+    accent: '#ffffff',
+    aliases: [
+      'aero.meteo', 'aero.météo', 'aero.weather', 'aero.climat',
+      'aero:meteo', 'aero:weather'
+    ],
+    iconSvg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M20 12h2"/><path d="M17.66 6.34l1.41-1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6z"/></svg>',
+    tileIconSvg: '<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg"><rect width="120" height="120" fill="#000"/><circle cx="48" cy="48" r="16" fill="#fff"/><path d="M42 86h40a16 16 0 0 0 2-31.9A22 22 0 0 0 42 60a14 14 0 0 0 0 26z" fill="#fff" stroke="#000" stroke-width="4"/></svg>'
   }
 ];
 
@@ -487,6 +535,12 @@ function syncAerologiePanes() {
         cleanup = mountNotesSurface(el, tab);
       } else if (app.id === 'pdf' && typeof mountPdfSurface === 'function') {
         cleanup = mountPdfSurface(el, tab);
+      } else if (app.id === 'chrono' && typeof mountChronoSurface === 'function') {
+        cleanup = mountChronoSurface(el, tab);
+      } else if (app.id === 'images' && typeof mountImagesSurface === 'function') {
+        cleanup = mountImagesSurface(el, tab);
+      } else if (app.id === 'meteo' && typeof mountMeteoSurface === 'function') {
+        cleanup = mountMeteoSurface(el, tab);
       }
       rec = { appId: app.id, el, cleanup };
       aerologieSurfaces.set(tab.id, rec);

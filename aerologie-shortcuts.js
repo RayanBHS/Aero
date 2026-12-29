@@ -55,6 +55,45 @@ const AEROLOGIE_APP_META = Object.freeze({
     height: 780,
     minWidth: 560,
     minHeight: 500
+  }),
+  chrono: Object.freeze({
+    id: 'chrono',
+    kind: 'builtin',
+    name: 'Chrono',
+    shortcutName: 'Chrono Aero',
+    description: 'Chronomètre, minuteur et Pomodoro Aero',
+    aumid: 'com.aero.browser.app.chrono',
+    url: 'aero:chrono',
+    width: 720,
+    height: 620,
+    minWidth: 460,
+    minHeight: 480
+  }),
+  images: Object.freeze({
+    id: 'images',
+    kind: 'builtin',
+    name: 'Studio Image',
+    shortcutName: 'Studio Image Aero',
+    description: 'Convertir, compresser et redimensionner vos images hors-ligne',
+    aumid: 'com.aero.browser.app.images',
+    url: 'aero:images',
+    width: 1100,
+    height: 720,
+    minWidth: 640,
+    minHeight: 520
+  }),
+  meteo: Object.freeze({
+    id: 'meteo',
+    kind: 'builtin',
+    name: 'Météo',
+    shortcutName: 'Météo Aero',
+    description: 'Prévisions météo épurées sans pub (Open-Meteo)',
+    aumid: 'com.aero.browser.app.meteo',
+    url: 'aero:meteo',
+    width: 960,
+    height: 680,
+    minWidth: 520,
+    minHeight: 480
   })
 });
 

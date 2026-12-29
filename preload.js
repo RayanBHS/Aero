@@ -129,6 +129,8 @@ contextBridge.exposeInMainWorld('api', {
       'get-aerologie-shortcuts',
       'set-aerologie-shortcut',
       'launch-aerologie-window',
+      'weather-search',
+      'weather-forecast',
       'pdf-open-dialog',
       'pdf-read-file',
       'pdf-get-printers',

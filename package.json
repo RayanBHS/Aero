@@ -1,6 +1,6 @@
 {
   "name": "aero-browser",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Navigateur Chromium ultra-rapide — Aero Browser",
   "author": "RayanBHS",
   "homepage": "https://github.com/RayanBHS/Aero",
@@ -37,6 +37,7 @@
       "search-suggestions.js",
       "security.js",
       "tab-activity.js",
+      "weather-service.js",
       "win-hello.js",
       "src/**/*",
       "assets/**/*"

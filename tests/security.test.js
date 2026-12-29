@@ -2066,3 +2066,126 @@ test('Features 1-7: QR Code hors-ligne, whitelist Shield, clear sélectif, auto-
   attachPageEvents.setCustomShortcuts({});
   page.emit('destroyed');
 });
+
+test('Aérologie Trio: weather-service (Open-Meteo), ICO binaire, shortcuts CLI et IPC guard', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const weather = require('../weather-service');
+  const shortcuts = require('../aerologie-shortcuts');
+  const trio = require('../src/aerologie-trio');
+
+  // 1. package.json build.files includes weather-service.js
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.ok(pkg.build.files.includes('weather-service.js'), 'build.files doit inclure weather-service.js');
+
+  // 2. CLI parser recognizes chrono, images, meteo
+  assert.equal(shortcuts.parseCliAerologieApp(['exe', '--aero-app=chrono'])?.id, 'chrono');
+  assert.equal(shortcuts.parseCliAerologieApp(['exe', '--aero-app=images'])?.id, 'images');
+  assert.equal(shortcuts.parseCliAerologieApp(['exe', '--aero-app=meteo'])?.id, 'meteo');
+
+  // 3. WMO weather descriptions
+  assert.deepEqual(weather.describeWmoCode(0), { label: 'Ciel dégagé', icon: 'sun' });
+  assert.deepEqual(weather.describeWmoCode(95), { label: 'Orage', icon: 'storm' });
+  assert.deepEqual(weather.describeWmoCode(999), { label: 'Variable', icon: 'cloud' });
+
+  // 4. Mocked Open-Meteo geocoding & forecast
+  const makeMockGet = responder => (url, _opts, cb) => {
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    const out = responder(url);
+    if (out.error) {
+      queueMicrotask(() => req.emit('error', new Error(out.error)));
+      return req;
+    }
+    const res = new EventEmitter();
+    res.statusCode = out.statusCode || 200;
+    res.setEncoding = () => {};
+    res.resume = () => {};
+    queueMicrotask(() => {
+      cb(res);
+      res.emit('data', JSON.stringify(out.body));
+      res.emit('end');
+    });
+    return req;
+  };
+
+  const cityRes = await weather.searchCities('Lyon', {
+    requestImpl: makeMockGet(url => {
+      assert.ok(url.includes('geocoding-api.open-meteo.com'));
+      return {
+        body: { results: [{ name: 'Lyon', admin1: 'Auvergne-Rhône-Alpes', country: 'France', latitude: 45.75, longitude: 4.85 }] }
+      };
+    })
+  });
+  assert.equal(cityRes.ok, true);
+  assert.equal(cityRes.results.length, 1);
+  assert.equal(cityRes.results[0].name, 'Lyon');
+
+  const fcRes = await weather.fetchForecast(48.85, 2.35, {
+    requestImpl: makeMockGet(url => {
+      assert.ok(url.includes('api.open-meteo.com/v1/forecast'));
+      return {
+        body: {
+          timezone: 'Europe/Paris',
+          current: { time: '2026-12-29T15:00', temperature_2m: 9.4, apparent_temperature: 7.1, relative_humidity_2m: 68, wind_speed_10m: 14.2, weather_code: 2, is_day: 1 },
+          hourly: {
+            time: ['2026-12-29T14:00', '2026-12-29T15:00', '2026-12-29T16:00'],
+            temperature_2m: [9, 9.4, 8.8],
+            weather_code: [3, 2, 61],
+            precipitation_probability: [10, 20, 65],
+            uv_index: [1.2, 0.8, 0.2]
+          },
+          daily: {
+            time: ['2026-12-29', '2026-12-30'],
+            temperature_2m_min: [4.1, 3.0],
+            temperature_2m_max: [10.6, 8.9],
+            weather_code: [2, 61],
+            precipitation_probability_max: [20, 80],
+            uv_index_max: [1.5, 0.9]
+          }
+        }
+      };
+    })
+  });
+  assert.equal(fcRes.ok, true);
+  assert.equal(fcRes.current.temp, 9);
+  assert.equal(fcRes.current.label, 'Partiellement nuageux');
+  assert.equal(fcRes.hourly[0].time, '2026-12-29T15:00');
+  assert.equal(fcRes.daily.length, 2);
+
+  // Offline error handling
+  const errFc = await weather.fetchForecast(48.85, 2.35, {
+    requestImpl: makeMockGet(() => ({ error: 'ENOTFOUND' }))
+  });
+  assert.equal(errFc.ok, false);
+
+  // 5. ICO header builder in aerologie-trio.js
+  const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  const ico = trio.buildIcoFromSinglePng(fakePng, 128);
+  assert.equal(ico.length, 22 + fakePng.length);
+  assert.equal(ico[0], 0);
+  assert.equal(ico[2], 1); // type ICO
+  assert.equal(ico[4], 1); // count 1
+  assert.equal(ico[6], 128);
+  assert.equal(ico[7], 128);
+
+  // 6. IPC guard validation for weather & new appIds
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  const accepted = [];
+  g.handle('weather-search', (_e, p) => accepted.push(['ws', p]));
+  g.handle('weather-forecast', (_e, p) => accepted.push(['wf', p]));
+  g.handle('launch-aerologie-window', (_e, p) => accepted.push(['lw', p]));
+  const ev = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('weather-search', ev, { query: 'Paris' });
+  ipc.emit('weather-search', ev, { query: 'a' });
+  ipc.emit('weather-forecast', ev, { lat: 48.85, lon: 2.35 });
+  ipc.emit('weather-forecast', ev, { lat: 120, lon: 2.35 });
+  ipc.emit('launch-aerologie-window', ev, { appId: 'chrono' });
+  ipc.emit('launch-aerologie-window', ev, { appId: 'images' });
+  ipc.emit('launch-aerologie-window', ev, { appId: 'meteo' });
+  assert.equal(accepted.length, 5);
+});

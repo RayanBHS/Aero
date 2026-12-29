@@ -3647,3 +3647,551 @@ html.theme-light .pdf-modal-field { color: rgba(0, 0, 0, 0.62); }
   color: #52525b;
   line-height: 1;
 }
+
+/* =============================================
+   L'AÉROLOGIE TRIO — Chrono · Studio Image · Météo
+   Monochrome Jamal × Aero OLED Design System
+   ============================================= */
+.aero-trio-root {
+  background: #000000;
+  color: #f4f4f5;
+  font-family: var(--font);
+  overflow: hidden;
+}
+.aero-hidden-input {
+  display: none;
+}
+.aero-seg-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 999px;
+  background: #121215;
+}
+.aero-seg-pills.is-compact {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 100%;
+  border-radius: 11px;
+}
+.aero-seg-pill {
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.56);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 16px;
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+.aero-seg-pills.is-compact .aero-seg-pill {
+  border-radius: 8px;
+  padding: 6px 4px;
+  font-size: 12px;
+}
+.aero-seg-pill:hover { color: #f4f4f5; }
+.aero-seg-pill.is-active {
+  background: #f4f4f5;
+  color: #09090b;
+}
+.aero-btn {
+  border: none;
+  border-radius: 999px;
+  font-family: var(--font);
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 11px 24px;
+  cursor: pointer;
+  transition: opacity .14s ease, transform .1s ease, background .14s ease;
+}
+.aero-btn:disabled { opacity: 0.35; cursor: default; }
+.aero-btn:active:not(:disabled) { transform: scale(0.98); }
+.aero-btn--primary { background: #f4f4f5; color: #09090b; }
+.aero-btn--primary:hover:not(:disabled) { opacity: 0.9; }
+.aero-btn--ghost { background: #16161a; color: #e4e4e7; }
+.aero-btn--ghost:hover:not(:disabled) { background: #222227; }
+.aero-chip-btn {
+  border: none;
+  border-radius: 999px;
+  background: #141418;
+  color: rgba(255, 255, 255, 0.7);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.aero-chip-btn:hover { background: #1f1f25; color: #f4f4f5; }
+.aero-chip-btn.is-active { background: #f4f4f5; color: #09090b; }
+.aero-mini-input {
+  width: 100%;
+  border: none;
+  outline: none;
+  border-radius: 10px;
+  background: #16161a;
+  color: #f4f4f5;
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 8px 10px;
+  text-align: center;
+}
+
+/* --- 1. CHRONO --- */
+.aero-chrono {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 21px 34px;
+  box-sizing: border-box;
+  outline: none;
+  background: #000000;
+}
+.aero-chrono-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  flex-wrap: wrap;
+}
+.aero-chrono-badge {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.56);
+  background: #121215;
+  padding: 7px 14px;
+  border-radius: 999px;
+}
+.aero-chrono-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 21px;
+  overflow-y: auto;
+  padding: 13px 0;
+}
+.aero-chrono-time {
+  font-size: clamp(54px, 9vw, 108px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: #ffffff;
+}
+.aero-chrono-time.is-ring {
+  font-size: 46px;
+  letter-spacing: -0.03em;
+}
+.aero-chrono-ring-wrap {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  display: grid;
+  place-items: center;
+}
+.aero-chrono-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.aero-chrono-ring-bg {
+  fill: none;
+  stroke: #18181c;
+  stroke-width: 7;
+}
+.aero-chrono-ring-fg {
+  fill: none;
+  stroke: #f4f4f5;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+.aero-chrono-ring-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  z-index: 1;
+}
+.aero-chrono-sub {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.48);
+  font-weight: 500;
+}
+.aero-chrono-ctrls {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.aero-chrono-presets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.aero-timer-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.aero-timer-custom .aero-mini-input { width: 64px; }
+.aero-timer-sep { font-size: 12.5px; color: rgba(255, 255, 255, 0.48); }
+.aero-laps-list {
+  width: min(440px, 100%);
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  scrollbar-width: none;
+}
+.aero-laps-list::-webkit-scrollbar { display: none; }
+.aero-lap-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: #0d0d10;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+}
+.aero-lap-row.is-best { color: #ffffff; background: #16161b; font-weight: 700; }
+.aero-lap-row.is-worst { color: rgba(255, 255, 255, 0.42); }
+.aero-lap-delta { text-align: center; }
+.aero-lap-total { text-align: right; }
+
+/* --- 2. STUDIO IMAGE --- */
+.aero-imgstudio {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  background: #000000;
+  box-sizing: border-box;
+}
+.aero-imgstudio.is-drag .aero-img-drop {
+  background: #17171c;
+}
+.aero-img-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+  padding: 21px;
+  min-width: 0;
+  min-height: 0;
+}
+.aero-img-drop {
+  width: 100%;
+  max-width: 520px;
+  padding: 55px 34px;
+  border-radius: 20px;
+  background: #0d0d10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+  text-align: center;
+}
+.aero-img-drop.hidden,
+.aero-img-preview-wrap.hidden,
+.aero-img-meta.hidden,
+.aero-img-filmstrip.hidden {
+  display: none;
+}
+.aero-img-drop-title { font-size: 19px; font-weight: 700; color: #ffffff; }
+.aero-img-drop-sub { font-size: 13px; color: rgba(255, 255, 255, 0.5); margin-bottom: 5px; }
+.aero-img-preview-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  padding: 16px;
+  background-color: #0d0d10;
+  background-image:
+    linear-gradient(45deg, #17171b 25%, transparent 25%),
+    linear-gradient(-45deg, #17171b 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #17171b 75%),
+    linear-gradient(-45deg, transparent 75%, #17171b 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.aero-img-canvas {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.aero-img-meta {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+  background: #0d0d10;
+  padding: 8px 14px;
+  border-radius: 999px;
+}
+.aero-img-filmstrip {
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 4px;
+}
+.aero-img-thumb {
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #141418;
+  opacity: 0.55;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.aero-img-thumb.is-active { opacity: 1; box-shadow: 0 0 0 2px #f4f4f5; }
+.aero-img-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.aero-img-rail {
+  background: #0b0b0e;
+  padding: 21px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+}
+.aero-img-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.aero-img-title { margin: 0; font-size: 17px; font-weight: 700; color: #ffffff; }
+.aero-img-section { display: flex; flex-direction: column; gap: 8px; }
+.aero-img-row-between { display: flex; align-items: center; justify-content: space-between; }
+.aero-img-label { font-size: 12px; font-weight: 600; color: rgba(255, 255, 255, 0.56); }
+.aero-img-val { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f4f4f5; }
+.aero-range { width: 100%; accent-color: #f4f4f5; cursor: pointer; }
+.aero-img-dim-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
+.aero-img-btn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.aero-img-btn-grid .aero-chip-btn { padding: 7px 6px; text-align: center; }
+.aero-img-actions { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.aero-img-actions .aero-btn { width: 100%; }
+
+/* --- 3. MÉTÉO --- */
+.aero-meteo {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 21px 34px 34px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  background: #000000;
+}
+.aero-meteo-top {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto;
+}
+.aero-meteo-search-wrap {
+  position: relative;
+  flex: 1 1 auto;
+}
+.aero-meteo-search {
+  width: 100%;
+  border: none;
+  outline: none;
+  border-radius: 999px;
+  background: #121215;
+  color: #f4f4f5;
+  font-family: var(--font);
+  font-size: 13.5px;
+  padding: 11px 16px;
+  box-sizing: border-box;
+}
+.aero-meteo-search::placeholder { color: rgba(255, 255, 255, 0.4); }
+.aero-meteo-suggest {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  background: #141418;
+  border-radius: 14px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 20;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
+}
+.aero-meteo-suggest.hidden { display: none; }
+.aero-meteo-suggest-item {
+  border: none;
+  background: transparent;
+  color: #f4f4f5;
+  font-family: var(--font);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.aero-meteo-suggest-item span { color: rgba(255, 255, 255, 0.48); font-size: 12px; }
+.aero-meteo-suggest-item:hover { background: #1f1f25; }
+.aero-meteo-cities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 820px;
+  width: 100%;
+  margin: 0 auto;
+}
+.aero-city-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #121215;
+  overflow: hidden;
+}
+.aero-city-pill.is-active { background: #f4f4f5; }
+.aero-city-pill-name {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.aero-city-pill.is-active .aero-city-pill-name { color: #09090b; }
+.aero-city-pill-del {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  padding: 0 9px 0 0;
+  cursor: pointer;
+  font-size: 14px;
+}
+.aero-city-pill.is-active .aero-city-pill-del { color: rgba(9, 9, 11, 0.55); }
+.aero-meteo-body {
+  max-width: 820px;
+  width: 100%;
+  margin: 8px auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.aero-meteo-state {
+  padding: 55px 21px;
+  border-radius: 18px;
+  background: #0d0d10;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+  color: rgba(255, 255, 255, 0.6);
+}
+.aero-meteo-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28px 34px;
+  border-radius: 20px;
+  background: #0d0d10;
+  gap: 21px;
+}
+.aero-meteo-city { font-size: 32px; font-weight: 700; letter-spacing: -0.02em; color: #ffffff; }
+.aero-meteo-country { font-size: 13px; color: rgba(255, 255, 255, 0.48); margin-top: 2px; }
+.aero-meteo-cond { font-size: 15px; font-weight: 600; color: rgba(255, 255, 255, 0.8); margin-top: 10px; }
+.aero-meteo-hero-right { display: flex; align-items: center; gap: 18px; }
+.aero-meteo-hero-icon { width: 54px; height: 54px; color: #f4f4f5; }
+.aero-meteo-hero-icon svg { width: 100%; height: 100%; }
+.aero-meteo-temp { font-size: 72px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.04em; line-height: 1; color: #ffffff; }
+.aero-meteo-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.aero-meteo-metric {
+  padding: 15px 16px;
+  border-radius: 14px;
+  background: #0d0d10;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.aero-meteo-metric-label { font-size: 11.5px; color: rgba(255, 255, 255, 0.48); font-weight: 600; }
+.aero-meteo-metric-val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: #ffffff; }
+.aero-meteo-card { padding: 18px 21px; border-radius: 18px; background: #0d0d10; display: flex; flex-direction: column; gap: 13px; }
+.aero-meteo-card-title { margin: 0; font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.62); }
+.aero-meteo-hourly { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
+.aero-meteo-hourly::-webkit-scrollbar { display: none; }
+.aero-hour-col {
+  min-width: 56px;
+  padding: 10px 6px;
+  border-radius: 12px;
+  background: #141418;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.aero-hour-time { font-size: 11px; color: rgba(255, 255, 255, 0.5); }
+.aero-hour-icon { width: 20px; height: 20px; color: #f4f4f5; }
+.aero-hour-icon svg { width: 100%; height: 100%; }
+.aero-hour-temp { font-size: 13.5px; color: #ffffff; }
+.aero-hour-precip { font-size: 10px; color: rgba(255, 255, 255, 0.48); min-height: 12px; }
+.aero-meteo-daily { display: flex; flex-direction: column; gap: 8px; }
+.aero-day-row {
+  display: grid;
+  grid-template-columns: 92px 24px 36px 1fr 36px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  font-variant-numeric: tabular-nums;
+}
+.aero-day-name { font-size: 13.5px; font-weight: 600; color: #e4e4e7; }
+.aero-day-icon { width: 20px; height: 20px; color: #f4f4f5; }
+.aero-day-icon svg { width: 100%; height: 100%; }
+.aero-day-min { font-size: 13px; color: rgba(255, 255, 255, 0.46); text-align: right; }
+.aero-day-max { font-size: 13.5px; color: #ffffff; text-align: right; }
+.aero-day-bar-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: #1a1a1f;
+  overflow: hidden;
+}
+.aero-day-bar-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: #f4f4f5;
+}
+@media (max-width: 780px) {
+  .aero-imgstudio { grid-template-columns: 1fr; }
+  .aero-meteo-metrics { grid-template-columns: repeat(2, 1fr); }
+  .aero-meteo-hero { flex-direction: column; align-items: flex-start; }
+}
