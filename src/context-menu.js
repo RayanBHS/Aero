@@ -506,6 +506,7 @@ function showPageContextMenu(payload) {
   addItem({ label: 'Imprimer…', shortcut: 'Ctrl+P', dataAction: 'print-page', onClick: () => sendUi('print-page') });
   addItem({ label: 'Rechercher dans la page', icon: PAGE_CTX_ICONS.search, shortcut: 'Ctrl+F', onClick: () => sendUi('open-find') });
   addItem({ label: 'Capturer vers Easel…', icon: PAGE_CTX_ICONS.capture, shortcut: 'Ctrl+Maj+S', onClick: () => sendUi('capture-region') });
+  addItem({ label: 'Capturer toute la page (PNG)', dataAction: 'capture-full-page', onClick: () => sendUi('capture-full-page', { guestId: payload.guestId }) });
   addItem({ label: 'Personnaliser (Boost)…', icon: PAGE_CTX_ICONS.boost, onClick: () => sendUi('open-boost') });
   addDivider();
   addItem({ label: 'Inspecter l’élément', icon: PAGE_CTX_ICONS.code, shortcut: 'F12', onClick: () => sendUi('inspect-element', { x: payload.x || 0, y: payload.y || 0 }) });

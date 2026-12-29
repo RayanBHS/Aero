@@ -1974,3 +1974,95 @@ test('HTTPS-Only exempte les adresses locales/LAN, valide ses IPC et buildBookma
   assert.ok(html.includes('https://linear.app/'));
   assert.ok(!html.includes('javascript:alert(1)'));
 });
+
+test('Features 1-7: QR Code hors-ligne, whitelist Shield, clear sélectif, auto-translate, capture complète et raccourcis custom', () => {
+  const security = require('../security');
+  const qr = require('../src/qr-code');
+
+  // 1. Offline QR Code encoder (short, medium, long URLs + error guards)
+  for (const url of [
+    'https://example.com',
+    'https://github.com/RayanBHS/Aero/releases/tag/v2.1.8?ref=qr_share&source=desktop&mode=full',
+    'https://example.org/' + 'a'.repeat(200)
+  ]) {
+    const m = qr.encodeQrMatrix(url);
+    assert.ok(m && m.version >= 1 && m.version <= 10);
+    assert.equal(m.size, m.version * 4 + 17);
+    assert.equal(m.modules.length, m.size * m.size);
+    // Top-left finder corner must be dark (0,0), separator (7,0) light
+    assert.equal(m.modules[0], 1);
+    assert.equal(m.modules[7 * m.size], 0);
+    // Dark module at (4*v + 9, 8) must be dark
+    assert.equal(m.modules[(4 * m.version + 9) * m.size + 8], 1);
+  }
+  assert.equal(qr.encodeQrMatrix(''), null);
+  assert.equal(qr.encodeQrMatrix('x'.repeat(300)), null);
+
+  // 2. Settings validators
+  const validSettings = security.clean('settings', {
+    adBlockWhitelist: ['example.com', 'sub.site.fr'],
+    translateAutoDetectEnabled: false,
+    translateAlwaysHosts: ['bbc.com'],
+    translateNeverHosts: ['github.com'],
+    customShortcuts: { 'translate-page': 'Ctrl+Alt+T', 'command-bar': 'Ctrl+K' }
+  });
+  assert.deepEqual(validSettings, {
+    adBlockWhitelist: ['example.com', 'sub.site.fr'],
+    translateAutoDetectEnabled: false,
+    translateAlwaysHosts: ['bbc.com'],
+    translateNeverHosts: ['github.com'],
+    customShortcuts: { 'translate-page': 'Ctrl+Alt+T', 'command-bar': 'Ctrl+K' }
+  });
+  const badSettings = security.clean('settings', {
+    adBlockWhitelist: ['https://bad url!'],
+    translateAlwaysHosts: 'not-an-array',
+    customShortcuts: { 'INVALID KEY': 'Ctrl+T' }
+  });
+  assert.deepEqual(badSettings, {});
+
+  // 3. IPC guards
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  const accepted = [];
+  g.handle('clear-browsing-data', (_e, p) => accepted.push(['clear', p]));
+  g.handle('detect-guest-language', (_e, p) => accepted.push(['lang', p]));
+  g.handle('capture-full-page', (_e, p) => accepted.push(['shot', p]));
+  const ev = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('clear-browsing-data', ev, undefined);
+  ipc.emit('clear-browsing-data', ev, { range: '1h', cache: true, cookies: false, permissions: false });
+  ipc.emit('clear-browsing-data', ev, { range: '99y' });
+  ipc.emit('detect-guest-language', ev, 42);
+  ipc.emit('detect-guest-language', ev, '42');
+  ipc.emit('capture-full-page', ev, 42);
+  ipc.emit('capture-full-page', ev, null);
+  assert.equal(accepted.length, 4);
+
+  // 4. Custom shortcut forwarding in page-events.js
+  const attachPageEvents = require('../page-events');
+  attachPageEvents.setCustomShortcuts({ 'translate-page': 'Ctrl+Alt+T' });
+  const winHost = new EventEmitter();
+  winHost.isDestroyed = () => false;
+  winHost.mainFrame = { url: shellURL };
+  const sent = [];
+  winHost.send = (ch, p) => sent.push([ch, p]);
+  winHost.setWindowOpenHandler = () => {};
+  attachPageEvents(winHost);
+  const page = new EventEmitter();
+  page.id = 91;
+  page.isDestroyed = () => false;
+  page.getURL = () => 'https://example.org/';
+  page.setWindowOpenHandler = () => {};
+  page.executeJavaScriptInIsolatedWorld = async () => [];
+  winHost.emit('did-attach-webview', {}, page);
+  let prevented = false;
+  page.emit('before-input-event', { preventDefault: () => { prevented = true; } }, {
+    type: 'keyDown', key: 'T', control: true, alt: true, shift: false, meta: false, isAutoRepeat: false
+  });
+  assert.equal(prevented, true);
+  assert.ok(sent.some(([ch, p]) => ch === 'page-shortcut' && p.key === 'custom:translate-page'));
+  attachPageEvents.setCustomShortcuts({});
+  page.emit('destroyed');
+});

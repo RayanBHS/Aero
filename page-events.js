@@ -13,6 +13,56 @@ const TOP_COLOR_CAPTURE_THROTTLE_MS = 160;
 const PASSWORD_OBSERVER_WORLD_ID = 1006;
 const FAVICON_WORLD_ID = 1007;
 
+let customShortcutsMap = {};
+
+function normalizeComboString(raw) {
+  if (typeof raw !== 'string') return '';
+  const parts = raw.split('+').map(p => p.trim()).filter(Boolean);
+  if (!parts.length) return '';
+  let ctrl = false, shift = false, alt = false, meta = false, key = '';
+  for (const p of parts) {
+    const low = p.toLowerCase();
+    if (low === 'ctrl' || low === 'control') ctrl = true;
+    else if (low === 'shift' || low === 'maj') shift = true;
+    else if (low === 'alt') alt = true;
+    else if (low === 'meta' || low === 'cmd' || low === 'win') meta = true;
+    else key = low;
+  }
+  if (!key) return '';
+  const out = [];
+  if (ctrl) out.push('ctrl');
+  if (shift) out.push('shift');
+  if (alt) out.push('alt');
+  if (meta) out.push('meta');
+  out.push(key);
+  return out.join('+');
+}
+
+function setCustomShortcuts(map) {
+  const next = {};
+  if (map && typeof map === 'object') {
+    for (const [actionId, combo] of Object.entries(map)) {
+      if (!/^[a-z0-9-]{2,40}$/.test(actionId)) continue;
+      const norm = normalizeComboString(combo);
+      if (norm) next[norm] = actionId;
+    }
+  }
+  customShortcutsMap = next;
+}
+
+function matchCustomShortcut(input) {
+  if (!input || !Object.keys(customShortcutsMap).length) return '';
+  const parts = [];
+  if (input.control) parts.push('ctrl');
+  if (input.shift) parts.push('shift');
+  if (input.alt) parts.push('alt');
+  if (input.meta) parts.push('meta');
+  const k = String(input.key || '').toLowerCase();
+  if (!k || ['control', 'shift', 'alt', 'meta'].includes(k)) return '';
+  parts.push(k);
+  return customShortcutsMap[parts.join('+')] || '';
+}
+
 const FAVICON_DOM_PROBE_SCRIPT = `(() => {
   const scoreLink = el => {
     const rel = (el.getAttribute('rel') || '').toLowerCase();
@@ -1699,6 +1749,15 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
       const rawKey = input.key;
       const key = rawKey.toLowerCase();
 
+      if (!input.isAutoRepeat) {
+        const customAction = matchCustomShortcut(input);
+        if (customAction) {
+          event.preventDefault();
+          host.send('page-shortcut', { key: 'custom:' + customAction, id: page.id });
+          return;
+        }
+      }
+
       if (rawKey === 'Escape' && !input.control && !input.alt && !input.meta) {
         if (!input.isAutoRepeat) host.send('page-shortcut', {key: 'escape', id: page.id});
         return;
@@ -1791,3 +1850,4 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
   });
 };
 module.exports.resolveFaviconForUrl = resolveFaviconForUrl;
+module.exports.setCustomShortcuts = setCustomShortcuts;

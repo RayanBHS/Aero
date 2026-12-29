@@ -61,6 +61,18 @@ const autofillProfileValidator = value =>
 
 const TRANSLATE_LANGS = ['fr', 'en', 'es', 'de', 'it', 'pt', 'nl', 'ar', 'ru', 'ja', 'ko', 'zh-CN'];
 
+const domainListValidator = (v, max = 200) =>
+  Array.isArray(v) && v.length <= max && v.every(h => text(h, 253) && /^[a-z0-9.-]+$/i.test(h));
+
+const customShortcutsValidator = v =>
+  record(v) &&
+  Object.keys(v).length <= 32 &&
+  Object.entries(v).every(([k, combo]) =>
+    /^[a-z0-9-]{2,40}$/.test(k) &&
+    text(combo, 40) &&
+    /^[A-Za-z0-9+_-]+$/.test(combo)
+  );
+
 const options = {
   sidebarColor: color, sidebarWidth: n => Number.isFinite(n) && n >= 100 && n <= 2000,
   sidebarAlignment: oneOf('left','right','top'), blurIntensity: oneOf('0px','8px','16px','28px'),
@@ -91,8 +103,13 @@ const options = {
   autoUpdateEnabled: flag,
   updateRepo: v => v === '' || (text(v, 140) && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(v)),
   httpsOnlyEnabled: flag,
+  adBlockWhitelist: v => domainListValidator(v, 200),
   siteZoom: siteZoomMap,
   translateTargetLang: oneOf(...TRANSLATE_LANGS),
+  translateAutoDetectEnabled: flag,
+  translateAlwaysHosts: v => domainListValidator(v, 200),
+  translateNeverHosts: v => domainListValidator(v, 200),
+  customShortcuts: customShortcutsValidator,
   autofillProfile: autofillProfileValidator,
   extensions: v => Array.isArray(v) && v.length <= 64 && v.every(p => text(p, 1024))
 };
@@ -329,6 +346,16 @@ function guard(ipc, getHost, isExtraHost = null) {
         if (!record(data) || !Number.isSafeInteger(data.guestId) || !oneOf('original', 'translated')(data.mode)) return;
       } else if (channel === 'translate-text') {
         if (!record(data) || !text(data.text, 4000) || !data.text.trim() || !oneOf(...TRANSLATE_LANGS)(data.targetLang)) return;
+      } else if (channel === 'detect-guest-language' || channel === 'capture-full-page') {
+        if (!Number.isSafeInteger(data)) return;
+      } else if (channel === 'clear-browsing-data') {
+        if (data !== undefined && data !== null) {
+          if (!record(data)) return;
+          if (data.range !== undefined && !oneOf('1h', '24h', '7d', 'all')(data.range)) return;
+          for (const k of ['cache', 'cookies', 'permissions']) {
+            if (data[k] !== undefined && !flag(data[k])) return;
+          }
+        }
       } else if (channel === 'reveal-password') {
         if (!record(data) || !id(data.id) || (data.reason !== undefined && !text(data.reason, 160))) return;
       } else if (channel === 'unlock-password-vault') {

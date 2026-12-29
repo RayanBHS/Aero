@@ -103,6 +103,8 @@ function syncSettingsVisualControls() {
   const repoBadge = document.getElementById('settings-repo-badge');
   if (repoBadge) repoBadge.textContent = state.settings.updateRepo || 'RayanBHS/Aero';
   if (typeof updatePasswordsCountUI === 'function') updatePasswordsCountUI();
+  if (typeof renderShieldWhitelistSettings === 'function') renderShieldWhitelistSettings();
+  if (typeof renderShortcutsSettings === 'function') renderShortcutsSettings();
 }
 
 function refreshDownloadDirUI() {

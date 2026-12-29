@@ -123,6 +123,8 @@ contextBridge.exposeInMainWorld('api', {
       'translate-guest-page',
       'restore-guest-translation',
       'translate-text',
+      'detect-guest-language',
+      'capture-full-page',
       'page-context-command',
       'get-aerologie-shortcuts',
       'set-aerologie-shortcut',

@@ -74,6 +74,34 @@ let blockPatterns = new Set();
 let adBlockerEnabled = initialSettings?.adBlockerEnabled !== false;
 let adBlockerLevel = initialSettings?.adBlockerLevel || 'standard';
 let httpsOnlyEnabled = initialSettings?.httpsOnlyEnabled === true;
+let adBlockWhitelist = new Set(
+  Array.isArray(initialSettings?.adBlockWhitelist)
+    ? initialSettings.adBlockWhitelist.map(h => String(h || '').trim().toLowerCase().replace(/^www\./, '')).filter(Boolean)
+    : []
+);
+if (typeof attachPageEvents.setCustomShortcuts === 'function') {
+  attachPageEvents.setCustomShortcuts(initialSettings?.customShortcuts || {});
+}
+
+function normalizeWhitelistHost(raw) {
+  let h = String(raw || '').trim().toLowerCase();
+  try {
+    if (/^https?:\/\//i.test(h)) h = new URL(h).hostname.toLowerCase();
+  } catch {}
+  return h.replace(/^www\./, '').replace(/\.+$/, '');
+}
+
+function isHostWhitelisted(rawUrlOrHost) {
+  if (!adBlockWhitelist.size) return false;
+  let host = normalizeWhitelistHost(rawUrlOrHost);
+  while (host) {
+    if (adBlockWhitelist.has(host)) return true;
+    const dot = host.indexOf('.');
+    if (dot === -1) break;
+    host = host.slice(dot + 1);
+  }
+  return false;
+}
 let tidyDownloadsEnabled = initialSettings?.tidyDownloadsEnabled === true;
 let customDownloadDir = (typeof initialSettings?.downloadDir === 'string' && initialSettings.downloadDir && path.win32.isAbsolute(initialSettings.downloadDir))
   ? initialSettings.downloadDir
@@ -889,14 +917,24 @@ function syncAdBlockerForSession(ses) {
     return;
   }
   ses.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
-    if (adBlockerEnabled && adBlockerLevel !== 'disabled' && isBlocked(details.url)) {
-      blockedCount++;
-      if (!statsTimer) statsTimer = setTimeout(() => {
-        statsTimer = null;
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ad-blocked', {count:blockedCount});
-      }, 500);
-      callback({ cancel: true });
-      return;
+    if (adBlockerEnabled && adBlockerLevel !== 'disabled') {
+      let pageUrl = '';
+      if (Number.isSafeInteger(details.webContentsId)) {
+        try {
+          const wc = webContents.fromId(details.webContentsId);
+          if (wc && !wc.isDestroyed()) pageUrl = wc.getURL() || '';
+        } catch {}
+      }
+      const whitelisted = isHostWhitelisted(pageUrl || details.referrer || details.url);
+      if (!whitelisted && isBlocked(details.url)) {
+        blockedCount++;
+        if (!statsTimer) statsTimer = setTimeout(() => {
+          statsTimer = null;
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ad-blocked', {count:blockedCount});
+        }, 500);
+        callback({ cancel: true });
+        return;
+      }
     }
     if (httpsOnlyEnabled && details.resourceType === 'mainFrame') {
       const upgraded = security.upgradeHttpToHttps(details.url);
@@ -1826,6 +1864,12 @@ ipcMain.on('save-settings', (_event, data) => {
     if (typeof data.adBlockerEnabled !== 'undefined') adBlockerEnabled = data.adBlockerEnabled;
     if (typeof data.adBlockerLevel !== 'undefined') adBlockerLevel = data.adBlockerLevel;
     if (typeof data.httpsOnlyEnabled === 'boolean') httpsOnlyEnabled = data.httpsOnlyEnabled;
+    if (Array.isArray(data.adBlockWhitelist)) {
+      adBlockWhitelist = new Set(data.adBlockWhitelist.map(normalizeWhitelistHost).filter(Boolean));
+    }
+    if (data.customShortcuts && typeof attachPageEvents.setCustomShortcuts === 'function') {
+      attachPageEvents.setCustomShortcuts(data.customShortcuts);
+    }
     if (adBlockerLevel !== prevAdLevel) clearHostBlockCache();
     if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel || httpsOnlyEnabled !== prevHttpsOnly) syncAdBlockerAllSessions();
     if (typeof data.tidyDownloadsEnabled !== 'undefined') tidyDownloadsEnabled = data.tidyDownloadsEnabled;
@@ -1872,6 +1916,12 @@ function applyLoadedSettings(settings) {
   if (typeof settings.adBlockerEnabled !== 'undefined') adBlockerEnabled = settings.adBlockerEnabled;
   if (typeof settings.adBlockerLevel !== 'undefined') adBlockerLevel = settings.adBlockerLevel;
   if (typeof settings.httpsOnlyEnabled === 'boolean') httpsOnlyEnabled = settings.httpsOnlyEnabled;
+  if (Array.isArray(settings.adBlockWhitelist)) {
+    adBlockWhitelist = new Set(settings.adBlockWhitelist.map(normalizeWhitelistHost).filter(Boolean));
+  }
+  if (settings.customShortcuts && typeof attachPageEvents.setCustomShortcuts === 'function') {
+    attachPageEvents.setCustomShortcuts(settings.customShortcuts);
+  }
   if (adBlockerLevel !== prevAdLevel) clearHostBlockCache();
   if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel || httpsOnlyEnabled !== prevHttpsOnly) syncAdBlockerAllSessions();
   if (typeof settings.tidyDownloadsEnabled !== 'undefined') tidyDownloadsEnabled = settings.tidyDownloadsEnabled;
@@ -1924,11 +1974,24 @@ ipcMain.handle('load-settings', async () => {
   return null;
 });
 
-ipcMain.handle('clear-browsing-data', async () => {
+ipcMain.handle('clear-browsing-data', async (_event, opts) => {
+  const clearCache = !opts || opts.cache !== false;
+  const clearCookies = !opts || opts.cookies !== false;
+  const clearPerms = !opts || opts.permissions === true;
   try {
-    await session.defaultSession.clearCache();
-    await session.defaultSession.clearStorageData();
-    clearPermissions();
+    const sessions = new Set([session.defaultSession, ...trackedGuestSessions]);
+    for (const ses of sessions) {
+      if (!ses) continue;
+      if (clearCache && typeof ses.clearCache === 'function') {
+        await ses.clearCache().catch(() => {});
+      }
+      if (clearCookies && typeof ses.clearStorageData === 'function') {
+        await ses.clearStorageData({
+          storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'caches']
+        }).catch(() => {});
+      }
+    }
+    if (clearPerms) clearPermissions();
     return true;
   } catch (err) {
     console.error('Failed to clear browsing data:', err);
@@ -3967,6 +4030,114 @@ ipcMain.handle('restore-guest-translation', async (_event, { guestId, mode }) =>
 
 ipcMain.handle('translate-text', async (_event, { text, targetLang }) => {
   return pageTranslator.translateTextSnippet(text, targetLang);
+});
+
+ipcMain.handle('detect-guest-language', async (_event, guestId) => {
+  const page = findGuestById(guestId);
+  if (!page || page.isDestroyed()) return { lang: '' };
+  const script = `(() => {
+    const supported = new Set(['fr','en','es','de','it','pt','nl','ar','ru','ja','ko','zh-CN']);
+    const norm = raw => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^zh(?:-(?:cn|hans|sg))?$/i.test(s)) return 'zh-CN';
+      const base = s.split(/[-_]/)[0].toLowerCase();
+      return supported.has(base) ? base : '';
+    };
+    const htmlLang = norm(document.documentElement?.getAttribute('lang'));
+    if (htmlLang) return htmlLang;
+    const metaLang = norm(document.querySelector('meta[http-equiv="content-language" i]')?.getAttribute('content'));
+    if (metaLang) return metaLang;
+    const sample = ((document.title || '') + ' ' + ((document.body?.innerText || '').slice(0, 700))).trim();
+    if (sample.length < 30) return '';
+    const letters = (sample.match(/\\p{L}/gu) || []).length;
+    if (letters < 15) return '';
+    if (((sample.match(/[\\uac00-\\ud7af]/g) || []).length / letters) > 0.2) return 'ko';
+    if (((sample.match(/[\\u3040-\\u30ff]/g) || []).length / letters) > 0.12) return 'ja';
+    if (((sample.match(/[\\u4e00-\\u9fff]/g) || []).length / letters) > 0.25) return 'zh-CN';
+    if (((sample.match(/[\\u0400-\\u04ff]/g) || []).length / letters) > 0.25) return 'ru';
+    if (((sample.match(/[\\u0600-\\u06ff]/g) || []).length / letters) > 0.25) return 'ar';
+    const tokens = sample.toLowerCase().split(/[^a-zà-öø-ÿ]+/).filter(Boolean);
+    const dicts = {
+      fr: ['le','la','les','des','une','est','dans','pour','avec','sur','pas','plus','vous','nous','qui','que'],
+      en: ['the','and','for','that','with','you','this','from','have','are','not','but','your','about','will'],
+      es: ['el','la','los','las','una','que','para','con','por','como','pero','más','sus','sobre','este'],
+      de: ['der','die','das','und','ist','den','von','mit','für','auf','nicht','eine','auch','sich','wie'],
+      it: ['il','la','che','per','con','una','sono','del','alla','più','come','questo','anche','degli'],
+      pt: ['que','para','com','uma','não','dos','por','mais','como','das','você','sobre','isso','entre'],
+      nl: ['het','een','van','dat','met','zijn','voor','niet','door','maar','ook','over','wordt']
+    };
+    let bestLang = '';
+    let bestScore = 2;
+    for (const [lang, words] of Object.entries(dicts)) {
+      const set = new Set(words);
+      let score = 0;
+      for (const tok of tokens) if (set.has(tok)) score++;
+      if (score > bestScore) { bestScore = score; bestLang = lang; }
+    }
+    return bestLang;
+  })()`;
+  try {
+    const lang = await page.executeJavaScriptInIsolatedWorld(1011, [{ code: script }]);
+    return { lang: typeof lang === 'string' ? lang : '' };
+  } catch {
+    return { lang: '' };
+  }
+});
+
+ipcMain.handle('capture-full-page', async (event, guestId) => {
+  const page = findGuestById(guestId);
+  if (!page || page.isDestroyed()) return { ok: false, error: 'Page introuvable' };
+  const ownerWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  let hostLabel = 'page';
+  try {
+    const u = new URL(page.getURL() || '');
+    hostLabel = (u.hostname || 'page').replace(/^www\./i, '').replace(/[^a-z0-9.-]/gi, '_').slice(0, 60) || 'page';
+  } catch {}
+  const dateStr = new Date().toISOString().slice(0, 10);
+
+  let attachedByUs = false;
+  try {
+    if (!page.debugger.isAttached()) {
+      page.debugger.attach('1.3');
+      attachedByUs = true;
+    }
+    const metrics = await page.debugger.sendCommand('Page.getLayoutMetrics');
+    const sizeObj = metrics?.cssContentSize || metrics?.contentSize || {};
+    const width = Math.min(4000, Math.max(320, Math.ceil(Number(sizeObj.width) || 1280)));
+    const height = Math.min(16000, Math.max(200, Math.ceil(Number(sizeObj.height) || 900)));
+    const shot = await page.debugger.sendCommand('Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: true,
+      fromSurface: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 }
+    });
+    if (!shot || typeof shot.data !== 'string' || !shot.data) {
+      return { ok: false, error: 'Capture vide' };
+    }
+    const buf = Buffer.from(shot.data, 'base64');
+    try {
+      const img = nativeImage.createFromBuffer(buf);
+      if (!img.isEmpty()) clipboard.writeImage(img);
+    } catch {}
+
+    const saveRes = await dialog.showSaveDialog(ownerWin, {
+      title: 'Enregistrer la capture complète',
+      defaultPath: `aero-capture-${hostLabel}-${dateStr}.png`,
+      filters: [{ name: 'Image PNG', extensions: ['png'] }]
+    });
+    if (saveRes.canceled || !saveRes.filePath) {
+      return { ok: true, canceled: true, copied: true };
+    }
+    await fs.promises.writeFile(saveRes.filePath, buf);
+    return { ok: true, filePath: saveRes.filePath, copied: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Capture complète impossible' };
+  } finally {
+    if (attachedByUs) {
+      try { if (!page.isDestroyed() && page.debugger.isAttached()) page.debugger.detach(); } catch {}
+    }
+  }
 });
 
 ipcMain.handle('fill-guest-autofill', async (_event, { guestId, profile }) => {

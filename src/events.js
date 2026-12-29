@@ -443,22 +443,51 @@ function initEventListeners() {
     showToast(ok ? 'Autorisations réinitialisées' : 'Réinitialisation impossible');
   });
 
-  document.getElementById('btn-clear-cache').addEventListener('click', async () => {
-    const btn = document.getElementById('btn-clear-cache');
-    const okConfirm = await showAeroConfirm({
-      title: 'Effacer les données de navigation ?',
-      message: 'Les cookies, le cache et le stockage des sites seront effacés. Les pages seront rechargées et vous pourrez être déconnecté.',
-      confirmLabel: 'Effacer',
-      danger: true
+  const clearModal = document.getElementById('clear-data-modal');
+  let clearDataRange = 'all';
+  document.querySelectorAll('#clear-range-pills .clear-range-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      clearDataRange = btn.dataset.clearRange || 'all';
+      document.querySelectorAll('#clear-range-pills .clear-range-pill').forEach(b => {
+        b.classList.toggle('is-active', b === btn);
+      });
     });
-    if (!okConfirm) return;
-    btn.disabled = true;
-    btn.innerText = 'Nettoyage...';
-    const success = await window.api.invoke('clear-browsing-data').catch(() => false);
-    if (success && typeof clearSearchHistory === 'function') clearSearchHistory();
-    btn.disabled = false;
-    btn.innerText = 'Effacer les données';
-    showToast(success ? 'Cache & stockage de session effacés !' : 'Échec du nettoyage');
+  });
+  document.getElementById('btn-clear-cache')?.addEventListener('click', () => {
+    if (clearModal) clearModal.classList.add('show');
+  });
+  document.getElementById('clear-data-cancel')?.addEventListener('click', () => clearModal?.classList.remove('show'));
+  clearModal?.addEventListener('click', e => { if (e.target === clearModal) clearModal.classList.remove('show'); });
+  document.getElementById('clear-data-confirm')?.addEventListener('click', async () => {
+    const cache = Boolean(document.getElementById('clear-opt-cache')?.checked);
+    const cookies = Boolean(document.getElementById('clear-opt-cookies')?.checked);
+    const history = Boolean(document.getElementById('clear-opt-history')?.checked);
+    const permissions = Boolean(document.getElementById('clear-opt-permissions')?.checked);
+    const confirmBtn = document.getElementById('clear-data-confirm');
+    if (!cache && !cookies && !history && !permissions) {
+      showToast('Sélectionnez au moins un élément à effacer');
+      return;
+    }
+    if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Nettoyage…'; }
+    let ok = true;
+    if (cache || cookies || permissions) {
+      ok = await window.api.invoke('clear-browsing-data', { range: clearDataRange, cache, cookies, permissions }).catch(() => false);
+    }
+    if (history) {
+      const rangeMs = { '1h': 3600000, '24h': 86400000, '7d': 7 * 86400000 };
+      const cutoff = rangeMs[clearDataRange] ? (Date.now() - rangeMs[clearDataRange]) : 0;
+      if (cutoff > 0) {
+        state.history = state.history.filter(h => (h.timestamp || 0) < cutoff);
+      } else {
+        state.history = [];
+        if (typeof clearSearchHistory === 'function') clearSearchHistory();
+      }
+      if (typeof saveHistory === 'function') saveHistory();
+      if (typeof renderHistoryPanel === 'function') renderHistoryPanel();
+    }
+    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Effacer'; }
+    clearModal?.classList.remove('show');
+    showToast(ok ? 'Données sélectionnées effacées' : 'Échec du nettoyage');
   });
 
   // Command bar inputs
@@ -586,6 +615,7 @@ function initEventListeners() {
     else if (action === 'print-page') { if (typeof printActiveGuestPage === 'function') printActiveGuestPage(payload.guestId); }
     else if (action === 'autofill-profile') { if (typeof fillActivePageAutofill === 'function') fillActivePageAutofill(payload.guestId); }
     else if (action === 'capture-region') startRegionCapture();
+    else if (action === 'capture-full-page') { if (typeof captureFullActivePage === 'function') captureFullActivePage(payload.guestId); }
     else if (action === 'open-boost') openBoostPanel();
     else if (action === 'inspect-element') {
       const view = [...document.querySelectorAll('webview:not(.offscreen-tab)')].find(w => {
@@ -651,6 +681,10 @@ function initEventListeners() {
         const view = focusGuestPane();
         if (typeof toggleDevTools === 'function') toggleDevTools(view?.dataset.id || null);
       }
+      return;
+    }
+    if (key.startsWith('custom:')) {
+      if (typeof runShortcutAction === 'function') runShortcutAction(key.slice(7));
       return;
     }
     if (key === 't') {
@@ -724,6 +758,9 @@ function initEventListeners() {
       return;
     }
     if (e.key === 'Escape') {
+      if (typeof isRecordingCustomShortcut === 'function' && isRecordingCustomShortcut()) return;
+      if (typeof closeQrModal === 'function') closeQrModal();
+      document.getElementById('clear-data-modal')?.classList.remove('show');
       if (typeof closeModePickerPopup === 'function' && closeModePickerPopup()) return;
       document.getElementById('capture-overlay')?.classList.remove('show');
       hideFiveSecPreview();
@@ -761,6 +798,16 @@ function initEventListeners() {
       e.preventDefault();
       if (typeof toggleDevTools === 'function') toggleDevTools();
       return;
+    }
+    if (!(typeof isRecordingCustomShortcut === 'function' && isRecordingCustomShortcut()) &&
+        !(e.target && typeof e.target.matches === 'function' && e.target.matches('input, textarea, select, [contenteditable="true"]')) &&
+        typeof matchShellCustomShortcut === 'function') {
+      const customAct = matchShellCustomShortcut(e);
+      if (customAct) {
+        e.preventDefault();
+        if (typeof runShortcutAction === 'function') runShortcutAction(customAct);
+        return;
+      }
     }
     if (e.ctrlKey && e.shiftKey && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -910,28 +957,65 @@ function initEventListeners() {
     openLocalFileDialog();
   });
 
-  // OS local file drag-and-drop
-  document.addEventListener('dragover', e => {
-    const types = e.dataTransfer?.types;
-    if (types && [...types].includes('Files')) {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
+  // OS local file & URL drag-and-drop with overlay
+  let externalDragDepth = 0;
+  const dropOverlay = document.getElementById('aero-drop-overlay');
+  const isExternalDropEvent = e => {
+    const dt = e.dataTransfer;
+    if (!dt) return false;
+    if (typeof dragState !== 'undefined' && dragState?.active) return false;
+    const types = [...(dt.types || [])];
+    return types.includes('Files') || types.includes('text/uri-list') || types.includes('text/plain');
+  };
+  const hideExternalDropOverlay = () => {
+    externalDragDepth = 0;
+    dropOverlay?.classList.add('hidden');
+  };
+  document.addEventListener('dragenter', e => {
+    if (!isExternalDropEvent(e)) return;
+    externalDragDepth++;
+    if (e.dataTransfer?.types && [...e.dataTransfer.types].includes('Files')) {
+      dropOverlay?.classList.remove('hidden');
     }
   });
+  document.addEventListener('dragover', e => {
+    if (!isExternalDropEvent(e)) return;
+    const types = [...(e.dataTransfer?.types || [])];
+    if (types.includes('Files') || types.includes('text/uri-list')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      dropOverlay?.classList.remove('hidden');
+    }
+  });
+  document.addEventListener('dragleave', () => {
+    externalDragDepth = Math.max(0, externalDragDepth - 1);
+    if (externalDragDepth === 0) dropOverlay?.classList.add('hidden');
+  });
+  document.addEventListener('dragend', hideExternalDropOverlay);
   document.addEventListener('drop', e => {
+    hideExternalDropOverlay();
+    if (typeof dragState !== 'undefined' && dragState?.active) return;
     const files = e.dataTransfer?.files;
-    if (!files || !files.length) return;
-    e.preventDefault();
-    for (const file of files) {
-      const filePath = window.api?.getPathForFile ? window.api.getPathForFile(file) : '';
-      if (filePath && /\.pdf$/i.test(filePath) && typeof openPdfInAerologie === 'function') {
-        openPdfInAerologie({ filePath, name: file.name || 'Document.pdf' });
-        continue;
+    if (files && files.length) {
+      e.preventDefault();
+      for (const file of files) {
+        const filePath = window.api?.getPathForFile ? window.api.getPathForFile(file) : '';
+        if (filePath && /\.pdf$/i.test(filePath) && typeof openPdfInAerologie === 'function') {
+          openPdfInAerologie({ filePath, name: file.name || 'Document.pdf' });
+          continue;
+        }
+        const fileUrl = filePath ? parseAddress(filePath) : null;
+        if (fileUrl && fileUrl.startsWith('file://')) {
+          selectTab(createNewTab(fileUrl, false, state.activeSpace, file.name || 'Fichier local').id);
+        }
       }
-      const fileUrl = filePath ? parseAddress(filePath) : null;
-      if (fileUrl && fileUrl.startsWith('file://')) {
-        selectTab(createNewTab(fileUrl, false, state.activeSpace, file.name || 'Fichier local').id);
-      }
+      return;
+    }
+    const rawUri = (e.dataTransfer?.getData('text/uri-list') || e.dataTransfer?.getData('text/plain') || '').trim();
+    const firstUrl = rawUri.split(/\r?\n/).map(l => l.trim()).find(l => l && !l.startsWith('#') && /^https?:\/\//i.test(l));
+    if (firstUrl) {
+      e.preventDefault();
+      selectTab(createNewTab(firstUrl, false, state.activeSpace, firstUrl).id);
     }
   });
 
@@ -1022,7 +1106,10 @@ function initEventListeners() {
   if (renameModal) renameModal.addEventListener('click', e => { if (e.target === renameModal) closeRenameModal(); });
   if (renameInput) renameInput.addEventListener('keydown', e => {
     if (e.key === 'Enter') { e.preventDefault(); confirmRename(); }
-    if (e.key === 'Escape') { e.preventDefault(); closeRenameModal(); }
+    if (e.key === 'Escape') {
+      if (typeof isRecordingCustomShortcut === 'function' && isRecordingCustomShortcut()) return;
+      if (typeof closeQrModal === 'function') closeQrModal();
+      document.getElementById('clear-data-modal')?.classList.remove('show'); e.preventDefault(); closeRenameModal(); }
   });
   if (typeof initEmojiPickerModal === 'function') initEmojiPickerModal();
 }

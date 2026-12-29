@@ -537,6 +537,7 @@ function setupWebviewListeners(wv, tab) {
     wv._aeroReady = true;
     wv._aeroLoading = false;
     notifyWebviewPainted(tab.id);
+    if (typeof checkAutoTranslateForTab === 'function') checkAutoTranslateForTab(tab, wv);
   });
   wv.addEventListener('did-fail-load', e => {
     if (e.isMainFrame !== false) {

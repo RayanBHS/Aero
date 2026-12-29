@@ -326,6 +326,10 @@
             <span class="shield-site-host" id="shield-site-host"></span>
             <span class="shield-site-secure" id="shield-site-secure">HTTPS</span>
           </div>
+          <div class="shield-site-toggle-row">
+            <span>Bouclier actif sur ce site</span>
+            <label class="switch"><input type="checkbox" id="shield-site-whitelist-toggle" checked><span class="slider"></span></label>
+          </div>
           <div class="shield-site-perms" id="shield-site-perms"></div>
           <button type="button" class="shield-clear-site-btn" id="shield-clear-site-btn">Effacer les cookies de ce site</button>
         </div>
@@ -759,6 +763,10 @@
               <div class="translate-selection-text" id="translate-selection-text"></div>
               <button type="button" class="translate-pill-btn" id="translate-copy-btn">Copier</button>
             </div>
+            <div class="translate-site-row hidden" id="translate-site-row">
+              <button type="button" class="translate-site-pill" id="translate-always-site-btn">Toujours traduire ce site</button>
+              <button type="button" class="translate-site-pill" id="translate-never-site-btn">Ne jamais traduire</button>
+            </div>
           </div>
 
           <!-- Floating Aero Boost Studio Panel -->
@@ -815,6 +823,12 @@
                     </button>
                     <button type="button" class="boost-util-btn" id="boost-action-copy-url" title="Copier le lien" aria-label="Copier le lien">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    </button>
+                    <button type="button" class="boost-util-btn" id="boost-action-qr" title="Partager par QR Code" aria-label="Partager par QR Code">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="3" height="3"/><line x1="21" y1="14" x2="21" y2="17"/><line x1="17" y1="21" x2="21" y2="21"/></svg>
+                    </button>
+                    <button type="button" class="boost-util-btn" id="boost-action-capture-full" title="Capturer toute la page (PNG)" aria-label="Capturer toute la page">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                     </button>
                   </div>
                 </div>
@@ -1120,6 +1134,14 @@
         </div>
 
         <!-- Reader Mode Overlay (confined to webview frame) -->
+        <div class="aero-drop-overlay hidden" id="aero-drop-overlay" aria-hidden="true">
+          <div class="aero-drop-card">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <strong>Déposer pour ouvrir dans Aero</strong>
+            <span>PDF, fichier HTML, image ou lien web</span>
+          </div>
+        </div>
+
         <div class="reader-overlay hidden" id="reader-mode-overlay" data-reader-theme="dark" role="dialog" aria-label="Mode lecture">
           <div class="reader-toolbar">
             <span class="reader-title-bar" id="reader-title-bar">Mode lecture</span>
@@ -1302,6 +1324,13 @@
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M5 17l.6 1.4L7 19l-1.4.6L5 21l-.6-1.4L3 19l1.4-.6L5 17z"/></svg>
             </span>
             <span>IA</span>
+          </button>
+
+          <button type="button" class="prefs-nav-btn" data-pane="shortcuts" role="tab" aria-selected="false">
+            <span class="reglages-nav__icone reglages-icone--gris">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="9" x2="6" y2="9"/><line x1="10" y1="9" x2="10" y2="9"/><line x1="14" y1="9" x2="14" y2="9"/><line x1="18" y1="9" x2="18" y2="9"/><line x1="7" y1="15" x2="17" y2="15"/></svg>
+            </span>
+            <span>Raccourcis</span>
           </button>
 
           <button type="button" class="prefs-nav-btn" data-pane="advanced" role="tab" aria-selected="false">
@@ -1750,6 +1779,19 @@
                   </span>
                   <label class="switch"><input type="checkbox" id="setting-https-only"><span class="slider"></span></label>
                 </div>
+
+                <div class="reglages-ligne reglages-ligne--empilee setting-item" id="shield-whitelist-section">
+                  <div class="reglages-ligne__haut">
+                    <span class="reglages-icone reglages-icone--ambre">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="9" y1="9" x2="15" y2="15"/><line x1="15" y1="9" x2="9" y2="15"/></svg>
+                    </span>
+                    <span class="reglages-ligne__texte">
+                      <strong>Sites en exception (Aero Shield)</strong>
+                      <small>Le bloqueur de pubs est désactivé sur ces domaines</small>
+                    </span>
+                  </div>
+                  <div class="shield-whitelist-list" id="shield-whitelist-list"></div>
+                </div>
               </div>
             </section>
 
@@ -2181,6 +2223,22 @@
           </div>
 
           <!-- ==================== 5. AVANCÉ ==================== -->
+          <!-- ==================== 6b. RACCOURCIS ==================== -->
+          <div class="prefs-pane" data-pane="shortcuts">
+            <header class="reglages-entete-page">
+              <h3>Raccourcis clavier</h3>
+              <p>Cliquez sur une combinaison pour la modifier · Échap annule · Retour réinitialise.</p>
+            </header>
+
+            <section class="reglages-section">
+              <div class="reglages-section__entete">
+                <h4 class="reglages-section__titre">Actions rapides</h4>
+                <button type="button" class="reglages-pilule-ajout" id="btn-reset-shortcuts">Tout réinitialiser</button>
+              </div>
+              <div class="reglages-groupe" id="shortcuts-list"></div>
+            </section>
+          </div>
+
           <div class="prefs-pane" data-pane="advanced">
             <header class="reglages-entete-page">
               <h3>Avancé</h3>
@@ -2374,6 +2432,50 @@
   <!-- ============================================ -->
   <!-- AERO CONFIRM DIALOG (replaces native confirm) -->
   <!-- ============================================ -->
+  <div class="modal-overlay" id="qr-modal">
+    <div class="qr-card" role="dialog" aria-modal="true" aria-label="Partager via QR Code">
+      <div class="qr-head">
+        <strong>Partager via QR Code</strong>
+        <button type="button" class="popover-close" id="qr-close-btn" aria-label="Fermer">&times;</button>
+      </div>
+      <div class="qr-canvas-wrap">
+        <canvas id="qr-canvas"></canvas>
+      </div>
+      <div class="qr-url-label" id="qr-url-label"></div>
+      <div class="qr-actions">
+        <button type="button" class="modal-btn secondary" id="qr-copy-btn">Copier le lien</button>
+        <button type="button" class="modal-btn primary" id="qr-download-btn">Télécharger PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="clear-data-modal">
+    <div class="aero-confirm-card clear-data-card" role="dialog" aria-modal="true" aria-label="Effacer les données de navigation">
+      <div class="aero-confirm-head">
+        <div class="aero-confirm-title">Effacer les données</div>
+      </div>
+      <div class="clear-data-section">
+        <span class="clear-data-label">Période (pour l’historique)</span>
+        <div class="clear-range-pills" id="clear-range-pills">
+          <button type="button" class="clear-range-pill is-active" data-clear-range="all">Tout</button>
+          <button type="button" class="clear-range-pill" data-clear-range="1h">1 h</button>
+          <button type="button" class="clear-range-pill" data-clear-range="24h">24 h</button>
+          <button type="button" class="clear-range-pill" data-clear-range="7d">7 j</button>
+        </div>
+      </div>
+      <div class="clear-data-checks">
+        <label class="clear-check-row"><input type="checkbox" id="clear-opt-cache" checked><span>Cache des pages et images</span></label>
+        <label class="clear-check-row"><input type="checkbox" id="clear-opt-cookies" checked><span>Cookies et stockage local des sites</span></label>
+        <label class="clear-check-row"><input type="checkbox" id="clear-opt-history" checked><span>Historique de navigation</span></label>
+        <label class="clear-check-row"><input type="checkbox" id="clear-opt-permissions"><span>Autorisations des sites (caméra, micro…)</span></label>
+      </div>
+      <div class="aero-confirm-actions">
+        <button type="button" class="modal-btn secondary" id="clear-data-cancel">Annuler</button>
+        <button type="button" class="modal-btn primary is-danger" id="clear-data-confirm">Effacer</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="aero-confirm-modal">
     <div class="aero-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="aero-confirm-title" aria-describedby="aero-confirm-message">
       <div class="aero-confirm-head">
@@ -2505,6 +2607,7 @@
   <script defer src="src/settings-ui.js"></script>
   <script defer src="src/passwords.js"></script>
   <script defer src="src/devtools.js"></script>
+  <script defer src="src/qr-code.js"></script>
   <script defer src="src/daily-features.js"></script>
   <script defer src="src/events.js"></script>
   <script defer src="src/renderer.js"></script>

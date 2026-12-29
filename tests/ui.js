@@ -144,6 +144,9 @@ app.whenReady().then(async () => {
   ipcMain.on('open-new-window', (_, payload) => { mockOpenNewWindowCalls.push(payload); });
   ipcMain.handle('search-suggestions', () => []);
   ipcMain.handle('export-bookmarks-html', () => ({ ok: true, filePath: 'C:\\Users\\test\\aero-favoris.html' }));
+  ipcMain.handle('detect-guest-language', () => ({ lang: 'en' }));
+  let mockFullCaptureCalls = 0;
+  ipcMain.handle('capture-full-page', () => { mockFullCaptureCalls++; return { ok: true, filePath: 'C:\\Users\\test\\capture.png', copied: true }; });
   const mockTranslateCalls = [];
   ipcMain.handle('translate-guest-page', (_, data) => {
     mockTranslateCalls.push(['page', data]);
@@ -3324,7 +3327,7 @@ app.whenReady().then(async () => {
   assert.deepEqual(pageCtxCheck, {
     shown: true,
     borderRadius: '13px',
-    actions: ['copy-image', 'download-image', 'open-image', 'copy-image-url', 'reader-mode', 'translate-page', 'print-page'],
+    actions: ['copy-image', 'download-image', 'open-image', 'copy-image-url', 'reader-mode', 'translate-page', 'print-page', 'capture-full-page'],
     copyImgLabel: 'Copier l’image',
     hasNavStrip: true,
     navDisabled: true
@@ -4445,6 +4448,95 @@ app.whenReady().then(async () => {
     dupExists: true,
     t2Closed: true
   });
+
+  // Features 1–7 smoke check
+  const sevenFeaturesCheck = await run(`(async () => {
+    const t = createNewTab('https://example.org/seven', false, state.activeSpace, 'Seven', false);
+    selectTab(t.id);
+    await new Promise(r => setTimeout(r, 60));
+    const origGetGuest = getActiveGuestInfo;
+    getActiveGuestInfo = () => ({ panel: 'left', tab: t, wv: null, guestId: 9090 });
+    try {
+      // 1. Shield whitelist
+      toggleSiteWhitelist('example.org', true);
+      const wlAdded = state.settings.adBlockWhitelist.includes('example.org') &&
+        document.querySelectorAll('#shield-whitelist-list .shield-whitelist-chip').length === 1;
+      toggleSiteWhitelist('example.org', false);
+      const wlRemoved = !state.settings.adBlockWhitelist.includes('example.org');
+
+      // 2. Selective clear data modal (1h history prune)
+      const origHist = [...state.history];
+      state.history = [
+        { title: 'Recent', url: 'https://recent.example/', timestamp: Date.now() },
+        { title: 'Old', url: 'https://old.example/', timestamp: Date.now() - 5 * 3600000 }
+      ];
+      document.getElementById('btn-clear-cache').click();
+      const clearModalOpen = document.getElementById('clear-data-modal').classList.contains('show');
+      document.getElementById('clear-opt-cache').checked = false;
+      document.getElementById('clear-opt-cookies').checked = false;
+      document.getElementById('clear-opt-history').checked = true;
+      document.querySelector('#clear-range-pills .clear-range-pill[data-clear-range="1h"]').click();
+      document.getElementById('clear-data-confirm').click();
+      await new Promise(r => setTimeout(r, 40));
+      const keptOldOnly = state.history.length === 1 && state.history[0].title === 'Old';
+      state.history = origHist;
+
+      // 3. Auto-translate site prefs
+      setTranslateSitePref('https://example.org/seven', 'always');
+      const alwaysSaved = state.settings.translateAlwaysHosts.includes('example.org');
+      setTranslateSitePref('https://example.org/seven', 'never');
+      const neverSaved = state.settings.translateNeverHosts.includes('example.org') &&
+        !state.settings.translateAlwaysHosts.includes('example.org');
+      setTranslateSitePref('https://example.org/seven', 'never');
+
+      // 4. Offline QR modal
+      openQrModalForActiveTab();
+      const qrOpen = document.getElementById('qr-modal').classList.contains('show');
+      const qrCanvasW = document.getElementById('qr-canvas').width;
+      closeQrModal();
+
+      // 5. Full-page capture button
+      openBoostPanel();
+      document.getElementById('boost-action-capture-full').click();
+      await new Promise(r => setTimeout(r, 60));
+
+      // 6. Shortcuts cheatsheet & custom remapping
+      renderShortcutsSettings();
+      const shortcutRows = document.querySelectorAll('#shortcuts-list .shortcut-row').length;
+      state.settings.customShortcuts = { 'translate-page': 'Ctrl+Alt+Y' };
+      renderShortcutsSettings();
+      const customShown = document.querySelector('[data-shortcut-action="translate-page"]')?.textContent === 'Ctrl+Alt+Y';
+      document.getElementById('btn-reset-shortcuts').click();
+      const customReset = Object.keys(state.settings.customShortcuts).length === 0;
+
+      // 7. Drag-and-drop overlay exists
+      const hasDropOverlay = Boolean(document.getElementById('aero-drop-overlay'));
+
+      closeTab(t.id);
+      return {
+        wlAdded, wlRemoved, clearModalOpen, keptOldOnly,
+        alwaysSaved, neverSaved, qrOpen, qrCanvasOk: qrCanvasW > 100,
+        shortcutRows, customShown, customReset, hasDropOverlay
+      };
+    } finally {
+      getActiveGuestInfo = origGetGuest;
+    }
+  })()`);
+  assert.deepEqual(sevenFeaturesCheck, {
+    wlAdded: true,
+    wlRemoved: true,
+    clearModalOpen: true,
+    keptOldOnly: true,
+    alwaysSaved: true,
+    neverSaved: true,
+    qrOpen: true,
+    qrCanvasOk: true,
+    shortcutRows: 14,
+    customShown: true,
+    customReset: true,
+    hasDropOverlay: true
+  });
+  assert.equal(mockFullCaptureCalls, 1);
 
   assert.deepEqual(errors,[]);
   console.log('Smoke tests passed');

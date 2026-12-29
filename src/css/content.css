@@ -539,6 +539,90 @@ html.theme-light .omnibox-translate-btn.is-active {
   color: #111113;
   background: rgba(0, 0, 0, 0.1);
 }
+.omnibox-translate-btn.has-suggestion {
+  position: relative;
+}
+.omnibox-translate-btn.has-suggestion::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--space-color);
+}
+.translate-site-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+.translate-site-row.hidden {
+  display: none;
+}
+.translate-site-pill {
+  flex: 1 1 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--popup-pill);
+  color: var(--popup-text-muted);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background .12s ease, color .12s ease;
+}
+.translate-site-pill:hover {
+  background: var(--popup-hover);
+  color: var(--popup-text);
+}
+.translate-site-pill.is-active {
+  background: color-mix(in srgb, var(--space-color) 24%, transparent);
+  color: var(--popup-text);
+}
+
+/* External Drag & Drop Overlay */
+.aero-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 9, 11, 0.56);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+.aero-drop-overlay.hidden {
+  display: none;
+}
+html.theme-light .aero-drop-overlay {
+  background: rgba(250, 250, 252, 0.62);
+}
+.aero-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 36px;
+  border-radius: 18px;
+  background: var(--popup-bg);
+  color: var(--popup-text);
+  box-shadow: var(--popup-shadow);
+  font-family: var(--font);
+  text-align: center;
+}
+.aero-drop-card strong {
+  font-size: 15px;
+  font-weight: 700;
+}
+.aero-drop-card span {
+  font-size: 12px;
+  color: var(--popup-text-muted);
+}
 .find-ai-answer {
   font-size: 12px;
   line-height: 1.45;

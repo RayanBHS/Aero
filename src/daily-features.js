@@ -407,9 +407,29 @@ function syncTranslateBarForActiveTab() {
 
   const { tab, st } = getActiveTabTranslateState();
   if (omniboxBtn) {
-    const showIcon = Boolean(tab && st && st.mode === 'page' && (st.translatedCount > 0 || st.showingTranslated || st.busy));
+    const hasSug = Boolean(tab && st && st.suggestedLang && !st.showingTranslated && !st.busy);
+    const showIcon = Boolean(tab && st && (hasSug || (st.mode === 'page' && (st.translatedCount > 0 || st.showingTranslated || st.busy))));
     omniboxBtn.classList.toggle('hidden', !showIcon);
     omniboxBtn.classList.toggle('is-active', Boolean(st && st.showingTranslated && !st.busy));
+    omniboxBtn.classList.toggle('has-suggestion', hasSug);
+    omniboxBtn.title = hasSug
+      ? `Traduire cette page (${getTranslateLangLabel(st.suggestedLang)} détecté)`
+      : 'Traduction de la page';
+  }
+
+  const siteRow = document.getElementById('translate-site-row');
+  const alwaysBtn = document.getElementById('translate-always-site-btn');
+  const neverBtn = document.getElementById('translate-never-site-btn');
+  const pageHost = tab ? normalizeDailyHost(tab.url) : '';
+  if (siteRow) {
+    const showSiteRow = Boolean(tab && st && st.mode === 'page' && pageHost && !tab.private);
+    siteRow.classList.toggle('hidden', !showSiteRow);
+    if (showSiteRow && alwaysBtn && neverBtn) {
+      const alwaysList = Array.isArray(state.settings.translateAlwaysHosts) ? state.settings.translateAlwaysHosts : [];
+      const neverList = Array.isArray(state.settings.translateNeverHosts) ? state.settings.translateNeverHosts : [];
+      alwaysBtn.classList.toggle('is-active', alwaysList.includes(pageHost));
+      neverBtn.classList.toggle('is-active', neverList.includes(pageHost));
+    }
   }
 
   if (!bar) return;
@@ -686,6 +706,289 @@ async function refreshShieldSiteInfo() {
       }
     };
   }
+  const wlToggle = document.getElementById('shield-site-whitelist-toggle');
+  if (wlToggle) {
+    wlToggle.checked = !isSiteWhitelisted(info.host);
+    wlToggle.onchange = () => {
+      toggleSiteWhitelist(info.host, !wlToggle.checked);
+      if (wv) { try { wv.reload(); } catch {} }
+    };
+  }
+}
+
+// =============================================
+// 4b. WHITELIST, AUTO-TRANSLATE, QR, FULL-PAGE CAPTURE & SHORTCUTS
+// =============================================
+let recordingShortcutActionId = null;
+
+function normalizeDailyHost(raw) {
+  let h = String(raw || '').trim().toLowerCase();
+  try {
+    if (/^https?:\/\//i.test(h)) h = new URL(h).hostname.toLowerCase();
+  } catch {}
+  return h.replace(/^www\./, '').replace(/\.+$/, '');
+}
+
+function isSiteWhitelisted(rawHost) {
+  const host = normalizeDailyHost(rawHost);
+  if (!host) return false;
+  const list = Array.isArray(state.settings.adBlockWhitelist) ? state.settings.adBlockWhitelist : [];
+  return list.some(entry => {
+    const e = normalizeDailyHost(entry);
+    return e && (host === e || host.endsWith('.' + e));
+  });
+}
+
+function toggleSiteWhitelist(rawHost, whitelisted) {
+  const host = normalizeDailyHost(rawHost);
+  if (!host || !/^[a-z0-9.-]+$/i.test(host)) return;
+  const list = Array.isArray(state.settings.adBlockWhitelist)
+    ? state.settings.adBlockWhitelist.map(normalizeDailyHost).filter(Boolean)
+    : [];
+  const next = whitelisted
+    ? (list.includes(host) ? list : [...list, host].slice(-200))
+    : list.filter(h => h !== host);
+  state.settings.adBlockWhitelist = next;
+  if (typeof saveSettings === 'function') saveSettings();
+  renderShieldWhitelistSettings();
+  if (typeof showToast === 'function') {
+    showToast(whitelisted ? `Aero Shield désactivé sur ${host}` : `Aero Shield réactivé sur ${host}`);
+  }
+}
+
+function renderShieldWhitelistSettings() {
+  const container = document.getElementById('shield-whitelist-list');
+  if (!container) return;
+  container.innerHTML = '';
+  const list = Array.isArray(state.settings.adBlockWhitelist) ? state.settings.adBlockWhitelist : [];
+  if (!list.length) {
+    const empty = document.createElement('span');
+    empty.className = 'shield-whitelist-empty';
+    empty.textContent = 'Aucun site en exception.';
+    container.appendChild(empty);
+    return;
+  }
+  for (const host of list) {
+    const chip = document.createElement('span');
+    chip.className = 'shield-whitelist-chip';
+    const txt = document.createElement('span');
+    txt.textContent = host;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = '×';
+    btn.title = `Retirer ${host}`;
+    btn.setAttribute('aria-label', `Retirer ${host}`);
+    btn.addEventListener('click', () => toggleSiteWhitelist(host, false));
+    chip.append(txt, btn);
+    container.appendChild(chip);
+  }
+}
+
+function setTranslateSitePref(rawHost, mode) {
+  const host = normalizeDailyHost(rawHost);
+  if (!host || !/^[a-z0-9.-]+$/i.test(host)) return;
+  const always = new Set(Array.isArray(state.settings.translateAlwaysHosts) ? state.settings.translateAlwaysHosts : []);
+  const never = new Set(Array.isArray(state.settings.translateNeverHosts) ? state.settings.translateNeverHosts : []);
+  if (mode === 'always') {
+    if (always.has(host)) { always.delete(host); if (typeof showToast === 'function') showToast(`Traduction auto retirée pour ${host}`); }
+    else { always.add(host); never.delete(host); if (typeof showToast === 'function') showToast(`${host} sera toujours traduit`); }
+  } else if (mode === 'never') {
+    if (never.has(host)) { never.delete(host); if (typeof showToast === 'function') showToast(`Suggestions réactivées pour ${host}`); }
+    else { never.add(host); always.delete(host); if (typeof showToast === 'function') showToast(`${host} ne sera plus traduit automatiquement`); }
+  }
+  state.settings.translateAlwaysHosts = [...always].slice(-200);
+  state.settings.translateNeverHosts = [...never].slice(-200);
+  if (typeof saveSettings === 'function') saveSettings();
+  syncTranslateBarForActiveTab();
+}
+
+async function checkAutoTranslateForTab(tab, wv) {
+  if (!tab || !wv || !/^https?:\/\//i.test(tab.url || '')) return;
+  if (state.settings.translateAutoDetectEnabled === false) return;
+  const host = normalizeDailyHost(tab.url);
+  if (!host) return;
+  let guestId = null;
+  try { guestId = wv.getWebContentsId(); } catch {}
+  if (!guestId) return;
+
+  const alwaysList = Array.isArray(state.settings.translateAlwaysHosts) ? state.settings.translateAlwaysHosts : [];
+  const neverList = Array.isArray(state.settings.translateNeverHosts) ? state.settings.translateNeverHosts : [];
+  if (!tab.private && neverList.includes(host)) return;
+  if (!tab.private && alwaysList.includes(host)) {
+    const prevActive = state.activeTabId[getFocusedPanel()];
+    if (prevActive === tab.id) {
+      translateCurrentPage(null, guestId);
+    }
+    return;
+  }
+
+  const res = await window.api?.invoke?.('detect-guest-language', guestId).catch(() => null);
+  const detected = String(res?.lang || '').trim();
+  if (!detected) return;
+  const detBase = detected.split('-')[0].toLowerCase();
+  const prefBase = getPreferredTranslateLang().split('-')[0].toLowerCase();
+  if (detBase && detBase !== prefBase) {
+    const prev = tabTranslateState.get(tab.id) || {};
+    if (!prev.showingTranslated) {
+      tabTranslateState.set(tab.id, { ...prev, suggestedLang: detected, guestId });
+      if (state.activeTabId[getFocusedPanel()] === tab.id) syncTranslateBarForActiveTab();
+    }
+  }
+}
+
+function openQrModalForActiveTab() {
+  const { tab } = getActiveGuestInfo();
+  const modal = document.getElementById('qr-modal');
+  const canvas = document.getElementById('qr-canvas');
+  const label = document.getElementById('qr-url-label');
+  if (!tab || !/^https?:\/\//i.test(tab.url || '')) {
+    if (typeof showToast === 'function') showToast('Ouvrez un site web pour générer un QR Code');
+    return;
+  }
+  if (!modal || !canvas || !window.AeroQrCode?.renderQrToCanvas) return;
+  const ok = window.AeroQrCode.renderQrToCanvas(canvas, tab.url, { scale: 6, margin: 4 });
+  if (!ok) {
+    if (typeof showToast === 'function') showToast('URL trop longue pour un QR Code compact');
+    return;
+  }
+  if (label) {
+    label.textContent = tab.url;
+    label.title = tab.url;
+  }
+  modal.dataset.url = tab.url;
+  modal.classList.add('show');
+}
+
+function closeQrModal() {
+  document.getElementById('qr-modal')?.classList.remove('show');
+}
+
+async function captureFullActivePage(explicitGuestId = null) {
+  const { tab, guestId } = getActiveGuestInfo();
+  const targetId = Number.isSafeInteger(explicitGuestId) ? explicitGuestId : guestId;
+  if (!tab || !/^https?:\/\//i.test(tab.url || '') || !targetId) {
+    if (typeof showToast === 'function') showToast('Aucune page web à capturer');
+    return;
+  }
+  if (typeof showToast === 'function') showToast('Capture complète en cours…');
+  const res = await window.api.invoke('capture-full-page', targetId).catch(() => ({ ok: false }));
+  if (res?.ok && !res.canceled) {
+    if (typeof showToast === 'function') showToast('Capture complète enregistrée et copiée');
+  } else if (res?.ok && res.canceled) {
+    if (typeof showToast === 'function') showToast('Capture copiée dans le presse-papiers');
+  } else if (typeof showToast === 'function') {
+    showToast(res?.error || 'Impossible de capturer la page');
+  }
+}
+
+const AERO_SHORTCUT_DEFS = [
+  { id: 'command-bar', label: 'Barre de commandes / Recherche', defaultCombo: 'Ctrl+L' },
+  { id: 'new-tab', label: 'Nouvel onglet', defaultCombo: 'Ctrl+T' },
+  { id: 'close-tab', label: 'Fermer l’onglet actif', defaultCombo: 'Ctrl+W' },
+  { id: 'restore-tab', label: 'Rouvrir l’onglet fermé', defaultCombo: 'Ctrl+Shift+T' },
+  { id: 'private-tab', label: 'Nouvel onglet privé', defaultCombo: 'Ctrl+Shift+N' },
+  { id: 'toggle-sidebar', label: 'Afficher / masquer la barre latérale', defaultCombo: 'Ctrl+S' },
+  { id: 'find', label: 'Rechercher dans la page', defaultCombo: 'Ctrl+F' },
+  { id: 'reload', label: 'Actualiser la page', defaultCombo: 'Ctrl+R' },
+  { id: 'history', label: 'Historique', defaultCombo: 'Ctrl+H' },
+  { id: 'downloads', label: 'Téléchargements', defaultCombo: 'Ctrl+J' },
+  { id: 'print', label: 'Imprimer / PDF', defaultCombo: 'Ctrl+P' },
+  { id: 'capture', label: 'Capturer une zone vers Easel', defaultCombo: 'Ctrl+Shift+S' },
+  { id: 'ai-sidebar', label: 'Ouvrir Aero IA', defaultCombo: 'Ctrl+Shift+A' },
+  { id: 'translate-page', label: 'Traduire la page', defaultCombo: 'Ctrl+Alt+T' }
+];
+
+function getEffectiveShortcut(actionId) {
+  const custom = state.settings.customShortcuts?.[actionId];
+  if (typeof custom === 'string' && custom.trim()) return custom.trim();
+  return AERO_SHORTCUT_DEFS.find(d => d.id === actionId)?.defaultCombo || '';
+}
+
+function formatKeyEventCombo(e) {
+  if (!e || ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return '';
+  const parts = [];
+  if (e.ctrlKey) parts.push('Ctrl');
+  if (e.shiftKey) parts.push('Shift');
+  if (e.altKey) parts.push('Alt');
+  if (e.metaKey) parts.push('Meta');
+  if (!parts.length && !/^F\d{1,2}$/.test(e.key)) return '';
+  const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  parts.push(k);
+  return parts.join('+');
+}
+
+function isRecordingCustomShortcut() {
+  return Boolean(recordingShortcutActionId);
+}
+
+function runShortcutAction(actionId) {
+  switch (actionId) {
+    case 'command-bar': if (typeof openCommandBar === 'function') openCommandBar(true); break;
+    case 'new-tab': if (typeof openCommandBar === 'function') openCommandBar(false); break;
+    case 'close-tab': {
+      const id = state.activeTabId[getFocusedPanel()];
+      if (id && typeof closeTab === 'function') closeTab(id);
+      break;
+    }
+    case 'restore-tab': if (typeof restoreClosedTab === 'function') restoreClosedTab(); break;
+    case 'private-tab': {
+      const t = createNewTab('https://www.google.com', false, state.activeSpace, 'Onglet privé', false, { private: true });
+      selectTab(t.id);
+      break;
+    }
+    case 'toggle-sidebar': if (typeof toggleSidebar === 'function') toggleSidebar(); break;
+    case 'find': if (typeof openFindBar === 'function') openFindBar(); break;
+    case 'reload': {
+      const wv = getActiveWebview();
+      if (wv) { try { wv.reload(); } catch {} }
+      break;
+    }
+    case 'history': if (typeof renderHistoryPanel === 'function') renderHistoryPanel(); if (typeof togglePopover === 'function') togglePopover('history-panel', 'left'); break;
+    case 'downloads': if (typeof renderDownloadsPanel === 'function') renderDownloadsPanel(); if (typeof togglePopover === 'function') togglePopover('downloads-panel', 'left'); break;
+    case 'print': printActiveGuestPage(); break;
+    case 'capture': if (typeof startRegionCapture === 'function') startRegionCapture(); break;
+    case 'ai-sidebar': if (typeof toggleAiSidebar === 'function') toggleAiSidebar(); break;
+    case 'translate-page': translateCurrentPage(); break;
+  }
+}
+
+function matchShellCustomShortcut(e) {
+  const custom = state.settings.customShortcuts;
+  if (!custom || !Object.keys(custom).length) return '';
+  const combo = formatKeyEventCombo(e);
+  if (!combo) return '';
+  const norm = combo.toLowerCase();
+  for (const [actionId, mapped] of Object.entries(custom)) {
+    if (String(mapped || '').toLowerCase() === norm) return actionId;
+  }
+  return '';
+}
+
+function renderShortcutsSettings() {
+  const list = document.getElementById('shortcuts-list');
+  if (!list) return;
+  list.innerHTML = '';
+  const custom = state.settings.customShortcuts || {};
+  for (const def of AERO_SHORTCUT_DEFS) {
+    const row = document.createElement('div');
+    row.className = 'shortcut-row';
+    const lbl = document.createElement('span');
+    lbl.className = 'shortcut-label';
+    lbl.textContent = def.label;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const isRec = recordingShortcutActionId === def.id;
+    const hasCustom = Boolean(custom[def.id]);
+    btn.className = `shortcut-keycap${isRec ? ' is-recording' : ''}${hasCustom ? ' is-custom' : ''}`;
+    btn.dataset.shortcutAction = def.id;
+    btn.textContent = isRec ? 'Appuyez…' : getEffectiveShortcut(def.id);
+    btn.addEventListener('click', () => {
+      recordingShortcutActionId = (recordingShortcutActionId === def.id) ? null : def.id;
+      renderShortcutsSettings();
+    });
+    row.append(lbl, btn);
+    list.appendChild(row);
+  }
 }
 
 // =============================================
@@ -856,9 +1159,81 @@ function initDailyFeatures() {
     e.stopPropagation();
     const { tab, st } = getActiveTabTranslateState();
     if (!tab || !st) return;
+    if (st.suggestedLang && !st.showingTranslated && !st.busy && !st.barOpen) {
+      translateCurrentPage(null, st.guestId);
+      return;
+    }
     tabTranslateState.set(tab.id, { ...st, barOpen: !st.barOpen });
     syncTranslateBarForActiveTab();
   });
+  document.getElementById('translate-always-site-btn')?.addEventListener('click', () => {
+    const { tab } = getActiveGuestInfo();
+    if (tab && !tab.private) setTranslateSitePref(tab.url, 'always');
+  });
+  document.getElementById('translate-never-site-btn')?.addEventListener('click', () => {
+    const { tab } = getActiveGuestInfo();
+    if (tab && !tab.private) setTranslateSitePref(tab.url, 'never');
+  });
+
+  // QR Code modal controls
+  const qrModal = document.getElementById('qr-modal');
+  document.getElementById('qr-close-btn')?.addEventListener('click', closeQrModal);
+  qrModal?.addEventListener('click', e => { if (e.target === qrModal) closeQrModal(); });
+  document.getElementById('qr-copy-btn')?.addEventListener('click', () => {
+    const url = qrModal?.dataset.url || '';
+    if (!url) return;
+    window.api?.invoke?.('page-context-command', { action: 'copy-text', text: url }).catch(() => {});
+    if (typeof showToast === 'function') showToast('Lien copié');
+  });
+  document.getElementById('qr-download-btn')?.addEventListener('click', () => {
+    const canvas = document.getElementById('qr-canvas');
+    if (!canvas) return;
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `aero-qr-${Date.now()}.png`;
+    a.click();
+    if (typeof showToast === 'function') showToast('QR Code téléchargé');
+  });
+
+  // Shortcut recording handler & reset button
+  document.getElementById('btn-reset-shortcuts')?.addEventListener('click', () => {
+    state.settings.customShortcuts = {};
+    recordingShortcutActionId = null;
+    if (typeof saveSettings === 'function') saveSettings();
+    renderShortcutsSettings();
+    if (typeof showToast === 'function') showToast('Raccourcis réinitialisés');
+  });
+  window.addEventListener('keydown', e => {
+    if (!recordingShortcutActionId) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      recordingShortcutActionId = null;
+      renderShortcutsSettings();
+      return;
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      const next = { ...(state.settings.customShortcuts || {}) };
+      delete next[recordingShortcutActionId];
+      state.settings.customShortcuts = next;
+      recordingShortcutActionId = null;
+      if (typeof saveSettings === 'function') saveSettings();
+      renderShortcutsSettings();
+      return;
+    }
+    const combo = formatKeyEventCombo(e);
+    if (!combo) return;
+    state.settings.customShortcuts = {
+      ...(state.settings.customShortcuts || {}),
+      [recordingShortcutActionId]: combo
+    };
+    recordingShortcutActionId = null;
+    if (typeof saveSettings === 'function') saveSettings();
+    renderShortcutsSettings();
+    if (typeof showToast === 'function') showToast(`Raccourci enregistré : ${combo}`);
+  }, true);
+  renderShieldWhitelistSettings();
+  renderShortcutsSettings();
   document.getElementById('translate-lang-select')?.addEventListener('change', e => {
     const lang = e.target.value;
     if (!TRANSLATE_LANG_NAMES[lang]) return;

@@ -74,6 +74,8 @@ const COMMAND_BAR_ACTIONS = [
   { type: 'action', title: 'Nouvelle Note Aero', action: 'new-note' },
   { type: 'action', title: 'Nouvel Easel (Tableau blanc)', action: 'new-easel' },
   { type: 'action', title: 'Capturer une zone (Ctrl+Maj+S)', action: 'capture' },
+  { type: 'action', title: 'Capturer toute la page (PNG)', action: 'capture-full-page' },
+  { type: 'action', title: 'Partager par QR Code', action: 'share-qr' },
   { type: 'action', title: 'Ouvrir Aero IA (Ctrl+Maj+A)', action: 'open-ai' },
   { type: 'action', title: 'Résumer cette page avec Aero IA', action: 'ai-summarize' },
   { type: 'action', title: 'Configurer Aero IA (Clé API)', action: 'ai-settings' },
@@ -402,6 +404,8 @@ function execSuggestion(item) {
     else if (item.action === 'new-note') { createStudioItem('note'); openStudio('note'); }
     else if (item.action === 'new-easel') { createStudioItem('easel'); openStudio('easel'); }
     else if (item.action === 'capture') { startRegionCapture(); }
+    else if (item.action === 'capture-full-page') { if (typeof captureFullActivePage === 'function') captureFullActivePage(); }
+    else if (item.action === 'share-qr') { if (typeof openQrModalForActiveTab === 'function') openQrModalForActiveTab(); }
     else if (item.action === 'open-ai') { if (typeof openAiSidebar === 'function') openAiSidebar(); }
     else if (item.action === 'ai-summarize') { if (typeof runAiActionOnPage === 'function') runAiActionOnPage('summarize'); }
     else if (item.action === 'ai-settings') { if (typeof openSettingsModal === 'function') openSettingsModal('ai'); }

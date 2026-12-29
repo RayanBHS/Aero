@@ -332,6 +332,14 @@ function setupBoostPanel() {
     window.api?.invoke?.('page-context-command', { action: 'copy-text', text: tab.url }).catch(() => {});
     if (typeof showToast === 'function') showToast('Lien copié');
   });
+  document.getElementById('boost-action-qr')?.addEventListener('click', () => {
+    closeBoostPanel();
+    if (typeof openQrModalForActiveTab === 'function') openQrModalForActiveTab();
+  });
+  document.getElementById('boost-action-capture-full')?.addEventListener('click', () => {
+    closeBoostPanel();
+    if (typeof captureFullActivePage === 'function') captureFullActivePage();
+  });
 
   document.querySelectorAll('#boost-panel .boost-font-pill[data-font]').forEach(btn => {
     btn.addEventListener('click', () => {
