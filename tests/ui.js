@@ -950,13 +950,15 @@ app.whenReady().then(async () => {
     search.value = 'nonexistent-xyz';
     search.dispatchEvent(new Event('input'));
     const filteredEmpty = document.querySelectorAll('#passwords-list .pwd-item').length;
+    const pwdListStyle = getComputedStyle(document.getElementById('passwords-list'));
+    const noInnerClip = pwdListStyle.maxHeight === 'none' && pwdListStyle.overflowY === 'visible';
     search.value = '';
     search.dispatchEvent(new Event('input'));
 
     return {
       noSidebarKeyBtn, confinedInFrame, settingsSiteBlur, cmdNoBlur,
       clearsSidebar, clearsWindowControls, soberRadii, passwordsPaneActive,
-      genLenOk: genLen >= 16, countAfterAdd, maskedInitially, revealedOk, filteredMatch, filteredEmpty
+      genLenOk: genLen >= 16, countAfterAdd, maskedInitially, revealedOk, filteredMatch, filteredEmpty, noInnerClip
     };
   })()`);
   if (process.env.AERO_PASSWORDS_PREVIEW) {
@@ -997,7 +999,8 @@ app.whenReady().then(async () => {
     maskedInitially: true,
     revealedOk: true,
     filteredMatch: 1,
-    filteredEmpty: 0
+    filteredEmpty: 0,
+    noInnerClip: true
   });
 
   // Windows Hello / Windows Security vault lock, deny, unlock, reveal & re-lock

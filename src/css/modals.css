@@ -3919,16 +3919,17 @@ html.theme-light .easel-card-link {
 .pwd-vault-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: 0;
+  padding: 0;
 }
 .pwd-search-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.06);
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.07);
   color: rgba(255, 255, 255, 0.56);
 }
 .pwd-search-input {
@@ -3946,7 +3947,8 @@ html.theme-light .easel-card-link {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
+  margin: 12px 16px;
+  padding: 13px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
 }
@@ -4012,15 +4014,13 @@ html.theme-light .easel-card-link {
 .pwd-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 320px;
-  overflow-y: auto;
-  padding-right: 2px;
+  gap: 0;
+  max-height: none;
+  overflow: visible;
+  padding-right: 0;
 }
-.pwd-list::-webkit-scrollbar { width: 2px; }
-.pwd-list::-webkit-scrollbar-thumb { background: rgba(var(--space-color-rgb), 0.65); border-radius: 999px; }
 .pwd-empty {
-  padding: 26px 14px;
+  padding: 26px 16px;
   text-align: center;
   font-size: 0.84rem;
   color: rgba(255, 255, 255, 0.48);
@@ -4028,39 +4028,66 @@ html.theme-light .easel-card-link {
 .pwd-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.055);
-  transition: background .12s;
+  gap: 13px;
+  padding: 12px 16px;
+  border-radius: 0;
+  background: transparent;
+  transition: background .12s ease;
 }
-.pwd-item:hover { background: rgba(255, 255, 255, 0.09); }
+.pwd-item + .pwd-item {
+  box-shadow: inset 63px 1px 0 -62px rgba(255, 255, 255, 0.07);
+}
+.pwd-item:hover { background: rgba(255, 255, 255, 0.055); }
 .pwd-avatar {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
-  background: rgba(var(--space-color-rgb), 0.28);
-  color: #ffffff;
-  font-size: 0.9rem;
-  font-weight: 800;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.085);
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 0.88rem;
+  font-weight: 700;
   display: grid;
   place-items: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+.pwd-avatar img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  border-radius: 4px;
+  display: block;
+}
+.pwd-avatar-letter {
+  line-height: 1;
 }
 .pwd-meta {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 .pwd-host {
   font-size: 0.88rem;
-  font-weight: 720;
+  font-weight: 700;
   color: #ffffff;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.25;
+}
+.pwd-subrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.77rem;
+  line-height: 1.25;
+}
+.pwd-subsep {
+  color: rgba(255, 255, 255, 0.28);
+  flex-shrink: 0;
 }
 .pwd-user,
 .pwd-note {
@@ -4071,43 +4098,98 @@ html.theme-light .easel-card-link {
   white-space: nowrap;
 }
 .pwd-secret {
-  font-size: 0.77rem;
+  font-size: 0.76rem;
   font-family: var(--font);
-  color: rgba(255, 255, 255, 0.46);
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.45);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 1;
+  min-width: 0;
 }
 .pwd-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex-shrink: 0;
 }
 .pwd-action-btn {
-  height: 26px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 10px;
   border: none;
-  border-radius: 7px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.11);
   color: #ffffff;
   font-family: inherit;
-  font-size: 0.72rem;
-  font-weight: 680;
+  font-size: 0.73rem;
+  font-weight: 660;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: background .12s, color .12s;
 }
 .pwd-action-btn:hover { background: rgba(255, 255, 255, 0.2); }
-.pwd-action-btn.is-danger {
-  width: 26px;
+.pwd-action-btn--icon {
+  width: 28px;
   padding: 0;
-  font-size: 14px;
-  color: #ff8078;
-  background: rgba(255, 69, 58, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.74);
+}
+.pwd-action-btn--icon:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+.pwd-action-btn--icon.is-active {
+  background: rgba(var(--space-color-rgb), 0.24);
+  color: #ffffff;
+}
+.pwd-action-btn.is-danger {
+  width: 28px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.62);
 }
 .pwd-action-btn.is-danger:hover {
-  background: rgba(255, 69, 58, 0.28);
-  color: #ffaba6;
+  background: rgba(255, 69, 58, 0.22);
+  color: #ff8a82;
+}
+html.theme-light .pwd-search-row {
+  box-shadow: inset 0 -1px 0 rgba(17, 17, 19, 0.08);
+  color: rgba(17, 17, 19, 0.56);
+}
+html.theme-light .pwd-search-input { color: #111113; }
+html.theme-light .pwd-search-input::placeholder { color: rgba(17, 17, 19, 0.42); }
+html.theme-light .pwd-item + .pwd-item {
+  box-shadow: inset 63px 1px 0 -62px rgba(17, 17, 19, 0.08);
+}
+html.theme-light .pwd-item:hover { background: rgba(17, 17, 19, 0.04); }
+html.theme-light .pwd-avatar {
+  background: rgba(17, 17, 19, 0.07);
+  color: rgba(17, 17, 19, 0.8);
+}
+html.theme-light .pwd-host { color: #111113; }
+html.theme-light .pwd-user,
+html.theme-light .pwd-note { color: rgba(17, 17, 19, 0.62); }
+html.theme-light .pwd-secret { color: rgba(17, 17, 19, 0.48); }
+html.theme-light .pwd-subsep { color: rgba(17, 17, 19, 0.24); }
+html.theme-light .pwd-action-btn {
+  background: rgba(17, 17, 19, 0.08);
+  color: #111113;
+}
+html.theme-light .pwd-action-btn--icon,
+html.theme-light .pwd-action-btn.is-danger {
+  background: rgba(17, 17, 19, 0.055);
+  color: rgba(17, 17, 19, 0.68);
+}
+html.theme-light .pwd-action-btn--icon:hover {
+  background: rgba(17, 17, 19, 0.12);
+  color: #111113;
+}
+html.theme-light .pwd-action-btn.is-danger:hover {
+  background: rgba(255, 69, 58, 0.14);
+  color: #d92d20;
 }
 
 /* Floating Save / Autofill Prompt inside #webview-frame */

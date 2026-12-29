@@ -335,6 +335,14 @@ function renderPasswordsList() {
     return;
   }
 
+  const PWD_ICONS = {
+    eye: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+    eyeOff: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>',
+    copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    edit: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+    trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>'
+  };
+
   for (const entry of entries) {
     const row = document.createElement('div');
     row.className = 'pwd-item';
@@ -342,7 +350,17 @@ function renderPasswordsList() {
 
     const avatar = document.createElement('div');
     avatar.className = 'pwd-avatar';
-    avatar.textContent = (entry.host || '?').charAt(0).toUpperCase();
+    const rawChar = (entry.host || '?').charAt(0).toUpperCase();
+    const safeChar = /[A-Z0-9]/.test(rawChar) ? rawChar : '?';
+    const targetUrl = entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : (entry.host ? `https://${entry.host}` : '');
+    if (targetUrl && typeof renderSiteFaviconInto === 'function') {
+      renderSiteFaviconInto(avatar, targetUrl, { fallbackHtml: `<span class="pwd-avatar-letter">${safeChar}</span>` });
+    } else {
+      const letter = document.createElement('span');
+      letter.className = 'pwd-avatar-letter';
+      letter.textContent = safeChar;
+      avatar.appendChild(letter);
+    }
     row.appendChild(avatar);
 
     const meta = document.createElement('div');
@@ -352,17 +370,25 @@ function renderPasswordsList() {
     hostEl.textContent = entry.host;
     meta.appendChild(hostEl);
 
-    const userEl = document.createElement('div');
+    const subRow = document.createElement('div');
+    subRow.className = 'pwd-subrow';
+    const userEl = document.createElement('span');
     userEl.className = 'pwd-user';
     userEl.textContent = entry.username || 'Sans identifiant';
-    meta.appendChild(userEl);
+    subRow.appendChild(userEl);
 
-    const passPreview = document.createElement('div');
+    const sepEl = document.createElement('span');
+    sepEl.className = 'pwd-subsep';
+    sepEl.textContent = '·';
+    subRow.appendChild(sepEl);
+
+    const passPreview = document.createElement('span');
     passPreview.className = 'pwd-secret';
     const revealed = revealedPasswordIds.has(entry.id);
     const knownSecret = revealedSecrets.get(entry.id) ?? entry.password;
-    passPreview.textContent = (revealed && knownSecret) ? knownSecret : '••••••••••••';
-    meta.appendChild(passPreview);
+    passPreview.textContent = (revealed && knownSecret) ? knownSecret : '••••••••';
+    subRow.appendChild(passPreview);
+    meta.appendChild(subRow);
 
     if (entry.note) {
       const noteEl = document.createElement('div');
@@ -375,12 +401,14 @@ function renderPasswordsList() {
     const actions = document.createElement('div');
     actions.className = 'pwd-actions';
 
-    const makeBtn = (label, title, onClick, cls = '') => {
+    const makeBtn = (content, title, onClick, { cls = '', isHtml = false } = {}) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = `pwd-action-btn${cls ? ' ' + cls : ''}`;
-      b.textContent = label;
+      if (isHtml) b.innerHTML = content;
+      else b.textContent = content;
       b.title = title;
+      b.setAttribute('aria-label', title);
       b.addEventListener('click', e => {
         e.stopPropagation();
         onClick();
@@ -392,74 +420,94 @@ function renderPasswordsList() {
       const res = await fillPasswordInActiveTab(entry.id);
       if (res?.ok) closePasswordsModal();
     }));
-    actions.appendChild(makeBtn(revealed ? 'Masquer' : 'Voir', revealed ? 'Masquer le mot de passe' : 'Afficher le mot de passe', async () => {
-      if (revealedPasswordIds.has(entry.id)) {
-        revealedPasswordIds.delete(entry.id);
-        renderPasswordsList();
-        return;
-      }
-      if (isEntrySecretAccessibleSync(entry)) {
-        revealedPasswordIds.add(entry.id);
-        renderPasswordsList();
-        return;
-      }
-      const res = await getEntrySecret(entry, `Afficher le mot de passe pour ${entry.host}`);
-      if (res.ok) {
-        revealedPasswordIds.add(entry.id);
-        renderPasswordsList();
-      }
-    }));
-    actions.appendChild(makeBtn('Copier', 'Copier le mot de passe', async () => {
-      const res = await getEntrySecret(entry, `Copier le mot de passe pour ${entry.host}`);
-      if (!res.ok) return;
-      try {
-        await navigator.clipboard.writeText(res.password);
-        showToast('Mot de passe copié');
-      } catch {
-        showToast('Copie impossible');
-      }
-    }));
-    actions.appendChild(makeBtn('Éditer', 'Modifier cet identifiant', async () => {
-      const res = await getEntrySecret(entry, `Modifier le mot de passe pour ${entry.host}`);
-      if (!res.ok) return;
-      showPasswordEditor({ ...entry, password: res.password, locked: false });
-    }));
-    actions.appendChild(makeBtn('×', 'Supprimer', async () => {
-      if (isWinHelloProtectionActive() && !winHelloStatus.unlocked) {
-        try {
-          const auth = await window.api.invoke('unlock-password-vault', `Supprimer le mot de passe pour ${entry.host}`);
-          if (!auth?.ok) {
-            showToast(auth?.status === 'Canceled' ? 'Vérification Windows annulée' : 'Échec de la vérification Windows');
-            return;
-          }
-          winHelloStatus.unlocked = true;
-          winHelloStatus.unlockedUntil = Number(auth.unlockedUntil) || 0;
-          if (Array.isArray(auth.list)) state.passwords = auth.list;
-          refreshWinHelloUI();
-        } catch {
-          showToast('Vérification Windows impossible');
+    actions.appendChild(makeBtn(
+      revealed ? PWD_ICONS.eyeOff : PWD_ICONS.eye,
+      revealed ? 'Masquer le mot de passe' : 'Afficher le mot de passe',
+      async () => {
+        if (revealedPasswordIds.has(entry.id)) {
+          revealedPasswordIds.delete(entry.id);
+          renderPasswordsList();
           return;
         }
-      }
-      const okConfirm = await showAeroConfirm({
-        title: 'Supprimer ce mot de passe ?',
-        message: `L’identifiant enregistré pour ${entry.host} sera définitivement supprimé.`,
-        confirmLabel: 'Supprimer',
-        danger: true
-      });
-      if (!okConfirm) return;
-      try {
-        const res = await window.api.invoke('delete-password', entry.id);
-        state.passwords = Array.isArray(res?.list) ? res.list : state.passwords.filter(p => p.id !== entry.id);
-        revealedPasswordIds.delete(entry.id);
-        revealedSecrets.delete(entry.id);
-        renderPasswordsList();
-        syncOmniboxPasswordButton();
-        showToast('Mot de passe supprimé');
-      } catch {
-        showToast('Suppression impossible');
-      }
-    }, 'is-danger'));
+        if (isEntrySecretAccessibleSync(entry)) {
+          revealedPasswordIds.add(entry.id);
+          renderPasswordsList();
+          return;
+        }
+        const res = await getEntrySecret(entry, `Afficher le mot de passe pour ${entry.host}`);
+        if (res.ok) {
+          revealedPasswordIds.add(entry.id);
+          renderPasswordsList();
+        }
+      },
+      { cls: `pwd-action-btn--icon${revealed ? ' is-active' : ''}`, isHtml: true }
+    ));
+    actions.appendChild(makeBtn(
+      PWD_ICONS.copy,
+      'Copier le mot de passe',
+      async () => {
+        const res = await getEntrySecret(entry, `Copier le mot de passe pour ${entry.host}`);
+        if (!res.ok) return;
+        try {
+          await navigator.clipboard.writeText(res.password);
+          showToast('Mot de passe copié');
+        } catch {
+          showToast('Copie impossible');
+        }
+      },
+      { cls: 'pwd-action-btn--icon', isHtml: true }
+    ));
+    actions.appendChild(makeBtn(
+      PWD_ICONS.edit,
+      'Modifier cet identifiant',
+      async () => {
+        const res = await getEntrySecret(entry, `Modifier le mot de passe pour ${entry.host}`);
+        if (!res.ok) return;
+        showPasswordEditor({ ...entry, password: res.password, locked: false });
+      },
+      { cls: 'pwd-action-btn--icon', isHtml: true }
+    ));
+    actions.appendChild(makeBtn(
+      PWD_ICONS.trash,
+      'Supprimer',
+      async () => {
+        if (isWinHelloProtectionActive() && !winHelloStatus.unlocked) {
+          try {
+            const auth = await window.api.invoke('unlock-password-vault', `Supprimer le mot de passe pour ${entry.host}`);
+            if (!auth?.ok) {
+              showToast(auth?.status === 'Canceled' ? 'Vérification Windows annulée' : 'Échec de la vérification Windows');
+              return;
+            }
+            winHelloStatus.unlocked = true;
+            winHelloStatus.unlockedUntil = Number(auth.unlockedUntil) || 0;
+            if (Array.isArray(auth.list)) state.passwords = auth.list;
+            refreshWinHelloUI();
+          } catch {
+            showToast('Vérification Windows impossible');
+            return;
+          }
+        }
+        const okConfirm = await showAeroConfirm({
+          title: 'Supprimer ce mot de passe ?',
+          message: `L’identifiant enregistré pour ${entry.host} sera définitivement supprimé.`,
+          confirmLabel: 'Supprimer',
+          danger: true
+        });
+        if (!okConfirm) return;
+        try {
+          const res = await window.api.invoke('delete-password', entry.id);
+          state.passwords = Array.isArray(res?.list) ? res.list : state.passwords.filter(p => p.id !== entry.id);
+          revealedPasswordIds.delete(entry.id);
+          revealedSecrets.delete(entry.id);
+          renderPasswordsList();
+          syncOmniboxPasswordButton();
+          showToast('Mot de passe supprimé');
+        } catch {
+          showToast('Suppression impossible');
+        }
+      },
+      { cls: 'pwd-action-btn--icon is-danger', isHtml: true }
+    ));
 
     row.appendChild(actions);
     listEl.appendChild(row);
