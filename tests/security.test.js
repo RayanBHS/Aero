@@ -1726,3 +1726,194 @@ test('page-events relaie les boutons souris supplémentaires (BrowserBack/Forwar
   assert.deepEqual(navCmds, ['back', 'forward', 'reload', 'back', 'forward']);
   page.emit('destroyed');
 });
+
+test('search-suggestions parse Google/DDG/Bing/Qwant, sécurise ses IPC et valide spellcheck + open-new-window', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const ss = require('../search-suggestions');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.ok(pkg.build.files.includes('search-suggestions.js'), 'build.files doit inclure search-suggestions.js');
+
+  assert.ok(ss.buildSuggestUrl('meteo paris', 'google').includes('suggestqueries.google.com'));
+  assert.ok(ss.buildSuggestUrl('meteo', 'duckduckgo').includes('duckduckgo.com/ac'));
+  assert.ok(ss.buildSuggestUrl('meteo', 'bing').includes('api.bing.com/osjson.aspx'));
+  assert.ok(ss.buildSuggestUrl('meteo', 'qwant').includes('api.qwant.com/v3/suggest'));
+
+  assert.deepEqual(
+    ss.parseSuggestPayload('google', ['aero', ['aero', 'Aero Browser', 'aero browser', 'aero calc', 'aero pdf', 'aero notes', 'extra']], 'aero'),
+    ['Aero Browser', 'aero calc', 'aero pdf', 'aero notes', 'extra']
+  );
+  assert.deepEqual(
+    ss.parseSuggestPayload('qwant', { data: { items: [{ value: 'Qwant' }, { value: 'qwant maps' }, { value: 'qwant\nnews' }] } }, 'qwant'),
+    ['qwant maps', 'qwant news']
+  );
+
+  // Settings validation
+  assert.deepEqual(
+    clean('settings', { searchSuggestionsEnabled: false, spellCheckEnabled: true, spellCheckLanguages: 'fr,en-US' }),
+    { searchSuggestionsEnabled: false, spellCheckEnabled: true, spellCheckLanguages: 'fr,en-US' }
+  );
+  assert.deepEqual(
+    clean('settings', { spellCheckLanguages: 'xx-INVALID', searchSuggestionsEnabled: 'yes' }),
+    {}
+  );
+
+  // IPC guard validation
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  const accepted = [];
+  g.handle('search-suggestions', (_e, p) => accepted.push(['search-suggestions', p]));
+  g.on('open-new-window', (_e, p) => accepted.push(['open-new-window', p]));
+  const ev = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('search-suggestions', ev, { query: 'paris', engine: 'google' });
+  ipc.emit('search-suggestions', ev, { query: 'paris', engine: 'evil' });
+  ipc.emit('search-suggestions', ev, { query: '   ', engine: 'google' });
+  ipc.emit('open-new-window', ev, { url: 'https://example.org/', x: 300, y: 200, private: true });
+  ipc.emit('open-new-window', ev, { url: 'aero:calculatrice', x: 100, y: 100 });
+  ipc.emit('open-new-window', ev, { url: 'javascript:alert(1)' });
+  ipc.emit('open-new-window', ev, { url: 'https://example.org/', x: 999999, y: 0 });
+
+  assert.equal(accepted.length, 3);
+  assert.deepEqual(accepted.map(x => x[0]), ['search-suggestions', 'open-new-window', 'open-new-window']);
+});
+
+test('page-translator traduit par lots (dict-chrome-ex multi-q), gère le fallback gtx, les erreurs et sécurise ses IPC', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const pt = require('../page-translator');
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  assert.ok(pkg.build.files.includes('page-translator.js'), 'build.files doit inclure page-translator.js');
+
+  assert.equal(pt.normalizeTargetLang('es'), 'es');
+  assert.equal(pt.normalizeTargetLang('invalid'), 'fr');
+
+  assert.deepEqual(
+    pt.parseTranslateResponse([[['Bonjour ', 'Hello ', null, null], ['le monde', 'world', null, null]], null, 'en']),
+    { text: 'Bonjour le monde', detectedLang: 'en' }
+  );
+  assert.deepEqual(pt.parseTranslateResponse({ bad: true }), { text: '', detectedLang: '' });
+
+  assert.deepEqual(
+    pt.parseDictBatchResponse([['Bonjour', 'en'], ['Monde', 'en'], ['Hola', 'es']], 3),
+    { translations: ['Bonjour', 'Monde', 'Hola'], detectedLang: 'en' }
+  );
+  assert.deepEqual(
+    pt.parseDictBatchResponse(['Bonjour', 'Monde'], 2),
+    { translations: ['Bonjour', 'Monde'], detectedLang: '' }
+  );
+  assert.equal(pt.parseDictBatchResponse([['Seul', 'en']], 2), null);
+
+  const batches = pt.packTextBatches(['First\nline', '  ', 'Second', 'Third'], { maxItems: 2, maxChars: 100 });
+  assert.equal(batches.length, 2);
+  assert.deepEqual(batches[0], [{ index: 0, text: 'First line' }, { index: 2, text: 'Second' }]);
+  assert.deepEqual(batches[1], [{ index: 3, text: 'Third' }]);
+
+  const makeMockRequest = responder => (url, opts, cb) => {
+    const req = new EventEmitter();
+    req.written = '';
+    req.write = chunk => { req.written += chunk.toString('utf8'); };
+    req.destroy = () => {};
+    req.end = () => {
+      const qs = new URLSearchParams(req.written).getAll('q');
+      const out = responder(qs, url, opts);
+      if (out.error) {
+        req.emit('error', new Error(out.error));
+        return;
+      }
+      const res = new EventEmitter();
+      res.statusCode = out.statusCode || 200;
+      res.setEncoding = () => {};
+      res.resume = () => {};
+      cb(res);
+      res.emit('data', JSON.stringify(out.body));
+      res.emit('end');
+    };
+    return req;
+  };
+
+  // 1. Primary: native multi-q dict-chrome-ex batching
+  const dictUrls = [];
+  const normalRes = await pt.translateTexts(['Hello', 'World'], 'fr', {
+    requestImpl: makeMockRequest((qs, url) => {
+      dictUrls.push(url);
+      return { body: qs.map(item => [`TR(${item})`, 'en']) };
+    })
+  });
+  assert.equal(normalRes.ok, true);
+  assert.equal(normalRes.detectedLang, 'en');
+  assert.equal(normalRes.targetLang, 'fr');
+  assert.deepEqual(normalRes.translations, ['TR(Hello)', 'TR(World)']);
+  assert.ok(dictUrls[0].includes('clients5.google.com/translate_a/t?client=dict-chrome-ex'));
+
+  // 2. Fallback to gtx when dict-chrome-ex returns HTTP 429 (with line-count mismatch -> per-item fallback)
+  const gtxCalls = [];
+  const fallbackRes = await pt.translateTexts(['One', 'Two'], 'fr', {
+    requestImpl: makeMockRequest((qs, url) => {
+      if (url.includes('clients5.google.com')) {
+        return { statusCode: 429, body: {} };
+      }
+      const q = qs[0] || '';
+      gtxCalls.push(q);
+      if (q.includes('\n')) {
+        return { body: [[['Merged single line']], null, 'en'] };
+      }
+      return { body: [[[`FR:${q}`]], null, 'en'] };
+    })
+  });
+  assert.equal(fallbackRes.ok, true);
+  assert.deepEqual(fallbackRes.translations, ['FR:One', 'FR:Two']);
+  assert.equal(gtxCalls.length, 3);
+
+  // 3. Offline error handling when both endpoints fail
+  const errRes = await pt.translateTexts(['Hello'], 'fr', {
+    requestImpl: makeMockRequest(() => ({ error: 'ENOTFOUND' }))
+  });
+  assert.equal(errRes.ok, false);
+  assert.ok(errRes.error);
+
+  // 4. Snippet helper via dict-chrome-ex
+  const snipRes = await pt.translateTextSnippet('Good morning', 'es', {
+    requestImpl: makeMockRequest((qs, url) => {
+      assert.ok(url.includes('clients5.google.com/translate_a/t?client=dict-chrome-ex'));
+      return { body: [[`ES:${qs[0]}`, 'en']] };
+    })
+  });
+  assert.deepEqual(snipRes, { ok: true, text: 'ES:Good morning', detectedLang: 'en', targetLang: 'es' });
+
+  // Settings & IPC guard validation
+  assert.deepEqual(clean('settings', { translateTargetLang: 'de' }), { translateTargetLang: 'de' });
+  assert.deepEqual(clean('settings', { translateTargetLang: 'xx' }), {});
+
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  const accepted = [];
+  g.handle('translate-guest-page', (_e, p) => accepted.push(['translate-guest-page', p]));
+  g.handle('restore-guest-translation', (_e, p) => accepted.push(['restore-guest-translation', p]));
+  g.handle('translate-text', (_e, p) => accepted.push(['translate-text', p]));
+  const ev = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('translate-guest-page', ev, { guestId: 12, targetLang: 'fr' });
+  ipc.emit('translate-guest-page', ev, { guestId: '12', targetLang: 'fr' });
+  ipc.emit('translate-guest-page', ev, { guestId: 12, targetLang: 'zz' });
+  ipc.emit('restore-guest-translation', ev, { guestId: 12, mode: 'original' });
+  ipc.emit('restore-guest-translation', ev, { guestId: 12, mode: 'translated' });
+  ipc.emit('restore-guest-translation', ev, { guestId: 12, mode: 'evil' });
+  ipc.emit('translate-text', ev, { text: 'Hello world', targetLang: 'fr' });
+  ipc.emit('translate-text', ev, { text: '   ', targetLang: 'fr' });
+  ipc.emit('translate-text', ev, { text: 'Hello', targetLang: 'invalid' });
+
+  assert.equal(accepted.length, 4);
+  assert.deepEqual(accepted.map(x => x[0]), [
+    'translate-guest-page',
+    'restore-guest-translation',
+    'restore-guest-translation',
+    'translate-text'
+  ]);
+});

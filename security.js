@@ -59,6 +59,8 @@ const autofillProfileValidator = value =>
   Object.keys(value).length <= AUTOFILL_KEYS.length &&
   Object.entries(value).every(([k, v]) => AUTOFILL_KEYS.includes(k) && text(v, 160) && !/[\x00-\x1f]/.test(v));
 
+const TRANSLATE_LANGS = ['fr', 'en', 'es', 'de', 'it', 'pt', 'nl', 'ar', 'ru', 'ja', 'ko', 'zh-CN'];
+
 const options = {
   sidebarColor: color, sidebarWidth: n => Number.isFinite(n) && n >= 100 && n <= 2000,
   sidebarAlignment: oneOf('left','right','top'), blurIntensity: oneOf('0px','8px','16px','28px'),
@@ -67,6 +69,9 @@ const options = {
   archiveEnabled: flag, archiveTimeHours: oneOf(0,1,12,24,168),
   adBlockerEnabled: flag, adBlockerLevel: oneOf('disabled','strict','standard'),
   searchEngine: oneOf('google','duckduckgo','bing','qwant'),
+  searchSuggestionsEnabled: flag,
+  spellCheckEnabled: flag,
+  spellCheckLanguages: oneOf('fr,en-US', 'fr', 'en-US', 'fr,en-US,es', 'fr,en-US,de'),
   userAgent: oneOf('default','chrome','firefox','safari','iphone','googlebot'),
   peekEnabled: flag, autoPipEnabled: flag, tidyDownloadsEnabled: flag, fiveSecPreviewEnabled: flag,
   downloadDir: v => v === '' || (text(v, 500) && !/[\x00-\x1f]/.test(v) && path.win32.isAbsolute(v)),
@@ -86,6 +91,7 @@ const options = {
   autoUpdateEnabled: flag,
   updateRepo: v => v === '' || (text(v, 140) && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(v)),
   siteZoom: siteZoomMap,
+  translateTargetLang: oneOf(...TRANSLATE_LANGS),
   autofillProfile: autofillProfileValidator,
   extensions: v => Array.isArray(v) && v.length <= 64 && v.every(p => text(p, 1024))
 };
@@ -314,6 +320,14 @@ function guard(ipc, getHost, isExtraHost = null) {
         if (!record(data) || !Number.isSafeInteger(data.id) || !fileURL(data.url)) return;
       } else if (channel === 'resolve-site-favicon') {
         if (!webURL(data)) return;
+      } else if (channel === 'search-suggestions') {
+        if (!record(data) || !text(data.query, 200) || !data.query.trim() || !oneOf('google', 'duckduckgo', 'bing', 'qwant')(data.engine)) return;
+      } else if (channel === 'translate-guest-page') {
+        if (!record(data) || !Number.isSafeInteger(data.guestId) || !oneOf(...TRANSLATE_LANGS)(data.targetLang)) return;
+      } else if (channel === 'restore-guest-translation') {
+        if (!record(data) || !Number.isSafeInteger(data.guestId) || !oneOf('original', 'translated')(data.mode)) return;
+      } else if (channel === 'translate-text') {
+        if (!record(data) || !text(data.text, 4000) || !data.text.trim() || !oneOf(...TRANSLATE_LANGS)(data.targetLang)) return;
       } else if (channel === 'reveal-password') {
         if (!record(data) || !id(data.id) || (data.reason !== undefined && !text(data.reason, 160))) return;
       } else if (channel === 'unlock-password-vault') {
@@ -347,7 +361,13 @@ function guard(ipc, getHost, isExtraHost = null) {
       } else if (channel === 'install-extension-webstore') {
         if (!text(data, 512) || !data.trim()) return;
       } else if (channel === 'open-new-window') {
-        if (data !== undefined && data !== null && (!record(data) || (data.url !== undefined && data.url !== '' && !webURL(data.url)))) return;
+        if (data !== undefined && data !== null) {
+          if (!record(data)) return;
+          if (data.url !== undefined && data.url !== '' && !webURL(data.url) && !/^aero:[a-z0-9_-]{1,40}$/i.test(String(data.url))) return;
+          if (data.x !== undefined && (!Number.isFinite(data.x) || data.x < -10000 || data.x > 20000)) return;
+          if (data.y !== undefined && (!Number.isFinite(data.y) || data.y < -10000 || data.y > 20000)) return;
+          if (data.private !== undefined && typeof data.private !== 'boolean') return;
+        }
       } else if (channel === 'get-site-info' || channel === 'clear-site-cookies') {
         if (!record(data) || !webURL(data.url) || !allowedPartition(data.partition)) return;
       } else if (channel === 'revoke-site-permission') {

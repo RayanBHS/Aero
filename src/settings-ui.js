@@ -92,6 +92,10 @@ function syncSettingsVisualControls() {
   document.getElementById('setting-archive-time')?.toggleAttribute('disabled', !archiveOn);
   document.getElementById('row-archive-time')?.classList.toggle('est-estompee', !archiveOn);
 
+  const spellOn = Boolean(document.getElementById('setting-spellcheck')?.checked);
+  document.getElementById('setting-spellcheck-langs')?.toggleAttribute('disabled', !spellOn);
+  document.getElementById('row-spellcheck-langs')?.classList.toggle('est-estompee', !spellOn);
+
   // 5. AI status & GitHub updater repo badge
   if (typeof syncAiSettingsUI === 'function') syncAiSettingsUI();
   if (typeof syncDownloadsAutoPopupUI === 'function') syncDownloadsAutoPopupUI();
@@ -373,6 +377,7 @@ function renderSettingsSpacesList() {
           if (f.space > idx) f.space--;
         });
         SPACES.splice(idx, 1);
+        if (typeof reindexActiveTabBySpaceOnDelete === 'function') reindexActiveTabBySpaceOnDelete(idx);
         const nextActive = Math.min(state.activeSpace, SPACES.length - 1);
         state.activeSpace = -1;
         saveSpaces();

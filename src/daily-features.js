@@ -327,24 +327,282 @@ async function openReaderMode(explicitGuestId = null) {
   if (scrollWrap) scrollWrap.scrollTop = 0;
 }
 
-function translateCurrentPage() {
+const tabTranslateState = new Map();
+let translateReqSeq = 0;
+
+const TRANSLATE_LANG_NAMES = {
+  fr: 'Français',
+  en: 'Anglais',
+  es: 'Espagnol',
+  de: 'Allemand',
+  it: 'Italien',
+  pt: 'Portugais',
+  nl: 'Néerlandais',
+  ar: 'Arabe',
+  ru: 'Russe',
+  ja: 'Japonais',
+  ko: 'Coréen',
+  'zh-CN': 'Chinois',
+  'zh-TW': 'Chinois',
+  zh: 'Chinois',
+  pl: 'Polonais',
+  tr: 'Turc',
+  sv: 'Suédois',
+  da: 'Danois',
+  fi: 'Finnois',
+  no: 'Norvégien',
+  cs: 'Tchèque',
+  el: 'Grec',
+  he: 'Hébreu',
+  hi: 'Hindi',
+  id: 'Indonésien',
+  uk: 'Ukrainien',
+  vi: 'Vietnamien'
+};
+
+function getTranslateLangLabel(code) {
+  const raw = String(code || '').trim();
+  if (!raw) return '';
+  if (TRANSLATE_LANG_NAMES[raw]) return TRANSLATE_LANG_NAMES[raw];
+  const base = raw.split('-')[0].toLowerCase();
+  return TRANSLATE_LANG_NAMES[base] || raw.toUpperCase();
+}
+
+function getPreferredTranslateLang() {
+  const pref = state.settings?.translateTargetLang;
+  return (typeof pref === 'string' && TRANSLATE_LANG_NAMES[pref]) ? pref : 'fr';
+}
+
+function getActiveTabTranslateState() {
   const { tab } = getActiveGuestInfo();
-  if (!tab || !/^https?:\/\//i.test(tab.url || '')) {
+  if (!tab) return { tab: null, st: null };
+  return { tab, st: tabTranslateState.get(tab.id) || null };
+}
+
+function formatTranslateStatusText(st) {
+  if (!st) return '';
+  if (st.busy) return st.mode === 'selection' ? 'Traduction de la sélection…' : 'Traduction en cours…';
+  if (st.error) return st.error;
+  const targetLabel = getTranslateLangLabel(st.targetLang);
+  const srcRaw = String(st.detectedLang || '').trim();
+  const srcBase = srcRaw.split('-')[0].toLowerCase();
+  const tgtBase = String(st.targetLang || '').split('-')[0].toLowerCase();
+  if (st.mode === 'selection') {
+    if (srcRaw && srcBase !== tgtBase) return `${getTranslateLangLabel(srcRaw)} → ${targetLabel}`;
+    return `Traduction (${targetLabel})`;
+  }
+  if (!st.showingTranslated) return 'Page originale affichée';
+  if (srcRaw && srcBase !== tgtBase) return `${getTranslateLangLabel(srcRaw)} → ${targetLabel}`;
+  return `Traduit en ${targetLabel}`;
+}
+
+function syncTranslateBarForActiveTab() {
+  const bar = document.getElementById('translate-bar');
+  const statusEl = document.getElementById('translate-status');
+  const langSel = document.getElementById('translate-lang-select');
+  const toggleBtn = document.getElementById('translate-toggle-btn');
+  const selBox = document.getElementById('translate-selection-box');
+  const selText = document.getElementById('translate-selection-text');
+  const omniboxBtn = document.getElementById('omnibox-translate-btn');
+
+  const { tab, st } = getActiveTabTranslateState();
+  if (omniboxBtn) {
+    const showIcon = Boolean(tab && st && st.mode === 'page' && (st.translatedCount > 0 || st.showingTranslated || st.busy));
+    omniboxBtn.classList.toggle('hidden', !showIcon);
+    omniboxBtn.classList.toggle('is-active', Boolean(st && st.showingTranslated && !st.busy));
+  }
+
+  if (!bar) return;
+  if (!tab || !st || !st.barOpen) {
+    bar.classList.add('hidden');
+    bar.classList.remove('is-busy');
+    return;
+  }
+
+  bar.classList.remove('hidden');
+  bar.classList.toggle('is-busy', Boolean(st.busy));
+  if (statusEl) statusEl.textContent = formatTranslateStatusText(st);
+  if (langSel) {
+    const val = st.targetLang || getPreferredTranslateLang();
+    if (langSel.value !== val) langSel.value = val;
+    langSel.disabled = Boolean(st.busy);
+  }
+  if (toggleBtn) {
+    if (st.mode === 'selection') {
+      toggleBtn.classList.toggle('hidden', !st.error);
+      toggleBtn.textContent = 'Réessayer';
+      toggleBtn.disabled = Boolean(st.busy);
+    } else if (st.error) {
+      toggleBtn.classList.remove('hidden');
+      toggleBtn.textContent = 'Réessayer';
+      toggleBtn.disabled = Boolean(st.busy);
+    } else {
+      toggleBtn.classList.remove('hidden');
+      toggleBtn.textContent = st.showingTranslated ? 'Original' : 'Traduit';
+      toggleBtn.disabled = Boolean(st.busy);
+    }
+  }
+  if (selBox && selText) {
+    const showSel = st.mode === 'selection' && !st.busy && !st.error && Boolean(st.selectionResult);
+    selBox.classList.toggle('hidden', !showSel);
+    selText.textContent = showSel ? st.selectionResult : '';
+  }
+}
+
+function clearTabTranslationState(tabId) {
+  if (!tabId) return;
+  if (tabTranslateState.delete(tabId)) {
+    syncTranslateBarForActiveTab();
+  }
+}
+
+async function translateCurrentPage(explicitTargetLang = null, explicitGuestId = null) {
+  const { tab, guestId } = getActiveGuestInfo();
+  const targetGuestId = Number.isSafeInteger(explicitGuestId) ? explicitGuestId : guestId;
+  if (!tab || !/^https?:\/\//i.test(tab.url || '') || !targetGuestId) {
     if (typeof showToast === 'function') showToast('Aucune page web à traduire');
     return;
   }
-  const aiReady = Boolean(typeof aiStatus !== 'undefined' && aiStatus?.configured);
-  if (aiReady && typeof openAiSidebar === 'function' && typeof sendAiChatMessage === 'function') {
-    openAiSidebar({ focusInput: false });
-    sendAiChatMessage({
-      prompt: 'Traduis le contenu principal de cette page en français de façon fluide et structurée.',
-      mode: 'translate'
+  const targetLang = (typeof explicitTargetLang === 'string' && TRANSLATE_LANG_NAMES[explicitTargetLang])
+    ? explicitTargetLang
+    : getPreferredTranslateLang();
+  const reqId = ++translateReqSeq;
+
+  const prev = tabTranslateState.get(tab.id) || {};
+  tabTranslateState.set(tab.id, {
+    ...prev,
+    barOpen: true,
+    mode: 'page',
+    showingTranslated: Boolean(prev.showingTranslated),
+    busy: true,
+    targetLang,
+    error: '',
+    guestId: targetGuestId,
+    reqId
+  });
+  syncTranslateBarForActiveTab();
+
+  let res;
+  try {
+    res = await window.api.invoke('translate-guest-page', { guestId: targetGuestId, targetLang });
+  } catch {
+    res = { ok: false, error: 'Traduction impossible (hors-ligne)' };
+  }
+
+  const current = tabTranslateState.get(tab.id);
+  if (!current || current.reqId !== reqId) return;
+
+  if (!res || !res.ok) {
+    tabTranslateState.set(tab.id, {
+      ...current,
+      barOpen: true,
+      busy: false,
+      error: res?.error || 'Traduction impossible (hors-ligne)',
+      targetLang
     });
+    syncTranslateBarForActiveTab();
     return;
   }
-  const trUrl = `https://translate.google.com/translate?sl=auto&tl=fr&u=${encodeURIComponent(tab.url)}`;
-  const t = createNewTab(trUrl, false, state.activeSpace, `Traduction · ${tab.title || 'Page'}`);
-  selectTab(t.id);
+
+  tabTranslateState.set(tab.id, {
+    ...current,
+    barOpen: true,
+    mode: 'page',
+    busy: false,
+    showingTranslated: true,
+    translatedCount: Number(res.translatedCount) || 0,
+    detectedLang: res.detectedLang || '',
+    targetLang: res.targetLang || targetLang,
+    error: '',
+    guestId: targetGuestId
+  });
+  syncTranslateBarForActiveTab();
+}
+
+async function toggleCurrentPageTranslation() {
+  const { tab, guestId, st } = (() => {
+    const info = getActiveGuestInfo();
+    return { ...info, st: info.tab ? tabTranslateState.get(info.tab.id) : null };
+  })();
+  if (!tab || !st) return;
+
+  if (st.error) {
+    if (st.mode === 'selection' && st.selectionText) {
+      translateSelectedText(st.selectionText, st.targetLang);
+    } else {
+      translateCurrentPage(st.targetLang, st.guestId || guestId);
+    }
+    return;
+  }
+  if (st.mode !== 'page') return;
+
+  const targetGuestId = guestId || st.guestId;
+  if (!targetGuestId) return;
+  const nextMode = st.showingTranslated ? 'original' : 'translated';
+  const res = await window.api.invoke('restore-guest-translation', { guestId: targetGuestId, mode: nextMode }).catch(() => null);
+  if (res && res.ok) {
+    tabTranslateState.set(tab.id, { ...st, showingTranslated: nextMode === 'translated', error: '' });
+    syncTranslateBarForActiveTab();
+  }
+}
+
+async function translateSelectedText(rawText, explicitTargetLang = null) {
+  const snippet = String(rawText || '').trim().slice(0, 4000);
+  if (!snippet) return;
+  const { tab } = getActiveGuestInfo();
+  if (!tab) return;
+
+  const targetLang = (typeof explicitTargetLang === 'string' && TRANSLATE_LANG_NAMES[explicitTargetLang])
+    ? explicitTargetLang
+    : getPreferredTranslateLang();
+  const reqId = ++translateReqSeq;
+
+  const prev = tabTranslateState.get(tab.id) || {};
+  tabTranslateState.set(tab.id, {
+    ...prev,
+    barOpen: true,
+    mode: 'selection',
+    busy: true,
+    targetLang,
+    error: '',
+    selectionText: snippet,
+    selectionResult: '',
+    reqId
+  });
+  syncTranslateBarForActiveTab();
+
+  let res;
+  try {
+    res = await window.api.invoke('translate-text', { text: snippet, targetLang });
+  } catch {
+    res = { ok: false, error: 'Traduction impossible (hors-ligne)' };
+  }
+
+  const current = tabTranslateState.get(tab.id);
+  if (!current || current.reqId !== reqId) return;
+
+  if (!res || !res.ok) {
+    tabTranslateState.set(tab.id, {
+      ...current,
+      barOpen: true,
+      mode: 'selection',
+      busy: false,
+      error: res?.error || 'Traduction impossible (hors-ligne)',
+      selectionResult: ''
+    });
+  } else {
+    tabTranslateState.set(tab.id, {
+      ...current,
+      barOpen: true,
+      mode: 'selection',
+      busy: false,
+      error: '',
+      detectedLang: res.detectedLang || '',
+      targetLang: res.targetLang || targetLang,
+      selectionResult: res.text || ''
+    });
+  }
+  syncTranslateBarForActiveTab();
 }
 
 function printActiveGuestPage(explicitGuestId = null) {
@@ -572,6 +830,43 @@ function initDailyFeatures() {
       readerTheme = btn.dataset.readerTheme || 'dark';
       applyReaderAppearance();
     });
+  });
+
+  // In-page Translator bar controls
+  document.getElementById('omnibox-translate-btn')?.addEventListener('click', e => {
+    e.stopPropagation();
+    const { tab, st } = getActiveTabTranslateState();
+    if (!tab || !st) return;
+    tabTranslateState.set(tab.id, { ...st, barOpen: !st.barOpen });
+    syncTranslateBarForActiveTab();
+  });
+  document.getElementById('translate-lang-select')?.addEventListener('change', e => {
+    const lang = e.target.value;
+    if (!TRANSLATE_LANG_NAMES[lang]) return;
+    state.settings.translateTargetLang = lang;
+    if (typeof saveSettings === 'function') saveSettings();
+    const { tab, st } = getActiveTabTranslateState();
+    if (!tab || !st) return;
+    if (st.mode === 'selection' && st.selectionText) {
+      translateSelectedText(st.selectionText, lang);
+    } else {
+      translateCurrentPage(lang, st.guestId);
+    }
+  });
+  document.getElementById('translate-toggle-btn')?.addEventListener('click', () => {
+    toggleCurrentPageTranslation();
+  });
+  document.getElementById('translate-copy-btn')?.addEventListener('click', () => {
+    const { st } = getActiveTabTranslateState();
+    if (!st?.selectionResult) return;
+    window.api?.invoke?.('page-context-command', { action: 'copy-text', text: st.selectionResult }).catch(() => {});
+    if (typeof showToast === 'function') showToast('Traduction copiée');
+  });
+  document.getElementById('translate-close-btn')?.addEventListener('click', () => {
+    const { tab, st } = getActiveTabTranslateState();
+    if (!tab || !st) return;
+    tabTranslateState.set(tab.id, { ...st, barOpen: false });
+    syncTranslateBarForActiveTab();
   });
 
   // Autofill settings inputs

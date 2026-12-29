@@ -87,6 +87,12 @@ const DEFAULT_UPDATE_REPO = 'RayanBHS/Aero';
 let autoUpdateEnabled = initialSettings?.autoUpdateEnabled !== false;
 let passwordWinHelloEnabled = initialSettings?.passwordWinHelloEnabled !== false;
 let passwordWinHelloAutofill = initialSettings?.passwordWinHelloAutofill === true;
+let spellCheckEnabled = initialSettings?.spellCheckEnabled !== false;
+let spellCheckLanguages = typeof initialSettings?.spellCheckLanguages === 'string' && initialSettings.spellCheckLanguages
+  ? initialSettings.spellCheckLanguages
+  : 'fr,en-US';
+const searchSuggestions = require('./search-suggestions');
+const pageTranslator = require('./page-translator');
 const VAULT_UNLOCK_TTL_MS = 2 * 60 * 1000;
 let vaultUnlockedUntil = 0;
 let cachedWinHelloAvailable = null;
@@ -1264,16 +1270,60 @@ function attachPdfInterceptorToSession(ses) {
   });
 }
 
+function resolveSpellCheckerLanguages(ses, langCsv) {
+  const requested = String(langCsv || 'fr,en-US')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  let avail = [];
+  try {
+    avail = Array.isArray(ses?.availableSpellCheckerLanguages) ? ses.availableSpellCheckerLanguages : [];
+  } catch {
+    avail = [];
+  }
+  if (!avail.length) return requested;
+  const resolved = [];
+  const seen = new Set();
+  for (const code of requested) {
+    const exact = avail.find(a => a.toLowerCase() === code.toLowerCase());
+    const prefix = code.split('-')[0].toLowerCase();
+    const match = exact || avail.find(a => a.toLowerCase() === prefix) || avail.find(a => a.toLowerCase().startsWith(prefix + '-'));
+    if (match && !seen.has(match)) {
+      seen.add(match);
+      resolved.push(match);
+    }
+  }
+  return resolved.length ? resolved : requested;
+}
+
+function syncSpellCheckerToSession(ses) {
+  if (!ses) return;
+  try {
+    if (typeof ses.setSpellCheckerEnabled === 'function') {
+      ses.setSpellCheckerEnabled(Boolean(spellCheckEnabled));
+    }
+    if (spellCheckEnabled && typeof ses.setSpellCheckerLanguages === 'function') {
+      const langs = resolveSpellCheckerLanguages(ses, spellCheckLanguages);
+      if (langs.length) ses.setSpellCheckerLanguages(langs);
+    }
+  } catch {}
+}
+
+function syncSpellCheckerAllSessions() {
+  for (const ses of trackedGuestSessions) syncSpellCheckerToSession(ses);
+  if (mainWindow && !mainWindow.isDestroyed()) syncSpellCheckerToSession(mainWindow.webContents.session);
+  for (const wc of secondaryWindowContents) {
+    if (wc && !wc.isDestroyed()) syncSpellCheckerToSession(wc.session);
+  }
+}
+
 function configureGuestSession(ses) {
   if (!ses || configuredSessions.has(ses)) return;
   configuredSessions.add(ses);
   const revoke = require('./permissions')(ses, page => guests.has(page), askInAppPermission, permissionStore);
   sessionPermissionControllers.set(ses, revoke);
   sessionRevokers.push(revoke);
-  try {
-    ses.setSpellCheckerEnabled?.(true);
-    ses.setSpellCheckerLanguages?.(['fr', 'en-US']);
-  } catch {}
+  syncSpellCheckerToSession(ses);
   trackedGuestSessions.add(ses);
   syncAdBlockerForSession(ses);
   attachDownloadTrackerToSession(ses);
@@ -1454,6 +1504,7 @@ function createWindow() {
     }
   });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  syncSpellCheckerToSession(mainWindow.webContents.session);
 
   mainWindow.on('app-command', (_e, cmd) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -1510,13 +1561,26 @@ function createWindow() {
   });
 }
 
-function createSecondaryBrowserWindow(initialUrl = '') {
+function createSecondaryBrowserWindow(options = {}) {
+  const opts = typeof options === 'string' ? { url: options } : (options && typeof options === 'object' ? options : {});
+  const initialUrl = typeof opts.url === 'string' ? opts.url : '';
   const initialBg = (initialSettings?.sidebarColor && /^#[\da-f]{6}$/i.test(initialSettings.sidebarColor))
     ? initialSettings.sidebarColor
     : '#44415a';
-  const win = new BrowserWindow({
-    width: 1220,
-    height: 800,
+  const width = 1220;
+  const height = 800;
+  let winX;
+  let winY;
+  if (Number.isFinite(opts.x) && Number.isFinite(opts.y)) {
+    try {
+      const disp = screen.getDisplayNearestPoint({ x: Math.round(opts.x), y: Math.round(opts.y) }).workArea;
+      winX = Math.max(disp.x, Math.min(disp.x + Math.max(0, disp.width - width), Math.round(opts.x - width / 2)));
+      winY = Math.max(disp.y, Math.min(disp.y + Math.max(0, disp.height - height), Math.round(opts.y - 28)));
+    } catch {}
+  }
+  const winOpts = {
+    width,
+    height,
     minWidth: 720,
     minHeight: 500,
     frame: false,
@@ -1532,13 +1596,19 @@ function createSecondaryBrowserWindow(initialUrl = '') {
       webviewTag: true,
       preload: path.join(__dirname, 'preload.js')
     }
-  });
+  };
+  if (Number.isFinite(winX) && Number.isFinite(winY)) {
+    winOpts.x = winX;
+    winOpts.y = winY;
+  }
+  const win = new BrowserWindow(winOpts);
   browserWindows.add(win);
   const host = win.webContents;
   secondaryWindowContents.add(host);
   host.session.setPermissionRequestHandler((_page, _name, reply) => reply(false));
   host.session.setPermissionCheckHandler(() => false);
   host.session.on('will-download', event => event.preventDefault());
+  syncSpellCheckerToSession(host.session);
   attachPageEvents(host, guests, {
     onGuestSession: configureGuestSession,
     onContextMenu: (page, params) => showGuestContextMenu(page, params, win),
@@ -1582,7 +1652,8 @@ function createSecondaryBrowserWindow(initialUrl = '') {
     else if (cmd === 'browser-refresh') win.webContents.send('mouse-nav-command', 'reload');
   });
   const query = { secondary: '1' };
-  if (typeof initialUrl === 'string' && security.webURL(initialUrl)) query.url = initialUrl;
+  if (initialUrl && (security.webURL(initialUrl) || /^aero:[a-z0-9_-]{1,40}$/i.test(initialUrl))) query.url = initialUrl;
+  if (opts.private === true) query.private = '1';
   win.loadFile(path.join(__dirname, 'index.html'), { query });
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) win.show();
@@ -1595,11 +1666,14 @@ function createSecondaryBrowserWindow(initialUrl = '') {
 }
 
 ipcMain.on('open-new-window', (_event, payload) => {
-  createSecondaryBrowserWindow(payload?.url || '');
+  createSecondaryBrowserWindow(payload || {});
 });
 ipcMain.handle('open-new-window', (_event, payload) => {
-  createSecondaryBrowserWindow(payload?.url || '');
+  createSecondaryBrowserWindow(payload || {});
   return { ok: true };
+});
+ipcMain.handle('search-suggestions', (_event, data) => {
+  return searchSuggestions.fetchSearchSuggestions(data.query, data.engine);
 });
 
 ipcMain.on('renderer-ready', () => {
@@ -1767,6 +1841,11 @@ ipcMain.on('save-settings', (_event, data) => {
     if (typeof data.passwordWinHelloAutofill === 'boolean') {
       passwordWinHelloAutofill = data.passwordWinHelloAutofill;
     }
+    const prevSpellOn = spellCheckEnabled;
+    const prevSpellLangs = spellCheckLanguages;
+    if (typeof data.spellCheckEnabled === 'boolean') spellCheckEnabled = data.spellCheckEnabled;
+    if (typeof data.spellCheckLanguages === 'string' && data.spellCheckLanguages) spellCheckLanguages = data.spellCheckLanguages;
+    if (spellCheckEnabled !== prevSpellOn || spellCheckLanguages !== prevSpellLangs) syncSpellCheckerAllSessions();
   }
   const cleanSettings = data && typeof data === 'object' ? { ...data } : data;
   if (cleanSettings && Object.prototype.hasOwnProperty.call(cleanSettings, 'aiApiKey')) {
@@ -1806,6 +1885,11 @@ function applyLoadedSettings(settings) {
   if (typeof settings.passwordWinHelloAutofill === 'boolean') {
     passwordWinHelloAutofill = settings.passwordWinHelloAutofill;
   }
+  const prevSpellOn = spellCheckEnabled;
+  const prevSpellLangs = spellCheckLanguages;
+  if (typeof settings.spellCheckEnabled === 'boolean') spellCheckEnabled = settings.spellCheckEnabled;
+  if (typeof settings.spellCheckLanguages === 'string' && settings.spellCheckLanguages) spellCheckLanguages = settings.spellCheckLanguages;
+  if (spellCheckEnabled !== prevSpellOn || spellCheckLanguages !== prevSpellLangs) syncSpellCheckerAllSessions();
 }
 
 ipcMain.handle('load-settings', async () => {
@@ -3703,6 +3787,174 @@ ipcMain.handle('query-reader-article', async (_event, guestId) => {
   } catch {
     return null;
   }
+});
+
+ipcMain.handle('translate-guest-page', async (_event, { guestId, targetLang }) => {
+  const page = findGuestById(guestId);
+  if (!page || page.isDestroyed()) return { ok: false, error: 'Page introuvable' };
+  const safeTarget = pageTranslator.normalizeTargetLang(targetLang);
+
+  const extractScript = `(() => {
+    if (!document.body) return { uniqueStrings: [], titleStrIdx: -1 };
+    const st = window.__aeroTranslateState || {
+      originals: new Map(),
+      translated: new Map(),
+      nodes: [],
+      origTitle: null,
+      translatedTitle: null,
+      active: false,
+      targetLang: '',
+      detectedLang: ''
+    };
+    window.__aeroTranslateState = st;
+    if (st.origTitle === null) st.origTitle = document.title || '';
+
+    const skipTags = new Set([
+      'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'INPUT', 'SELECT', 'OPTION',
+      'CODE', 'PRE', 'KBD', 'SAMP', 'SVG', 'MATH', 'CANVAS', 'IFRAME', 'TEMPLATE'
+    ]);
+    const hasLetter = /\\p{L}/u;
+    const uniqueStrings = [];
+    const stringIndex = new Map();
+    const getStrIdx = s => {
+      if (stringIndex.has(s)) return stringIndex.get(s);
+      if (uniqueStrings.length >= 450) return -1;
+      const idx = uniqueStrings.length;
+      uniqueStrings.push(s);
+      stringIndex.set(s, idx);
+      return idx;
+    };
+
+    const recorded = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (recorded.length >= 600) break;
+      const parent = node.parentElement;
+      if (!parent) continue;
+      if (skipTags.has(parent.tagName)) continue;
+      if (parent.closest('script, style, noscript, textarea, input, select, option, code, pre, kbd, samp, svg, math, canvas, iframe, template, [contenteditable="true"], [translate="no"], .notranslate')) continue;
+      const raw = st.originals.has(node) ? st.originals.get(node) : (node.nodeValue || '');
+      const m = raw.match(/^(\\s*)([\\s\\S]*?)(\\s*)$/);
+      if (!m) continue;
+      const lead = m[1];
+      const core = m[2];
+      const trail = m[3];
+      if (core.length < 2 || !hasLetter.test(core)) continue;
+      const normalized = core.replace(/\\s+/g, ' ').slice(0, 2000);
+      const strIdx = getStrIdx(normalized);
+      if (strIdx < 0) continue;
+      if (!st.originals.has(node)) st.originals.set(node, raw);
+      recorded.push({ node, lead, trail, strIdx });
+    }
+
+    let titleStrIdx = -1;
+    const origTitleTrim = (st.origTitle || '').replace(/\\s+/g, ' ').trim().slice(0, 300);
+    if (origTitleTrim.length >= 2 && hasLetter.test(origTitleTrim)) {
+      titleStrIdx = getStrIdx(origTitleTrim);
+    }
+
+    st.nodes = recorded;
+    st.titleStrIdx = titleStrIdx;
+    return { uniqueStrings, titleStrIdx };
+  })()`;
+
+  let extracted;
+  try {
+    extracted = await page.executeJavaScriptInIsolatedWorld(1011, [{ code: extractScript }]);
+  } catch {
+    return { ok: false, error: 'Page protégée ou inaccessible' };
+  }
+
+  const uniqueStrings = Array.isArray(extracted?.uniqueStrings) ? extracted.uniqueStrings : [];
+  if (!uniqueStrings.length) {
+    return { ok: true, translatedCount: 0, detectedLang: '', targetLang: safeTarget };
+  }
+
+  const trRes = await pageTranslator.translateTexts(uniqueStrings, safeTarget);
+  if (!trRes.ok) {
+    return { ok: false, error: trRes.error || 'Traduction indisponible', targetLang: safeTarget };
+  }
+
+  const payloadJson = JSON.stringify({
+    translations: trRes.translations,
+    targetLang: trRes.targetLang,
+    detectedLang: trRes.detectedLang
+  });
+  const applyScript = `(() => {
+    const st = window.__aeroTranslateState;
+    if (!st || !Array.isArray(st.nodes)) return { translatedCount: 0 };
+    const data = ${payloadJson};
+    const list = data.translations || [];
+    let count = 0;
+    st.translated = new Map();
+    for (const entry of st.nodes) {
+      if (!entry?.node || !entry.node.isConnected) continue;
+      const tr = list[entry.strIdx];
+      if (typeof tr !== 'string' || !tr) continue;
+      const nextVal = entry.lead + tr + entry.trail;
+      entry.node.nodeValue = nextVal;
+      st.translated.set(entry.node, nextVal);
+      count++;
+    }
+    if (Number.isInteger(st.titleStrIdx) && st.titleStrIdx >= 0 && typeof list[st.titleStrIdx] === 'string' && list[st.titleStrIdx]) {
+      st.translatedTitle = list[st.titleStrIdx];
+      document.title = st.translatedTitle;
+    }
+    st.active = true;
+    st.targetLang = data.targetLang || '';
+    st.detectedLang = data.detectedLang || '';
+    return { translatedCount: count };
+  })()`;
+
+  try {
+    const applied = await page.executeJavaScriptInIsolatedWorld(1011, [{ code: applyScript }]);
+    return {
+      ok: true,
+      translatedCount: Number(applied?.translatedCount) || 0,
+      detectedLang: trRes.detectedLang || '',
+      targetLang: trRes.targetLang
+    };
+  } catch {
+    return { ok: false, error: 'Impossible d’appliquer la traduction', targetLang: safeTarget };
+  }
+});
+
+ipcMain.handle('restore-guest-translation', async (_event, { guestId, mode }) => {
+  const page = findGuestById(guestId);
+  if (!page || page.isDestroyed()) return { ok: false, active: false, restoredCount: 0 };
+  const restoreOriginal = mode === 'original';
+  const script = `(() => {
+    const st = window.__aeroTranslateState;
+    if (!st) return { ok: true, active: false, restoredCount: 0 };
+    const toOriginal = ${restoreOriginal ? 'true' : 'false'};
+    const map = toOriginal ? st.originals : st.translated;
+    let count = 0;
+    if (map && typeof map.forEach === 'function') {
+      map.forEach((val, node) => {
+        if (node && node.isConnected && typeof val === 'string') {
+          node.nodeValue = val;
+          count++;
+        }
+      });
+    }
+    if (toOriginal && st.origTitle !== null) {
+      document.title = st.origTitle;
+    } else if (!toOriginal && st.translatedTitle !== null) {
+      document.title = st.translatedTitle;
+    }
+    st.active = !toOriginal;
+    return { ok: true, active: st.active, restoredCount: count };
+  })()`;
+  try {
+    return await page.executeJavaScriptInIsolatedWorld(1011, [{ code: script }]);
+  } catch {
+    return { ok: false, active: false, restoredCount: 0 };
+  }
+});
+
+ipcMain.handle('translate-text', async (_event, { text, targetLang }) => {
+  return pageTranslator.translateTextSnippet(text, targetLang);
 });
 
 ipcMain.handle('fill-guest-autofill', async (_event, { guestId, profile }) => {

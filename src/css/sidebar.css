@@ -745,6 +745,26 @@
 .favorites-grid:empty { text-align: center; }
 .footer-icon-btn, .group-action-btn { width: 28px; height: 28px; color: var(--sb-text-muted); }
 .ctx-item { width: 100%; }
+
+.tab-preview.is-detaching {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  opacity: 0.96;
+}
+.tab-preview.is-detaching::after {
+  content: 'Nouvelle fenêtre';
+  margin-left: auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  white-space: nowrap;
+}
+html.theme-light .tab-preview.is-detaching::after {
+  background: rgba(0, 0, 0, 0.12);
+  color: #111;
+}
 :focus-visible { outline: 2px solid var(--space-color); outline-offset: -2px; }
 
 .app-shell.sidebar-right .sidebar.collapsed { border: 0; }

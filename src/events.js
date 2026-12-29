@@ -372,6 +372,20 @@ function initEventListeners() {
     saveSettings();
     showToast('Moteur de recherche mis à jour');
   });
+  document.getElementById('setting-search-suggestions')?.addEventListener('change', e => {
+    state.settings.searchSuggestionsEnabled = e.target.checked;
+    saveSettings();
+  });
+  document.getElementById('setting-spellcheck')?.addEventListener('change', e => {
+    state.settings.spellCheckEnabled = e.target.checked;
+    if (typeof syncSettingsVisualControls === 'function') syncSettingsVisualControls();
+    saveSettings();
+  });
+  document.getElementById('setting-spellcheck-langs')?.addEventListener('change', e => {
+    state.settings.spellCheckLanguages = e.target.value;
+    saveSettings();
+    showToast('Langues de correction mises à jour');
+  });
 
   document.getElementById('setting-sidebar-alignment').addEventListener('change', e => {
     state.settings.sidebarAlignment = e.target.value;
@@ -562,7 +576,8 @@ function initEventListeners() {
     else if (action === 'ai-selection-rewrite' && text) { if (typeof runAiActionOnSelection === 'function') runAiActionOnSelection('rewrite', text); }
     else if (action === 'open-find') openFindBar();
     else if (action === 'reader-mode') { if (typeof openReaderMode === 'function') openReaderMode(payload.guestId); }
-    else if (action === 'translate-page') { if (typeof translateCurrentPage === 'function') translateCurrentPage(); }
+    else if (action === 'translate-page') { if (typeof translateCurrentPage === 'function') translateCurrentPage(null, payload.guestId); }
+    else if (action === 'translate-selection' && text) { if (typeof translateSelectedText === 'function') translateSelectedText(text); }
     else if (action === 'print-page') { if (typeof printActiveGuestPage === 'function') printActiveGuestPage(payload.guestId); }
     else if (action === 'autofill-profile') { if (typeof fillActivePageAutofill === 'function') fillActivePageAutofill(payload.guestId); }
     else if (action === 'capture-region') startRegionCapture();
@@ -1252,6 +1267,17 @@ function initTopChromeListeners() {
 
 let spaceSlideCleanupTimer = null;
 
+function reindexActiveTabBySpaceOnDelete(deletedIdx) {
+  if (!state.activeTabBySpace || typeof state.activeTabBySpace !== 'object') return;
+  const next = {};
+  for (const [k, v] of Object.entries(state.activeTabBySpace)) {
+    const idx = Number(k);
+    if (!Number.isInteger(idx) || idx < 0 || idx === deletedIdx) continue;
+    next[idx > deletedIdx ? idx - 1 : idx] = v;
+  }
+  state.activeTabBySpace = next;
+}
+
 function switchSpace(idx, options = {}) {
   if (idx === state.activeSpace) return;
   const prevIdx = state.activeSpace;
@@ -1283,6 +1309,9 @@ function switchSpace(idx, options = {}) {
 
   const previous = state.tabs.find(t => t.id === state.activeTabId.left);
   if (previous) previous.lastAccessed = Date.now();
+  if (prevIdx >= 0 && state.activeTabId.left && state.activeTabBySpace) {
+    state.activeTabBySpace[prevIdx] = state.activeTabId.left;
+  }
   state.activeTabId.left = null;
   state.activeSpace = idx;
   if (!state.settings) state.settings = {};
@@ -1320,11 +1349,21 @@ function switchSpace(idx, options = {}) {
     }, 280);
   }
 
-  const spaceTabs = state.tabs.filter(t => !t.favorite && t.space === idx);
-  if (spaceTabs.length) {
-    const last = spaceTabs.find(t => t.active) || spaceTabs[0];
-    selectTab(last.id, 'left');
-  } else { clearViewport('left'); updateNavState(); }
+  const rememberedId = state.activeTabBySpace?.[idx];
+  const remembered = rememberedId
+    ? state.tabs.find(t => t.id === rememberedId && (t.favorite || t.space === idx))
+    : null;
+  const activeInSpace = state.tabs
+    .filter(t => t.space === idx && t.active)
+    .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0))[0] || null;
+  const firstRegular = state.tabs.find(t => !t.favorite && t.space === idx) || null;
+  const target = remembered || activeInSpace || firstRegular;
+  if (target) {
+    selectTab(target.id, 'left');
+  } else {
+    clearViewport('left');
+    updateNavState();
+  }
   if (typeof syncNewTabPage === 'function') syncNewTabPage();
 }
 

@@ -283,10 +283,10 @@ function showPageContextMenu(payload) {
     menu.appendChild(d);
   };
 
-  const addItem = ({ label, icon = '', shortcut = '', dataAction = '', disabled = false, onClick }) => {
+  const addItem = ({ label, icon = '', shortcut = '', dataAction = '', extraClass = '', disabled = false, onClick }) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'ctx-item';
+    btn.className = extraClass ? `ctx-item ${extraClass}` : 'ctx-item';
     btn.setAttribute('role', 'menuitem');
     if (dataAction) btn.dataset.pageAction = dataAction;
     if (disabled) btn.disabled = true;
@@ -417,6 +417,7 @@ function showPageContextMenu(payload) {
           addItem({
             label: word,
             dataAction: 'spell-suggestion',
+            extraClass: 'is-spell-suggestion',
             onClick: () => sendCmd('replace-misspelling', { text: word })
           });
         }
@@ -480,6 +481,7 @@ function showPageContextMenu(payload) {
       const open = subGroup.classList.toggle('is-open');
       aiToggle.setAttribute('aria-expanded', String(open));
     });
+    addItem({ label: 'Traduire la sélection', dataAction: 'translate-selection', onClick: () => sendUi('translate-selection', { text: snippet }) });
     menu.append(aiToggle, subGroup);
 
     addItem({ label: 'Envoyer vers une Note Aero', icon: PAGE_CTX_ICONS.note, onClick: () => sendUi('selection-to-note', { text: snippet, url: payload.pageURL }) });
@@ -490,7 +492,7 @@ function showPageContextMenu(payload) {
   addItem({ label: 'Ouvrir Aero IA', icon: PAGE_CTX_ICONS.sparkle, shortcut: 'Ctrl+Maj+A', onClick: () => sendUi('open-ai-sidebar') });
   addItem({ label: 'Résumer cette page', icon: PAGE_CTX_ICONS.sparkle, onClick: () => sendUi('ai-summarize-page') });
   addItem({ label: 'Mode lecture', dataAction: 'reader-mode', onClick: () => sendUi('reader-mode') });
-  addItem({ label: 'Traduire la page', dataAction: 'translate-page', onClick: () => sendUi('translate-page') });
+  addItem({ label: 'Traduire la page', dataAction: 'translate-page', onClick: () => sendUi('translate-page', { guestId: payload.guestId }) });
   addItem({ label: 'Imprimer…', shortcut: 'Ctrl+P', dataAction: 'print-page', onClick: () => sendUi('print-page') });
   addItem({ label: 'Rechercher dans la page', icon: PAGE_CTX_ICONS.search, shortcut: 'Ctrl+F', onClick: () => sendUi('open-find') });
   addItem({ label: 'Capturer vers Easel…', icon: PAGE_CTX_ICONS.capture, shortcut: 'Ctrl+Maj+S', onClick: () => sendUi('capture-region') });
@@ -559,9 +561,11 @@ async function handleContextAction(action) {
       break;
     }
     case 'move-to-new-window': {
-      const tab = state.tabs.find(t => t.id === contextTabId);
-      const url = tab && /^https?:\/\//i.test(tab.url || '') ? tab.url : undefined;
-      window.api.send('open-new-window', url ? { url } : {});
+      if (contextTabId && typeof detachTabToNewWindow === 'function') {
+        detachTabToNewWindow(contextTabId);
+      } else {
+        window.api.send('open-new-window', {});
+      }
       break;
     }
     case 'remove-from-folder': {
@@ -680,6 +684,7 @@ async function handleContextAction(action) {
       });
 
       SPACES.splice(deletedIdx, 1);
+      if (typeof reindexActiveTabBySpaceOnDelete === 'function') reindexActiveTabBySpaceOnDelete(deletedIdx);
 
       const newSpace = deletedIdx > 0 ? deletedIdx - 1 : 0;
       state.activeSpace = -1;

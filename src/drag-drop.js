@@ -276,6 +276,21 @@ function setupDragAndDrop() {
   function preview() {
     clearMarker();
     const {x, y} = drag;
+    const isOutsideWindow = x < -20 || x > window.innerWidth + 20 || y < -20 || y > window.innerHeight + 20;
+    if (isOutsideWindow) {
+      const shifts = new Map();
+      addSourceCloseShifts(shifts);
+      applyShifts(shifts, null, 0);
+      setCompactMode(false);
+      drag.ghost?.classList.add('is-detaching');
+      positionGhost();
+      return () => {
+        if (typeof detachTabToNewWindow === 'function') {
+          detachTabToNewWindow(drag.id, { x: Math.round(drag.screenX || 0), y: Math.round(drag.screenY || 0) });
+        }
+      };
+    }
+    drag.ghost?.classList.remove('is-detaching');
     const hit = document.elementFromPoint(x, y);
     if (!hit) return;
 
@@ -538,6 +553,8 @@ function setupDragAndDrop() {
     }
     drag.x = e.clientX;
     drag.y = e.clientY;
+    drag.screenX = e.screenX;
+    drag.screenY = e.screenY;
     positionGhost();
     preview();
   });
@@ -546,6 +563,8 @@ function setupDragAndDrop() {
     if (drag?.pointer !== e.pointerId) return;
     drag.x = e.clientX;
     drag.y = e.clientY;
+    drag.screenX = e.screenX;
+    drag.screenY = e.screenY;
     finish(true);
   });
 
@@ -638,6 +657,23 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
     clearMarker();
     strip.querySelectorAll('.top-folder-pill.drop-target').forEach(el => el.classList.remove('drop-target'));
     const { x, y } = drag;
+    const isOutsideWindow = x < -20 || x > window.innerWidth + 20 || y < -20 || y > window.innerHeight + 20;
+    if (isOutsideWindow) {
+      const shifts = new Map();
+      addSourceCloseShiftsX(shifts);
+      applyTopShifts(shifts);
+      drag.ghost?.classList.remove('is-compact');
+      drag.ghost?.classList.add('is-detaching');
+      if (drag.ghost) {
+        drag.ghost.style.transform = `translate3d(${Math.round(x - 24)}px, ${Math.round(y - 18)}px, 0) scale(1.02)`;
+      }
+      return () => {
+        if (typeof detachTabToNewWindow === 'function') {
+          detachTabToNewWindow(drag.id, { x: Math.round(drag.screenX || 0), y: Math.round(drag.screenY || 0) });
+        }
+      };
+    }
+    drag.ghost?.classList.remove('is-detaching');
     const hit = document.elementFromPoint(x, y);
     if (!hit) return null;
 
@@ -846,6 +882,8 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
     }
     drag.x = e.clientX;
     drag.y = e.clientY;
+    drag.screenX = e.screenX;
+    drag.screenY = e.screenY;
     previewTop();
   });
 
@@ -853,6 +891,8 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
     if (drag?.pointer !== e.pointerId) return;
     drag.x = e.clientX;
     drag.y = e.clientY;
+    drag.screenX = e.screenX;
+    drag.screenY = e.screenY;
     finishTop(true);
   });
 

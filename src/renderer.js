@@ -25,12 +25,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const urlParams = new URLSearchParams(location.search);
   const isSecondaryWin = urlParams.get('secondary') === '1';
   const secondaryInitUrl = urlParams.get('url') || '';
+  const secondaryPrivate = urlParams.get('private') === '1';
 
   // Populate first time tabs if none exist, or render active space tabs
   if (isSecondaryWin) {
     renderTabs();
-    const target = (secondaryInitUrl && /^https?:\/\//i.test(secondaryInitUrl)) ? secondaryInitUrl : 'about:blank';
-    const t = createNewTab(target, false, state.activeSpace, target === 'about:blank' ? 'Nouvel onglet' : secondaryInitUrl);
+    const isValidInit = Boolean(secondaryInitUrl && (/^https?:\/\//i.test(secondaryInitUrl) || /^aero:[a-z0-9_-]{1,40}$/i.test(secondaryInitUrl)));
+    const target = isValidInit ? secondaryInitUrl : 'about:blank';
+    const t = createNewTab(target, false, state.activeSpace, target === 'about:blank' ? 'Nouvel onglet' : secondaryInitUrl, false, { private: secondaryPrivate });
     selectTab(t.id, 'left');
   } else if (state.tabs.length === 0) {
     createDefaultTabs();

@@ -91,6 +91,9 @@
         </div>
         <span class="omnibox-text" id="omnibox-text">Rechercher ou saisir une URL...</span>
         <button class="omnibox-chip hidden" id="omnibox-zoom-badge" title="Réinitialiser le zoom (Ctrl+0)">100%</button>
+        <button type="button" class="omnibox-tool-btn omnibox-translate-btn hidden" id="omnibox-translate-btn" title="Traduction de la page" aria-label="Traduction de la page">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+        </button>
         <button type="button" class="omnibox-tool-btn omnibox-pwd-btn hidden" id="omnibox-pwd-btn" title="Mots de passe" aria-label="Mots de passe">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6"/><path d="M15.5 7.5l3 3L22 7l-3-3"/></svg>
         </button>
@@ -721,6 +724,36 @@
             <div class="find-ai-answer hidden" id="find-ai-answer"></div>
           </div>
 
+          <!-- Floating In-Page Translator Bar (No API Key) -->
+          <div class="translate-bar hidden" id="translate-bar" role="region" aria-label="Traducteur de page">
+            <div class="translate-bar-row">
+              <span class="translate-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+              </span>
+              <span class="translate-status" id="translate-status">Traduction…</span>
+              <select class="translate-lang-select" id="translate-lang-select" aria-label="Langue cible">
+                <option value="fr">Français</option>
+                <option value="en">English</option>
+                <option value="es">Español</option>
+                <option value="de">Deutsch</option>
+                <option value="it">Italiano</option>
+                <option value="pt">Português</option>
+                <option value="nl">Nederlands</option>
+                <option value="ar">العربية</option>
+                <option value="ru">Русский</option>
+                <option value="ja">日本語</option>
+                <option value="ko">한국어</option>
+                <option value="zh-CN">中文</option>
+              </select>
+              <button type="button" class="translate-pill-btn" id="translate-toggle-btn">Original</button>
+              <button type="button" class="translate-close-btn" id="translate-close-btn" title="Fermer" aria-label="Fermer">&times;</button>
+            </div>
+            <div class="translate-selection-box hidden" id="translate-selection-box">
+              <div class="translate-selection-text" id="translate-selection-text"></div>
+              <button type="button" class="translate-pill-btn" id="translate-copy-btn">Copier</button>
+            </div>
+          </div>
+
           <!-- Floating Aero Boost Studio Panel -->
           <div class="boost-panel" id="boost-panel">
             <div class="boost-header">
@@ -1284,6 +1317,45 @@
                     <option value="duckduckgo">DuckDuckGo</option>
                     <option value="bing">Bing</option>
                     <option value="qwant">Qwant</option>
+                  </select>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--bleu">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Suggestions de recherche en direct</strong>
+                    <small>Propose des complétions pendant la frappe (désactivé en navigation privée)</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-search-suggestions" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--vert">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 20 7-14"/><path d="M5 20 12 6"/><path d="M7.5 15h9"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Correcteur orthographique</strong>
+                    <small>Souligne les fautes et propose des corrections dans le clic droit</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-spellcheck" checked><span class="slider"></span></label>
+                </div>
+
+                <div class="reglages-ligne reglages-ligne--empilee setting-item" id="row-spellcheck-langs">
+                  <div class="reglages-ligne__haut">
+                    <span class="reglages-ligne__texte">
+                      <strong>Langues de correction</strong>
+                      <small>Dictionnaires Chromium utilisés simultanément</small>
+                    </span>
+                  </div>
+                  <div class="selecteur-pilule" data-pills-for="setting-spellcheck-langs"></div>
+                  <select id="setting-spellcheck-langs" class="sr-only-select">
+                    <option value="fr,en-US">FR + EN</option>
+                    <option value="fr">Français</option>
+                    <option value="en-US">English</option>
+                    <option value="fr,en-US,es">FR + EN + ES</option>
+                    <option value="fr,en-US,de">FR + EN + DE</option>
                   </select>
                 </div>
               </div>

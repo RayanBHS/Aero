@@ -140,6 +140,22 @@ app.whenReady().then(async () => {
   ipcMain.handle('remove-download-entry', (_, id) => ({ ok: true, id }));
   ipcMain.handle('clear-downloads', () => ({ ok: true, list: [] }));
   ipcMain.handle('pdf-download-file', (_, data) => ({ ok: true, path: 'C:\\Users\\test\\Downloads\\' + (data?.name || 'Document.pdf'), name: data?.name || 'Document.pdf' }));
+  const mockOpenNewWindowCalls = [];
+  ipcMain.on('open-new-window', (_, payload) => { mockOpenNewWindowCalls.push(payload); });
+  ipcMain.handle('search-suggestions', () => []);
+  const mockTranslateCalls = [];
+  ipcMain.handle('translate-guest-page', (_, data) => {
+    mockTranslateCalls.push(['page', data]);
+    return { ok: true, translatedCount: 12, detectedLang: 'en', targetLang: data.targetLang };
+  });
+  ipcMain.handle('restore-guest-translation', (_, data) => {
+    mockTranslateCalls.push(['restore', data]);
+    return { ok: true, active: data.mode === 'translated', restoredCount: 12 };
+  });
+  ipcMain.handle('translate-text', (_, data) => {
+    mockTranslateCalls.push(['text', data]);
+    return { ok: true, text: `Bonjour le monde (${data.targetLang})`, detectedLang: 'en', targetLang: data.targetLang };
+  });
   ipcMain.handle('set-tab-keep-active', (_, data) => {
     lastKeepActiveCall = data;
     return { ok: true, enabled: Boolean(data?.enabled) };
@@ -4129,6 +4145,177 @@ app.whenReady().then(async () => {
     stayedOpenOnDragOut: true,
     badgeShownForSearch: true
   });
+
+  // Switching spaces preserves an open favorite tab per space (even when that same favorite is also opened in another space)
+  const favSpacePersistCheck = await run(`(async () => {
+    const origSpace = state.activeSpace;
+    const origActiveMap = { ...(state.activeTabBySpace || {}) };
+    if (origSpace !== 0) switchSpace(0);
+    const fav = createNewTab('https://example.org/fav-persist', false, 0, 'Fav Persist', true);
+    const sp1Tab = createNewTab('https://example.org/sp1-only', false, 1, 'SP1 Tab', false);
+    selectTab(fav.id, 'left');
+    await new Promise(r => setTimeout(r, 30));
+
+    // Switch to Space 1 and return to Space 0 -> favorite must still be open in Space 0
+    switchSpace(1);
+    await new Promise(r => setTimeout(r, 30));
+    switchSpace(0);
+    await new Promise(r => setTimeout(r, 30));
+    const backToFavAfterOtherTab = state.activeTabId.left === fav.id;
+
+    // Switch to Space 1, open the SAME favorite there, then switch back to Space 0 -> still open in Space 0!
+    switchSpace(1);
+    await new Promise(r => setTimeout(r, 30));
+    selectTab(fav.id, 'left');
+    await new Promise(r => setTimeout(r, 30));
+    switchSpace(0);
+    await new Promise(r => setTimeout(r, 30));
+    const backToFavAfterSameFavInOtherSpace = state.activeTabId.left === fav.id;
+
+    closeTab(fav.id);
+    closeTab(sp1Tab.id);
+    state.activeTabBySpace = origActiveMap;
+    if (state.activeSpace !== origSpace) switchSpace(origSpace);
+    return { backToFavAfterOtherTab, backToFavAfterSameFavInOtherSpace };
+  })()`);
+  assert.deepEqual(favSpacePersistCheck, {
+    backToFavAfterOtherTab: true,
+    backToFavAfterSameFavInOtherSpace: true
+  });
+
+  // Live search suggestions + FR/EN spellcheck settings & context menu + tab detach to new window
+  const dailyTrioCheck = await run(`(async () => {
+    const hasSuggestToggle = Boolean(document.getElementById('setting-search-suggestions'));
+    const hasSpellToggle = Boolean(document.getElementById('setting-spellcheck'));
+    const hasSpellLangs = Boolean(document.getElementById('setting-spellcheck-langs'));
+
+    // Cached live suggestion rendering in command bar
+    setCachedSearchSuggestions('aerotest', state.settings.searchEngine || 'google', ['aerotest suggestion 1', 'aerotest suggestion 2']);
+    openCommandBar(false);
+    const inp = document.getElementById('command-input');
+    inp.value = 'aerotest';
+    renderSuggestions('aerotest');
+    const suggestBadges = Array.from(document.querySelectorAll('#command-results .result-type')).filter(el => el.textContent === 'Suggestion').length;
+    closeCommandBar();
+
+    // Spellcheck suggestion styling in page context menu
+    showPageContextMenu({
+      guestId: 9999,
+      winX: 120,
+      winY: 120,
+      x: 10,
+      y: 10,
+      isEditable: true,
+      misspelledWord: 'bonjor',
+      dictionarySuggestions: ['bonjour', 'bonsoir'],
+      editFlags: { canCut: false, canCopy: false, canPaste: true, canSelectAll: true }
+    });
+    const spellItems = document.querySelectorAll('#page-context-menu .ctx-item.is-spell-suggestion').length;
+    hidePageContextMenu();
+
+    // detachTabToNewWindow moves normal tab (closes it) and keeps pinned/favorite tab (tested via real IPC)
+    const normalTab = createNewTab('https://example.org/detach-normal', false, state.activeSpace, 'Detach Normal', false);
+    const pinnedTab = createNewTab('https://example.org/detach-pinned', true, state.activeSpace, 'Detach Pinned', false);
+    detachTabToNewWindow(normalTab.id, { x: 420, y: 180 });
+    const normalClosed = !state.tabs.some(t => t.id === normalTab.id);
+    detachTabToNewWindow(pinnedTab.id, { x: 450, y: 200 });
+    const pinnedKept = state.tabs.some(t => t.id === pinnedTab.id);
+    closeTab(pinnedTab.id);
+
+    return {
+      hasSuggestToggle,
+      hasSpellToggle,
+      hasSpellLangs,
+      suggestBadges,
+      spellItems,
+      normalClosed,
+      pinnedKept
+    };
+  })()`);
+  await wait(80);
+  assert.deepEqual(dailyTrioCheck, {
+    hasSuggestToggle: true,
+    hasSpellToggle: true,
+    hasSpellLangs: true,
+    suggestBadges: 2,
+    spellItems: 2,
+    normalClosed: true,
+    pinnedKept: true
+  });
+  assert.equal(mockOpenNewWindowCalls.length, 2);
+  assert.deepEqual(mockOpenNewWindowCalls[0], { url: 'https://example.org/detach-normal', x: 420, y: 180 });
+  assert.deepEqual(mockOpenNewWindowCalls[1], { url: 'https://example.org/detach-pinned', x: 450, y: 200 });
+
+  // Zero-API-key in-page translator UI flow
+  const translateUiCheck = await run(`(async () => {
+    const t = createNewTab('https://example.org/article', false, state.activeSpace, 'English Article', false);
+    selectTab(t.id);
+    await new Promise(r => setTimeout(r, 80));
+    const origGetGuest = getActiveGuestInfo;
+    getActiveGuestInfo = () => ({ panel: 'left', tab: t, wv: null, guestId: 7777 });
+
+    try {
+      await translateCurrentPage('fr', 7777);
+      const bar = document.getElementById('translate-bar');
+      const statusEl = document.getElementById('translate-status');
+      const toggleBtn = document.getElementById('translate-toggle-btn');
+      const langSel = document.getElementById('translate-lang-select');
+      const omniboxBtn = document.getElementById('omnibox-translate-btn');
+
+      const openedOk = !bar.classList.contains('hidden') && !omniboxBtn.classList.contains('hidden') && omniboxBtn.classList.contains('is-active');
+      const statusAfterPage = statusEl.textContent;
+      const toggleLabelTranslated = toggleBtn.textContent;
+
+      // Toggle Original -> Traduit
+      toggleBtn.click();
+      await new Promise(r => setTimeout(r, 40));
+      const toggleLabelOriginal = toggleBtn.textContent;
+      const statusOriginal = statusEl.textContent;
+      const omniboxInactive = !omniboxBtn.classList.contains('is-active');
+
+      // Switch target language -> re-translates from original
+      langSel.value = 'es';
+      langSel.dispatchEvent(new Event('change'));
+      await new Promise(r => setTimeout(r, 60));
+      const statusAfterLang = statusEl.textContent;
+      const settingSaved = state.settings.translateTargetLang === 'es';
+
+      // Translate selection snippet
+      await translateSelectedText('Hello world', 'fr');
+      const selBoxShown = !document.getElementById('translate-selection-box').classList.contains('hidden');
+      const selResult = document.getElementById('translate-selection-text').textContent;
+
+      // Close bar
+      document.getElementById('translate-close-btn').click();
+      const closedOk = bar.classList.contains('hidden');
+
+      // Reset preference back to fr
+      state.settings.translateTargetLang = 'fr';
+      closeTab(t.id);
+      return {
+        openedOk, statusAfterPage, toggleLabelTranslated,
+        toggleLabelOriginal, statusOriginal, omniboxInactive,
+        statusAfterLang, settingSaved,
+        selBoxShown, selResult, closedOk
+      };
+    } finally {
+      getActiveGuestInfo = origGetGuest;
+    }
+  })()`);
+  assert.deepEqual(translateUiCheck, {
+    openedOk: true,
+    statusAfterPage: 'Anglais → Français',
+    toggleLabelTranslated: 'Original',
+    toggleLabelOriginal: 'Traduit',
+    statusOriginal: 'Page originale affichée',
+    omniboxInactive: true,
+    statusAfterLang: 'Anglais → Espagnol',
+    settingSaved: true,
+    selBoxShown: true,
+    selResult: 'Bonjour le monde (fr)',
+    closedOk: true
+  });
+  assert.deepEqual(mockTranslateCalls.map(c => c[0]), ['page', 'restore', 'page', 'text']);
 
   assert.deepEqual(errors,[]);
   console.log('Smoke tests passed');

@@ -60,6 +60,9 @@ async function loadUserData() {
       // Arc features toggles
       const setCheck = (id, val) => { const el = document.getElementById(id); if (el) el.checked = val; };
       const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val || ''; };
+      setCheck('setting-search-suggestions', state.settings.searchSuggestionsEnabled !== false);
+      setCheck('setting-spellcheck', state.settings.spellCheckEnabled !== false);
+      setVal('setting-spellcheck-langs', state.settings.spellCheckLanguages || 'fr,en-US');
       setCheck('setting-peek-enabled', state.settings.peekEnabled !== false);
       setCheck('setting-auto-pip', state.settings.autoPipEnabled !== false);
       setCheck('setting-tidy-downloads', state.settings.tidyDownloadsEnabled !== false);

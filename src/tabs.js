@@ -481,6 +481,7 @@ function setupWebviewListeners(wv, tab) {
       tab.url = e.url;
       addToHistory(tab.title, tab.url, tab.private, tab.favicon);
     }
+    if (typeof clearTabTranslationState === 'function') clearTabTranslationState(tab.id);
     tab.lastAccessed = Date.now();
     updateTabDOM(tab);
     if (state.activeTabId[getFocusedPanel()] === tab.id) { updateNavState(); updateOmnibox(tab); }
@@ -796,11 +797,13 @@ function activateSplitGroup(groupId, focusTabId = null) {
   }
 
   const focusedTabId = state.activeTabId[focusSide];
+  if (focusedTabId && state.activeTabBySpace) state.activeTabBySpace[state.activeSpace] = focusedTabId;
   state.tabs.forEach(t => { if (t.space === state.activeSpace) t.active = t.id === focusedTabId; });
   saveTabs();
   renderTabs();
   setFocusedPanel(focusSide);
   if (typeof syncPipPlaceholder === 'function') syncPipPlaceholder();
+  if (typeof syncTranslateBarForActiveTab === 'function') syncTranslateBarForActiveTab();
   return true;
 }
 
@@ -838,6 +841,7 @@ function selectTab(tabId, panel = null, opts = {}) {
       const existingSide = activePanes().find(p => state.activeTabId[p] === tabId);
       if (existingSide) {
         tab.lastAccessed = Date.now();
+        if (state.activeTabBySpace) state.activeTabBySpace[state.activeSpace] = tabId;
         state.tabs.forEach(t => { if (t.space === state.activeSpace) t.active = t.id === tabId; });
         setFocusedPanel(existingSide);
         if (!tab.private) saveTabs();
@@ -884,6 +888,7 @@ function selectTab(tabId, panel = null, opts = {}) {
   tab.lastAccessed = Math.max(Date.now(), outgoingTab ? (outgoingTab.lastAccessed || 0) + 1 : 0);
   tab.sleeping = false;
   state.activeTabId[panel] = tabId;
+  if (state.activeTabBySpace) state.activeTabBySpace[state.activeSpace] = tabId;
   state.focusedPanel = state.splitActive && activePanes().includes(panel) ? panel : 'left';
   if (state.splitActive) {
     const panes = activePanes();
@@ -977,6 +982,7 @@ function selectTab(tabId, panel = null, opts = {}) {
   if (typeof syncAerologiePanes === 'function') syncAerologiePanes();
   if (typeof syncNewTabPage === 'function') syncNewTabPage();
   if (typeof syncPipPlaceholder === 'function') syncPipPlaceholder();
+  if (typeof syncTranslateBarForActiveTab === 'function') syncTranslateBarForActiveTab();
 }
 
 function closeTab(tabId) {
@@ -999,6 +1005,7 @@ function closeTab(tabId) {
   state.mutedTabs.delete(tabId);
   if (typeof destroyAerologieSurface === 'function') destroyAerologieSurface(tabId);
   if (typeof cleanupMediaForTab === 'function') cleanupMediaForTab(tabId);
+  if (typeof clearTabTranslationState === 'function') clearTabTranslationState(tabId);
   if (typeof tabHoverState !== 'undefined' && tabHoverState.tabId === tabId) hideTabHoverCard(true);
   for (const [trSide, tr] of paneTransitions.entries()) {
     if (tr.targetTabId === tabId || tr.outgoingView?.dataset?.id === tabId) {
@@ -1017,6 +1024,11 @@ function closeTab(tabId) {
   }
   const removeIdx = state.tabs.findIndex(t => t.id === tabId);
   if (removeIdx !== -1) state.tabs.splice(removeIdx, 1);
+  if (state.activeTabBySpace) {
+    for (const k of Object.keys(state.activeTabBySpace)) {
+      if (state.activeTabBySpace[k] === tabId) delete state.activeTabBySpace[k];
+    }
+  }
   document.querySelector('#sidebar [data-id="' + tabId + '"]')?.remove();
   const wv = webviewByTabId.get(tabId) || document.querySelector(`webview[data-id="${tabId}"]`);
   if (wv) {
@@ -1050,6 +1062,28 @@ function closeTab(tabId) {
   if (typeof onDevToolsTargetTabClosed === 'function') onDevToolsTargetTabClosed(tabId);
   if (typeof updateSidebarAudioPlayer === 'function') updateSidebarAudioPlayer();
   saveTabs();
+}
+
+function detachTabToNewWindow(tabId, screenPoint = null) {
+  const tab = state.tabs.find(t => t.id === tabId);
+  if (!tab) return false;
+  const payload = {};
+  if (tab.url && (/^https?:\/\//i.test(tab.url) || /^aero:[a-z0-9_-]{1,40}$/i.test(tab.url))) {
+    payload.url = tab.url;
+  }
+  if (tab.private) payload.private = true;
+  if (screenPoint && Number.isFinite(screenPoint.x) && Number.isFinite(screenPoint.y)) {
+    payload.x = Math.round(screenPoint.x);
+    payload.y = Math.round(screenPoint.y);
+  }
+  if (window.api?.send) window.api.send('open-new-window', payload);
+  if (!tab.favorite && !tab.pinned) {
+    closeTab(tabId);
+    if (typeof showToast === 'function') showToast('Onglet détaché dans une nouvelle fenêtre');
+  } else {
+    if (typeof showToast === 'function') showToast('Ouvert dans une nouvelle fenêtre');
+  }
+  return true;
 }
 
 function restoreClosedTab() {
@@ -1086,6 +1120,7 @@ function clearViewport(panel) {
   if (panel === 'left') updateOmnibox(null);
   if (typeof syncNewTabPage === 'function') syncNewTabPage();
   if (typeof syncPipPlaceholder === 'function') syncPipPlaceholder();
+  if (typeof syncTranslateBarForActiveTab === 'function') syncTranslateBarForActiveTab();
 }
 
 function renderTabs() {
@@ -3178,7 +3213,7 @@ function submitNtpValue(rawValue, { isUrl = false } = {}) {
   }
 }
 
-function renderNtpHistory(rawQuery = '') {
+function renderNtpHistory(rawQuery = '', liveSuggestions = null) {
   const panel = document.getElementById('ntp-history-panel');
   if (!panel) return;
   const q = String(rawQuery || '').trim();
@@ -3378,6 +3413,37 @@ function renderNtpHistory(rawQuery = '') {
     const matchedSearches = searchHist
       .filter(it => it.query.toLowerCase().includes(needle) && it.query.toLowerCase() !== needle)
       .slice(0, 6);
+    const seenSearchNorm = new Set([needle, ...matchedSearches.map(s => s.query.toLowerCase())]);
+    if (!isUrl && !exactAeroApp && q.length >= 2 && state.settings.searchSuggestionsEnabled !== false && typeof requestLiveSearchSuggestions === 'function') {
+      const liveList = liveSuggestions !== null
+        ? liveSuggestions
+        : (typeof getCachedSearchSuggestions === 'function' ? getCachedSearchSuggestions(q, se) : null);
+      if (Array.isArray(liveList) && liveList.length) {
+        let added = 0;
+        for (const sText of liveList) {
+          if (added >= 4) break;
+          const norm = sText.toLowerCase();
+          if (seenSearchNorm.has(norm)) continue;
+          seenSearchNorm.add(norm);
+          added++;
+          appendRow({
+            kind: 'search',
+            label: sText,
+            value: sText,
+            isUrl: false,
+            meta: 'Suggestion',
+            removable: false
+          }, iconSearch);
+        }
+      } else if (liveSuggestions === null) {
+        requestLiveSearchSuggestions(q, se, list => {
+          const inp = document.getElementById('ntp-input');
+          if (!inp || inp.value.trim() !== q) return;
+          if (!document.getElementById('ntp-history-panel')?.classList.contains('show')) return;
+          renderNtpHistory(q, list);
+        });
+      }
+    }
     for (const item of matchedSearches) {
       appendRow({
         kind: 'search-history',

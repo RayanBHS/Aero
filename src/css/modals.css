@@ -1251,12 +1251,20 @@ html.theme-light .ctx-danger { color: #dc2626; }
 .page-ctx-nav-btn:disabled { opacity: 0.34; pointer-events: none; }
 .page-ctx-nav-btn svg { width: 15px; height: 15px; }
 
+.ctx-item.is-spell-suggestion {
+  font-weight: 700;
+  color: var(--popup-text);
+}
 .ctx-item-chevron {
   width: 13px !important;
   height: 13px !important;
   transition: transform .16s ease;
 }
-.ctx-item[aria-expanded="true"] .ctx-item-chevron {
+.ctx-item[aria-expanded="true"] .ctx-item.is-spell-suggestion {
+  font-weight: 700;
+  color: var(--popup-text);
+}
+.ctx-item-chevron {
   transform: rotate(90deg);
 }
 .ctx-sub-group {

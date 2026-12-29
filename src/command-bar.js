@@ -15,6 +15,51 @@ const ENGINE_LABELS = {
 
 let cmdPreconnectTimer = null;
 const MAX_CMD_RESULTS = 9;
+const searchSuggestCache = new Map();
+const MAX_SUGGEST_CACHE = 80;
+let searchSuggestTimer = null;
+let searchSuggestSeq = 0;
+
+function getCachedSearchSuggestions(query, engine) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  const key = `${engine || 'google'}\0${q}`;
+  return searchSuggestCache.has(key) ? searchSuggestCache.get(key) : null;
+}
+
+function setCachedSearchSuggestions(query, engine, items) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q || !Array.isArray(items)) return;
+  const key = `${engine || 'google'}\0${q}`;
+  if (searchSuggestCache.has(key)) searchSuggestCache.delete(key);
+  searchSuggestCache.set(key, items);
+  while (searchSuggestCache.size > MAX_SUGGEST_CACHE) {
+    const oldest = searchSuggestCache.keys().next().value;
+    searchSuggestCache.delete(oldest);
+  }
+}
+
+function requestLiveSearchSuggestions(query, engine, onReady) {
+  const q = String(query || '').trim();
+  const eng = engine || 'google';
+  if (q.length < 2 || !window.api?.invoke) return;
+  const cached = getCachedSearchSuggestions(q, eng);
+  if (cached !== null) {
+    onReady(cached);
+    return;
+  }
+  if (searchSuggestTimer) clearTimeout(searchSuggestTimer);
+  const mySeq = ++searchSuggestSeq;
+  searchSuggestTimer = setTimeout(async () => {
+    searchSuggestTimer = null;
+    try {
+      const list = await window.api.invoke('search-suggestions', { query: q, engine: eng });
+      const cleanList = Array.isArray(list) ? list.filter(s => typeof s === 'string' && s.trim()) : [];
+      setCachedSearchSuggestions(q, eng, cleanList);
+      if (mySeq === searchSuggestSeq) onReady(cleanList);
+    } catch {}
+  }, 110);
+}
 const COMMAND_BAR_ACTIONS = [
   { type: 'action', title: 'Nouvel onglet épinglé', action: 'new-pinned' },
   { type: 'action', title: 'Nouvel onglet privé (Ctrl+Maj+N)', action: 'new-private' },
@@ -88,9 +133,10 @@ function handleCommandBarInput(e) {
   renderSuggestions(q);
 }
 
-function renderSuggestions(q) {
+function renderSuggestions(q, liveSuggestions = null) {
   const container = document.getElementById('command-results');
   if (!container) return;
+  const prevSelected = selectedIndex;
   selectedIndex = 0;
   filteredItems = [];
 
@@ -133,6 +179,13 @@ function renderSuggestions(q) {
       filteredItems.push(item);
     }
 
+    const currentTabObj = state.tabs.find(t => t.id === state.activeTabId[getFocusedPanel()]);
+    const canSuggestLive = q.length >= 2 &&
+      !isInputUrl(q) &&
+      !/^aero[.:]/i.test(q) &&
+      state.settings.searchSuggestionsEnabled !== false &&
+      !currentTabObj?.private;
+
     let formattedUrl = '';
     if (isInputUrl(q)) {
       formattedUrl = formatUrl(q);
@@ -152,6 +205,27 @@ function renderSuggestions(q) {
       }
       if (filteredItems.length < MAX_CMD_RESULTS && typeof isAiUnlocked === 'function' && isAiUnlocked()) {
         filteredItems.push({ type: 'ai', title: `Demander à Aero IA : « ${q} »`, query: q });
+      }
+      if (canSuggestLive) {
+        const activeLive = liveSuggestions !== null ? liveSuggestions : getCachedSearchSuggestions(q, se);
+        if (Array.isArray(activeLive) && activeLive.length) {
+          for (let i = 0; i < Math.min(4, activeLive.length) && filteredItems.length < MAX_CMD_RESULTS; i++) {
+            const sText = activeLive[i];
+            filteredItems.push({
+              type: 'suggest',
+              title: sText,
+              url: seUrl + encodeURIComponent(sText),
+              query: sText
+            });
+          }
+        } else if (liveSuggestions === null) {
+          requestLiveSearchSuggestions(q, se, list => {
+            const ov = document.getElementById('command-bar-overlay');
+            const inp = document.getElementById('command-input');
+            if (!ov?.classList.contains('show') || !inp || inp.value.trim() !== q) return;
+            renderSuggestions(q, list);
+          });
+        }
       }
     }
 
@@ -175,6 +249,10 @@ function renderSuggestions(q) {
         filteredItems.push({ type: 'history', title: h.title, url: h.url, favicon: h.favicon || null });
       }
     }
+  }
+
+  if (liveSuggestions !== null && prevSelected > 0 && prevSelected < filteredItems.length) {
+    selectedIndex = prevSelected;
   }
 
   // Resolve favicons ONLY for the ≤ 9 visible results
@@ -239,7 +317,7 @@ function renderSuggestions(q) {
 
     const badge = document.createElement('div');
     badge.className = 'result-type';
-    badge.textContent = item.type === 'tab' ? (SPACES[item.space]?.name || '') : ({history: 'Historique', action: 'Commande', url: 'Lien', file: 'Fichier', ai: 'Aero IA', aerologie: 'Aérologie'}[item.type] || item.type);
+    badge.textContent = item.type === 'tab' ? (SPACES[item.space]?.name || '') : ({history: 'Historique', action: 'Commande', url: 'Lien', file: 'Fichier', ai: 'Aero IA', aerologie: 'Aérologie', suggest: 'Suggestion'}[item.type] || item.type);
     el.appendChild(badge);
 
     el.addEventListener('click', () => execSuggestion(item));
@@ -366,7 +444,7 @@ function execSuggestion(item) {
 
 function getSuggestionSVG(type) {
   if (type === 'ai') return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3z"/><path d="M5 17l.6 1.4L7 19l-1.4.6L5 21l-.6-1.4L3 19l1.4-.6L5 17z"/></svg>';
-  if (type === 'google' || type === 'duckduckgo' || type === 'bing' || type === 'qwant') return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+  if (type === 'google' || type === 'duckduckgo' || type === 'bing' || type === 'qwant' || type === 'suggest') return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
   if (type === 'history') return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
   if (type === 'file') return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
   if (type === 'url') return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
