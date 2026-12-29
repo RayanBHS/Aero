@@ -1917,3 +1917,60 @@ test('page-translator traduit par lots (dict-chrome-ex multi-q), gère le fallba
     'translate-text'
   ]);
 });
+
+test('HTTPS-Only exempte les adresses locales/LAN, valide ses IPC et buildBookmarksHtml génère un export Netscape sûr', () => {
+  const security = require('../security');
+  const imp = require('../browser-importer');
+
+  // HTTPS-Only upgrades public HTTP only
+  assert.equal(security.upgradeHttpToHttps('http://example.com/path?a=1'), 'https://example.com/path?a=1');
+  assert.equal(security.upgradeHttpToHttps('http://localhost:3000/'), null);
+  assert.equal(security.upgradeHttpToHttps('http://127.0.0.1:8080/api'), null);
+  assert.equal(security.upgradeHttpToHttps('http://[::1]:5173/'), null);
+  assert.equal(security.upgradeHttpToHttps('http://192.168.1.10/'), null);
+  assert.equal(security.upgradeHttpToHttps('http://10.0.0.5/'), null);
+  assert.equal(security.upgradeHttpToHttps('http://172.16.0.1/'), null);
+  assert.equal(security.upgradeHttpToHttps('http://printer.local/'), null);
+  assert.equal(security.upgradeHttpToHttps('https://example.com/'), null);
+  assert.equal(security.upgradeHttpToHttps('file:///C:/test.html'), null);
+
+  // Settings & IPC guard validation
+  assert.deepEqual(security.clean('settings', { httpsOnlyEnabled: true }), { httpsOnlyEnabled: true });
+  assert.deepEqual(security.clean('settings', { httpsOnlyEnabled: 'yes' }), {});
+
+  const host = { mainFrame: { url: shellURL }, isDestroyed: () => false };
+  const ipc = new EventEmitter();
+  ipc.handle = (ch, fn) => ipc.on(ch, fn);
+  const g = guard(ipc, () => host);
+  const accepted = [];
+  g.handle('export-bookmarks-html', (_e, p) => accepted.push(p));
+  const ev = { sender: host, senderFrame: host.mainFrame };
+
+  ipc.emit('export-bookmarks-html', ev, { spaces: [], folders: [], tabs: [] });
+  ipc.emit('export-bookmarks-html', ev, { spaces: 'bad', folders: [], tabs: [] });
+  ipc.emit('export-bookmarks-html', ev, null);
+  assert.equal(accepted.length, 1);
+
+  // Netscape HTML Bookmarks Export
+  const html = imp.buildBookmarksHtml({
+    spaces: [{ name: 'Travail & <Dev>' }],
+    folders: [
+      { id: 'f1', name: 'Docs', space: 0 },
+      { id: 'f2', name: 'JS', space: 0, parentId: 'f1' }
+    ],
+    tabs: [
+      { id: 't_fav', favorite: true, title: 'GitHub "Home"', url: 'https://github.com/', space: 0 },
+      { id: 't_bad', favorite: true, title: 'XSS', url: 'javascript:alert(1)', space: 0 },
+      { id: 't_sub', pinned: true, folderId: 'f2', title: 'MDN <Ref>', url: 'https://developer.mozilla.org/', space: 0 },
+      { id: 't_root', pinned: true, title: 'Linear', url: 'https://linear.app/', space: 0 }
+    ]
+  });
+  assert.ok(html.startsWith('<!DOCTYPE NETSCAPE-Bookmark-file-1>'));
+  assert.ok(html.includes('Favoris Aero'));
+  assert.ok(html.includes('Travail &amp; &lt;Dev&gt;'));
+  assert.ok(html.includes('GitHub &quot;Home&quot;'));
+  assert.ok(html.includes('MDN &lt;Ref&gt;'));
+  assert.ok(html.includes('https://developer.mozilla.org/'));
+  assert.ok(html.includes('https://linear.app/'));
+  assert.ok(!html.includes('javascript:alert(1)'));
+});

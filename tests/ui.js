@@ -143,6 +143,7 @@ app.whenReady().then(async () => {
   const mockOpenNewWindowCalls = [];
   ipcMain.on('open-new-window', (_, payload) => { mockOpenNewWindowCalls.push(payload); });
   ipcMain.handle('search-suggestions', () => []);
+  ipcMain.handle('export-bookmarks-html', () => ({ ok: true, filePath: 'C:\\Users\\test\\aero-favoris.html' }));
   const mockTranslateCalls = [];
   ipcMain.handle('translate-guest-page', (_, data) => {
     mockTranslateCalls.push(['page', data]);
@@ -4365,6 +4366,81 @@ app.whenReady().then(async () => {
     zoomAfterReset: '100%',
     boostClosed: true,
     translateBarShown: true
+  });
+
+  // Daily-driver perfection batch: History search/delete/closed tabs, HTTPS-Only, HTML export, tab context actions
+  const perfectionBatchCheck = await run(`(async () => {
+    const hasHttpsToggle = Boolean(document.getElementById('setting-https-only'));
+    const hasExportHtmlBtn = Boolean(document.getElementById('btn-export-bookmarks-html'));
+
+    // History search, delete single entry, and recently closed tab restore
+    const origHistory = [...state.history];
+    const origClosed = [...state.closedTabs];
+    state.history = [
+      { title: 'Aero Docs', url: 'https://aero.example/docs', timestamp: Date.now() },
+      { title: 'Other Site', url: 'https://other.example/', timestamp: Date.now() - 2 * 24 * 60 * 60 * 1000 }
+    ];
+    state.closedTabs = [
+      { title: 'Closed Page', url: 'https://example.org/closed-tab', space: state.activeSpace }
+    ];
+    historyPanelMode = 'all';
+    historySearchQuery = '';
+    renderHistoryPanel();
+    const dateGroups = document.querySelectorAll('#history-list .history-date-group').length;
+
+    const searchInp = document.getElementById('history-search-input');
+    searchInp.value = 'aero';
+    searchInp.dispatchEvent(new Event('input'));
+    const filteredCount = document.querySelectorAll('#history-list .history-item').length;
+    document.querySelector('#history-list .history-item-del').click();
+    const afterDeleteLen = state.history.length;
+
+    // Clear search before switching to recently closed and restore
+    searchInp.value = '';
+    searchInp.dispatchEvent(new Event('input'));
+    document.getElementById('history-tab-closed').click();
+    const closedCountBefore = document.querySelectorAll('#history-list .history-item').length;
+    document.querySelector('#history-list .history-item').click();
+    const restoredTab = state.tabs.find(t => t.url === 'https://example.org/closed-tab');
+
+    // Tab context actions: duplicate & close others
+    const t1 = createNewTab('https://example.org/keep-me', false, state.activeSpace, 'Keep Me', false);
+    const t2 = createNewTab('https://example.org/close-me', false, state.activeSpace, 'Close Me', false);
+    const menuItemsOk = ['reload-tab', 'duplicate-tab', 'mute-tab', 'close-other-tabs']
+      .every(act => Boolean(document.querySelector('#tab-actions .ctx-item[data-action="' + act + '"]')));
+    contextTabId = t1.id;
+    await handleContextAction('duplicate-tab');
+    const dupExists = state.tabs.filter(t => t.url === 'https://example.org/keep-me').length === 2;
+    contextTabId = t1.id;
+    await handleContextAction('close-other-tabs');
+    const t2Closed = !state.tabs.some(t => t.id === t2.id);
+
+    // Cleanup
+    state.history = origHistory;
+    state.closedTabs = origClosed;
+    historyPanelMode = 'all';
+    historySearchQuery = '';
+    if (restoredTab) closeTab(restoredTab.id);
+    if (state.tabs.some(t => t.id === t1.id)) closeTab(t1.id);
+
+    return {
+      hasHttpsToggle, hasExportHtmlBtn,
+      dateGroups, filteredCount, afterDeleteLen,
+      closedCountBefore, restoredOk: Boolean(restoredTab),
+      menuItemsOk, dupExists, t2Closed
+    };
+  })()`);
+  assert.deepEqual(perfectionBatchCheck, {
+    hasHttpsToggle: true,
+    hasExportHtmlBtn: true,
+    dateGroups: 2,
+    filteredCount: 1,
+    afterDeleteLen: 1,
+    closedCountBefore: 1,
+    restoredOk: true,
+    menuItemsOk: true,
+    dupExists: true,
+    t2Closed: true
   });
 
   assert.deepEqual(errors,[]);

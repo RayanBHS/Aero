@@ -90,6 +90,7 @@ const options = {
   aiSelectionActionsEnabled: flag,
   autoUpdateEnabled: flag,
   updateRepo: v => v === '' || (text(v, 140) && /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(v)),
+  httpsOnlyEnabled: flag,
   siteZoom: siteZoomMap,
   translateTargetLang: oneOf(...TRANSLATE_LANGS),
   autofillProfile: autofillProfileValidator,
@@ -376,6 +377,8 @@ function guard(ipc, getHost, isExtraHost = null) {
         if (!record(data) || !Number.isSafeInteger(data.guestId) || !autofillProfileValidator(data.profile)) return;
       } else if (channel === 'export-aero-backup') {
         if (!record(data)) return;
+      } else if (channel === 'export-bookmarks-html') {
+        if (!record(data) || !Array.isArray(data.spaces) || !Array.isArray(data.folders) || !Array.isArray(data.tabs)) return;
       } else if (channel === 'get-aerologie-shortcuts') {
         if (data !== undefined) return;
       } else if (channel === 'set-aerologie-shortcut') {
@@ -441,10 +444,35 @@ function guard(ipc, getHost, isExtraHost = null) {
   };
 }
 
+function upgradeHttpToHttps(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl.startsWith('http://')) return null;
+  let u;
+  try { u = new URL(rawUrl); } catch { return null; }
+  if (u.protocol !== 'http:') return null;
+  const host = (u.hostname || '').toLowerCase();
+  if (!host) return null;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.startsWith('127.') ||
+    host.startsWith('10.') ||
+    host.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+  ) {
+    return null;
+  }
+  u.protocol = 'https:';
+  return u.toString();
+}
+
 function safeFilename(name) {
   const base = path.win32.basename(name).replace(/[<>:"/\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, '_').replace(/[ .]+$/,'');
   if (!base || /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(base)) return 'telechargement';
   return base;
 }
 
-module.exports = {webURL, fileURL, faviconURL, guard, trusted, clean, safeFilename, id, shellURL, allowedPartition};
+module.exports = {webURL, fileURL, faviconURL, upgradeHttpToHttps, guard, trusted, clean, safeFilename, id, shellURL, allowedPartition};

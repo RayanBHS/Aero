@@ -151,6 +151,7 @@ contextBridge.exposeInMainWorld('api', {
       'query-reader-article',
       'fill-guest-autofill',
       'export-aero-backup',
+      'export-bookmarks-html',
       'import-aero-backup'
     ];
     if (validChannels.includes(channel)) {

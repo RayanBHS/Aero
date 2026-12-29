@@ -73,6 +73,7 @@ let blockedCount = 0;
 let blockPatterns = new Set();
 let adBlockerEnabled = initialSettings?.adBlockerEnabled !== false;
 let adBlockerLevel = initialSettings?.adBlockerLevel || 'standard';
+let httpsOnlyEnabled = initialSettings?.httpsOnlyEnabled === true;
 let tidyDownloadsEnabled = initialSettings?.tidyDownloadsEnabled === true;
 let customDownloadDir = (typeof initialSettings?.downloadDir === 'string' && initialSettings.downloadDir && path.win32.isAbsolute(initialSettings.downloadDir))
   ? initialSettings.downloadDir
@@ -882,8 +883,8 @@ function isBlocked(url) {
 let statsTimer;
 function syncAdBlockerForSession(ses) {
   if (!ses || !ses.webRequest) return;
-  const active = adBlockerEnabled && adBlockerLevel !== 'disabled';
-  if (!active) {
+  const blockActive = adBlockerEnabled && adBlockerLevel !== 'disabled';
+  if (!blockActive && !httpsOnlyEnabled) {
     ses.webRequest.onBeforeRequest(null);
     return;
   }
@@ -895,9 +896,16 @@ function syncAdBlockerForSession(ses) {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('ad-blocked', {count:blockedCount});
       }, 500);
       callback({ cancel: true });
-    } else {
-      callback({});
+      return;
     }
+    if (httpsOnlyEnabled && details.resourceType === 'mainFrame') {
+      const upgraded = security.upgradeHttpToHttps(details.url);
+      if (upgraded) {
+        callback({ redirectURL: upgraded });
+        return;
+      }
+    }
+    callback({});
   });
 }
 
@@ -1814,10 +1822,12 @@ ipcMain.on('save-settings', (_event, data) => {
   if (data) {
     const prevAdEnabled = adBlockerEnabled;
     const prevAdLevel = adBlockerLevel;
+    const prevHttpsOnly = httpsOnlyEnabled;
     if (typeof data.adBlockerEnabled !== 'undefined') adBlockerEnabled = data.adBlockerEnabled;
     if (typeof data.adBlockerLevel !== 'undefined') adBlockerLevel = data.adBlockerLevel;
+    if (typeof data.httpsOnlyEnabled === 'boolean') httpsOnlyEnabled = data.httpsOnlyEnabled;
     if (adBlockerLevel !== prevAdLevel) clearHostBlockCache();
-    if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel) syncAdBlockerAllSessions();
+    if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel || httpsOnlyEnabled !== prevHttpsOnly) syncAdBlockerAllSessions();
     if (typeof data.tidyDownloadsEnabled !== 'undefined') tidyDownloadsEnabled = data.tidyDownloadsEnabled;
     if (typeof data.downloadDir === 'string') {
       customDownloadDir = (data.downloadDir && path.win32.isAbsolute(data.downloadDir)) ? data.downloadDir : '';
@@ -1858,10 +1868,12 @@ function applyLoadedSettings(settings) {
   if (!settings) return;
   const prevAdEnabled = adBlockerEnabled;
   const prevAdLevel = adBlockerLevel;
+  const prevHttpsOnly = httpsOnlyEnabled;
   if (typeof settings.adBlockerEnabled !== 'undefined') adBlockerEnabled = settings.adBlockerEnabled;
   if (typeof settings.adBlockerLevel !== 'undefined') adBlockerLevel = settings.adBlockerLevel;
+  if (typeof settings.httpsOnlyEnabled === 'boolean') httpsOnlyEnabled = settings.httpsOnlyEnabled;
   if (adBlockerLevel !== prevAdLevel) clearHostBlockCache();
-  if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel) syncAdBlockerAllSessions();
+  if (adBlockerEnabled !== prevAdEnabled || adBlockerLevel !== prevAdLevel || httpsOnlyEnabled !== prevHttpsOnly) syncAdBlockerAllSessions();
   if (typeof settings.tidyDownloadsEnabled !== 'undefined') tidyDownloadsEnabled = settings.tidyDownloadsEnabled;
   if (typeof settings.downloadDir === 'string') {
     customDownloadDir = (settings.downloadDir && path.win32.isAbsolute(settings.downloadDir)) ? settings.downloadDir : '';
@@ -4031,6 +4043,28 @@ ipcMain.handle('export-aero-backup', async (event, payload) => {
       notes: security.clean('notes', payload.notes || [], true) || []
     };
     await fs.promises.writeFile(res.filePath, JSON.stringify(backup, null, 2), 'utf8');
+    return { ok: true, filePath: res.filePath };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+ipcMain.handle('export-bookmarks-html', async (event, payload) => {
+  const ownerWin = BrowserWindow.fromWebContents(event.sender) || mainWindow;
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const res = await dialog.showSaveDialog(ownerWin, {
+    title: 'Exporter les favoris Aero en HTML',
+    defaultPath: `aero-favoris-${dateStr}.html`,
+    filters: [{ name: 'Favoris HTML (*.html)', extensions: ['html'] }]
+  });
+  if (res.canceled || !res.filePath) return { canceled: true };
+  try {
+    const html = browserImporter.buildBookmarksHtml({
+      spaces: security.clean('spaces', payload.spaces || [], true) || [],
+      folders: security.clean('folders', payload.folders || [], true) || [],
+      tabs: security.clean('tabs', payload.tabs || [], true) || []
+    });
+    await fs.promises.writeFile(res.filePath, html, 'utf8');
     return { ok: true, filePath: res.filePath };
   } catch (err) {
     return { ok: false, error: err.message };

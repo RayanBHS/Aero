@@ -54,6 +54,7 @@ let state = {
     searchSuggestionsEnabled: true,
     spellCheckEnabled: true,
     spellCheckLanguages: 'fr,en-US',
+    httpsOnlyEnabled: false,
     translateTargetLang: 'fr',
     fiveSecPreviewEnabled: true,
     passwordsEnabled: true,

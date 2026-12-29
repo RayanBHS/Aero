@@ -272,6 +272,13 @@
         <span class="popover-title">Historique</span>
         <button class="popover-close" data-close="history-panel">&times;</button>
       </div>
+      <div class="history-toolbar">
+        <div class="history-mode-pills" role="tablist" aria-label="Affichage de l’historique">
+          <button type="button" class="history-mode-pill is-active" id="history-tab-all" data-history-tab="all" role="tab" aria-selected="true">Historique</button>
+          <button type="button" class="history-mode-pill" id="history-tab-closed" data-history-tab="closed" role="tab" aria-selected="false">Récemment fermés</button>
+        </div>
+        <input type="search" id="history-search-input" class="history-search-input" placeholder="Rechercher dans l’historique…" autocomplete="off" spellcheck="false">
+      </div>
       <div class="popover-body" id="history-list">
         <div class="popover-empty">Aucun historique</div>
       </div>
@@ -1480,7 +1487,10 @@
                     <strong>Importer depuis un navigateur</strong>
                     <small>Transférer espaces, favoris, dossiers et sous-dossiers depuis Arc, Dia, Chrome…</small>
                   </span>
-                  <button type="button" class="reglages-bouton" id="btn-open-import-pane">Importer…</button>
+                  <div class="reglages-actions-pair">
+                    <button type="button" class="reglages-bouton" id="btn-open-import-pane">Importer…</button>
+                    <button type="button" class="reglages-bouton reglages-bouton--clair" id="btn-export-bookmarks-html">Exporter HTML</button>
+                  </div>
                 </div>
 
                 <div class="reglages-ligne setting-item">
@@ -1728,6 +1738,17 @@
                     <option value="standard">Standard</option>
                     <option value="strict">Strict</option>
                   </select>
+                </div>
+
+                <div class="reglages-ligne setting-item">
+                  <span class="reglages-icone reglages-icone--bleu">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  </span>
+                  <span class="reglages-ligne__texte">
+                    <strong>Toujours utiliser HTTPS</strong>
+                    <small>Passe automatiquement les sites HTTP en HTTPS (hors adresses locales)</small>
+                  </span>
+                  <label class="switch"><input type="checkbox" id="setting-https-only"><span class="slider"></span></label>
                 </div>
               </div>
             </section>
@@ -2407,7 +2428,12 @@
       <button class="ctx-item" data-action="toggle-keep-active">Garder actif en arrière-plan</button>
       <div class="ctx-ext-group hidden" id="tab-ext-actions"></div>
       <div class="ctx-divider"></div>
+      <button class="ctx-item" data-action="reload-tab">Actualiser l’onglet</button>
+      <button class="ctx-item" data-action="duplicate-tab">Dupliquer l’onglet</button>
+      <button class="ctx-item" data-action="mute-tab">Couper le son</button>
+      <div class="ctx-divider"></div>
       <button class="ctx-item ctx-danger" data-action="close-tab">Fermer l’onglet</button>
+      <button class="ctx-item" data-action="close-other-tabs">Fermer les autres onglets</button>
     </div>
     <div id="folder-actions" hidden>
       <button class="ctx-item" data-action="new-subfolder">Nouveau sous-dossier</button>

@@ -1910,11 +1910,83 @@ function extractWindowsExeIcons(exePaths = []) {
   return result;
 }
 
+function escapeHtmlAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildBookmarksHtml({ spaces = [], folders = [], tabs = [] } = {}) {
+  const safeSpaces = Array.isArray(spaces) ? spaces : [];
+  const safeFolders = Array.isArray(folders) ? folders : [];
+  const safeTabs = Array.isArray(tabs) ? tabs : [];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const isHttp = u => typeof u === 'string' && /^https?:\/\//i.test(u);
+
+  const lines = [
+    '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
+    '<!-- Exported by Aero Browser -->',
+    '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+    '<TITLE>Bookmarks</TITLE>',
+    '<H1>Bookmarks</H1>',
+    '<DL><p>'
+  ];
+
+  const writeLink = (tab, indent) => {
+    const rawUrl = tab?.pinnedUrl && isHttp(tab.pinnedUrl) ? tab.pinnedUrl : tab?.url;
+    if (!isHttp(rawUrl)) return;
+    const title = escapeHtmlAttr(String(tab?.title || rawUrl).slice(0, 240));
+    lines.push(`${indent}<DT><A HREF="${escapeHtmlAttr(rawUrl)}" ADD_DATE="${nowSec}">${title}</A>`);
+  };
+
+  // Favorites folder
+  const favorites = safeTabs.filter(t => t && t.favorite && !t.private && isHttp(t.pinnedUrl || t.url));
+  if (favorites.length) {
+    lines.push(`    <DT><H3 ADD_DATE="${nowSec}">Favoris Aero</H3>`);
+    lines.push('    <DL><p>');
+    for (const fav of favorites) writeLink(fav, '        ');
+    lines.push('    </DL><p>');
+  }
+
+  // Recursive folder writer with cycle guard
+  const writeFolder = (folder, spaceIdx, indent, visited) => {
+    if (!folder || !folder.id || visited.has(folder.id)) return;
+    visited.add(folder.id);
+    const name = escapeHtmlAttr(String(folder.name || 'Dossier').slice(0, 128));
+    lines.push(`${indent}<DT><H3 ADD_DATE="${nowSec}">${name}</H3>`);
+    lines.push(`${indent}<DL><p>`);
+    const childFolders = safeFolders.filter(f => f && f.space === spaceIdx && f.parentId === folder.id);
+    for (const cf of childFolders) writeFolder(cf, spaceIdx, indent + '    ', visited);
+    const folderTabs = safeTabs.filter(t => t && !t.favorite && !t.private && t.space === spaceIdx && t.folderId === folder.id);
+    for (const ft of folderTabs) writeLink(ft, indent + '    ');
+    lines.push(`${indent}</DL><p>`);
+  };
+
+  safeSpaces.forEach((sp, idx) => {
+    const rootFolders = safeFolders.filter(f => f && f.space === idx && !f.parentId);
+    const rootPinned = safeTabs.filter(t => t && !t.favorite && !t.private && t.pinned && !t.folderId && t.space === idx);
+    if (!rootFolders.length && !rootPinned.length) return;
+    const spName = escapeHtmlAttr(String(sp?.name || `Espace ${idx + 1}`).slice(0, 128));
+    lines.push(`    <DT><H3 ADD_DATE="${nowSec}">${spName}</H3>`);
+    lines.push('    <DL><p>');
+    const visited = new Set();
+    for (const rf of rootFolders) writeFolder(rf, idx, '        ', visited);
+    for (const pt of rootPinned) writeLink(pt, '        ');
+    lines.push('    </DL><p>');
+  });
+
+  lines.push('</DL><p>');
+  return lines.join('\n') + '\n';
+}
+
 module.exports = {
   parseArcSidebar,
   parseChromiumBookmarks,
   parseNetscapeBookmarksHtml,
   parsePasswordsCsv,
+  buildBookmarksHtml,
   readChromiumHistorySqlite,
   readChromiumPasswordsSqlite,
   decryptChromiumPasswordValue,

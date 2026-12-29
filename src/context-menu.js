@@ -67,6 +67,16 @@ function showContextMenu(e, tabId, folderId = null) {
       if (action === 'reset-pinned' && !drifted) hide = true;
       if (action === 'remove-from-folder' && !tab.folderId) hide = true;
       if ((action === 'aerologie-open-window' || action === 'aerologie-toggle-startmenu') && !aeroTabApp) hide = true;
+      if (action === 'reload-tab' && aeroTabApp) hide = true;
+      if (action === 'duplicate-tab' && (aeroTabApp || !tab.url)) hide = true;
+      if (action === 'mute-tab') {
+        if (aeroTabApp) hide = true;
+        else button.textContent = state.mutedTabs?.has(tab.id) ? 'Rétablir le son' : 'Couper le son';
+      }
+      if (action === 'close-other-tabs') {
+        const otherClosable = state.tabs.some(t => t.space === tab.space && t.id !== tab.id && !t.favorite && !t.pinned);
+        if (!otherClosable) hide = true;
+      }
       if (action === 'toggle-keep-active') {
         if (aeroTabApp) hide = true;
         else {
@@ -592,6 +602,29 @@ async function handleContextAction(action) {
     case 'toggle-keep-active':
       if (contextTabId && typeof toggleTabKeepActive === 'function') toggleTabKeepActive(contextTabId);
       break;
+    case 'reload-tab': {
+      const wv = document.querySelector(`webview[data-id="${contextTabId}"]`);
+      if (wv) { try { wv.reload(); } catch {} }
+      break;
+    }
+    case 'duplicate-tab': {
+      const tab = state.tabs.find(t => t.id === contextTabId);
+      if (tab?.url) {
+        const dup = createNewTab(tab.url, false, tab.space, tab.title, false, { private: Boolean(tab.private) });
+        selectTab(dup.id);
+      }
+      break;
+    }
+    case 'mute-tab':
+      if (contextTabId && typeof toggleTabMute === 'function') toggleTabMute(contextTabId);
+      break;
+    case 'close-other-tabs': {
+      const tab = state.tabs.find(t => t.id === contextTabId);
+      if (!tab) break;
+      const toClose = state.tabs.filter(t => t.space === tab.space && t.id !== tab.id && !t.favorite && !t.pinned).map(t => t.id);
+      toClose.forEach(id => closeTab(id));
+      break;
+    }
     case 'close-tab':
       closeTab(contextTabId);
       break;

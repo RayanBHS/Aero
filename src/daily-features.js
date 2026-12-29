@@ -780,6 +780,21 @@ async function importAeroFullBackup() {
   if (typeof showToast === 'function') showToast('Sauvegarde Aero restaurée');
 }
 
+async function exportBookmarksHtml() {
+  if (!window.api?.invoke) return;
+  const res = await window.api.invoke('export-bookmarks-html', {
+    spaces: SPACES,
+    folders: state.folders,
+    tabs: state.tabs
+  }).catch(() => ({ ok: false }));
+  if (res?.canceled) return;
+  if (res?.ok) {
+    if (typeof showToast === 'function') showToast('Favoris exportés en HTML');
+  } else {
+    if (typeof showToast === 'function') showToast(res?.error || 'Impossible d’exporter les favoris');
+  }
+}
+
 async function refreshDefaultBrowserUI() {
   const lbl = document.getElementById('default-browser-status');
   const btn = document.getElementById('btn-set-default-browser');
@@ -894,6 +909,7 @@ function initDailyFeatures() {
     setTimeout(refreshDefaultBrowserUI, 800);
   });
   document.getElementById('btn-export-aero-backup')?.addEventListener('click', exportAeroFullBackup);
+  document.getElementById('btn-export-bookmarks-html')?.addEventListener('click', exportBookmarksHtml);
   document.getElementById('btn-import-aero-backup')?.addEventListener('click', importAeroFullBackup);
   refreshDefaultBrowserUI();
 

@@ -386,6 +386,11 @@ function initEventListeners() {
     saveSettings();
     showToast('Langues de correction mises à jour');
   });
+  document.getElementById('setting-https-only')?.addEventListener('change', e => {
+    state.settings.httpsOnlyEnabled = e.target.checked;
+    saveSettings();
+    showToast(e.target.checked ? 'Mode HTTPS uniquement activé' : 'Mode HTTPS uniquement désactivé');
+  });
 
   document.getElementById('setting-sidebar-alignment').addEventListener('change', e => {
     state.settings.sidebarAlignment = e.target.value;

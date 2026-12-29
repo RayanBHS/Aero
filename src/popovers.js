@@ -66,33 +66,157 @@ function closeAllPopovers() {
   if (backdrop) backdrop.classList.remove('show');
 }
 
+let historyPanelMode = 'all';
+let historySearchQuery = '';
+
+function getHistoryDateLabel(ts) {
+  if (!Number.isFinite(ts)) return 'Plus ancien';
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startYesterday = startToday - 24 * 60 * 60 * 1000;
+  const startWeek = startToday - 6 * 24 * 60 * 60 * 1000;
+  if (ts >= startToday) return 'Aujourd’hui';
+  if (ts >= startYesterday) return 'Hier';
+  if (ts >= startWeek) return 'Cette semaine';
+  return 'Plus ancien';
+}
+
+function bindHistoryPanelControls() {
+  const tabAll = document.getElementById('history-tab-all');
+  const tabClosed = document.getElementById('history-tab-closed');
+  const searchInp = document.getElementById('history-search-input');
+
+  if (tabAll && !tabAll.dataset.bound) {
+    tabAll.dataset.bound = 'true';
+    tabAll.addEventListener('click', () => {
+      historyPanelMode = 'all';
+      renderHistoryPanel();
+    });
+  }
+  if (tabClosed && !tabClosed.dataset.bound) {
+    tabClosed.dataset.bound = 'true';
+    tabClosed.addEventListener('click', () => {
+      historyPanelMode = 'closed';
+      renderHistoryPanel();
+    });
+  }
+  if (searchInp && !searchInp.dataset.bound) {
+    searchInp.dataset.bound = 'true';
+    searchInp.addEventListener('input', e => {
+      historySearchQuery = e.target.value || '';
+      renderHistoryPanel();
+    });
+  }
+}
+
+function makeHistoryIconEl(url, favicon) {
+  const icon = document.createElement('div');
+  icon.className = 'history-item-icon';
+  const isFile = typeof url === 'string' && url.startsWith('file://');
+  const fileSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+  const globeSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+  if (isFile) {
+    icon.innerHTML = fileSvg;
+  } else if (typeof renderSiteFaviconInto === 'function') {
+    renderSiteFaviconInto(icon, url, { favicon: favicon || null, fallbackHtml: globeSvg });
+  } else {
+    icon.innerHTML = globeSvg;
+  }
+  return icon;
+}
+
 function renderHistoryPanel() {
+  bindHistoryPanelControls();
   const list = document.getElementById('history-list');
   if (!list) return;
-  list.innerHTML = '';
 
-  if (state.history.length === 0) {
-    list.innerHTML = '<div class="popover-empty">Aucun historique</div>';
+  const tabAll = document.getElementById('history-tab-all');
+  const tabClosed = document.getElementById('history-tab-closed');
+  const searchInp = document.getElementById('history-search-input');
+  const clearBtn = document.getElementById('clear-history-btn');
+  if (tabAll) {
+    const active = historyPanelMode === 'all';
+    tabAll.classList.toggle('is-active', active);
+    tabAll.setAttribute('aria-selected', String(active));
+  }
+  if (tabClosed) {
+    const active = historyPanelMode === 'closed';
+    tabClosed.classList.toggle('is-active', active);
+    tabClosed.setAttribute('aria-selected', String(active));
+  }
+  if (searchInp && searchInp.value !== historySearchQuery) {
+    searchInp.value = historySearchQuery;
+  }
+  if (clearBtn) {
+    clearBtn.style.display = historyPanelMode === 'all' ? '' : 'none';
+  }
+
+  list.innerHTML = '';
+  const needle = historySearchQuery.trim().toLowerCase();
+
+  if (historyPanelMode === 'closed') {
+    const closed = Array.isArray(state.closedTabs) ? state.closedTabs : [];
+    const items = closed
+      .map((entry, idx) => ({ entry, idx }))
+      .reverse()
+      .filter(({ entry }) => !needle || `${entry.title || ''} ${entry.url || ''}`.toLowerCase().includes(needle));
+    if (!items.length) {
+      list.innerHTML = `<div class="popover-empty">${needle ? 'Aucun résultat' : 'Aucun onglet récemment fermé'}</div>`;
+      return;
+    }
+    for (const { entry, idx } of items) {
+      const el = document.createElement('div');
+      el.className = 'history-item';
+      el.appendChild(makeHistoryIconEl(entry.url, entry.favicon));
+
+      const text = document.createElement('div');
+      text.className = 'history-item-text';
+      text.innerText = entry.title || entry.url;
+      el.appendChild(text);
+
+      const badge = document.createElement('div');
+      badge.className = 'history-item-time';
+      badge.innerText = 'Rouvrir';
+      el.appendChild(badge);
+
+      el.addEventListener('click', () => {
+        const targetSpace = Number.isInteger(entry.space) && entry.space >= 0 && entry.space < SPACES.length
+          ? entry.space
+          : state.activeSpace;
+        const t = createNewTab(entry.url, Boolean(entry.pinned), targetSpace, entry.title, Boolean(entry.favorite));
+        if (entry.pinnedUrl) t.pinnedUrl = entry.pinnedUrl;
+        if (entry.folderId) t.folderId = entry.folderId;
+        state.closedTabs.splice(idx, 1);
+        selectTab(t.id, 'left');
+        closeAllPopovers();
+      });
+      list.appendChild(el);
+    }
     return;
   }
 
-  state.history.slice(0, 30).forEach(h => {
+  const filtered = state.history.filter(h =>
+    !needle || `${h.title || ''} ${h.url || ''}`.toLowerCase().includes(needle)
+  );
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="popover-empty">${needle ? 'Aucun résultat' : 'Aucun historique'}</div>`;
+    return;
+  }
+
+  let lastGroup = '';
+  filtered.slice(0, 80).forEach(h => {
+    const grp = getHistoryDateLabel(h.timestamp);
+    if (grp !== lastGroup) {
+      lastGroup = grp;
+      const hdr = document.createElement('div');
+      hdr.className = 'history-date-group';
+      hdr.textContent = grp;
+      list.appendChild(hdr);
+    }
+
     const el = document.createElement('div');
     el.className = 'history-item';
-
-    const icon = document.createElement('div');
-    icon.className = 'history-item-icon';
-    const isFile = typeof h.url === 'string' && h.url.startsWith('file://');
-    const fileSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
-    const globeSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
-    if (isFile) {
-      icon.innerHTML = fileSvg;
-    } else if (typeof renderSiteFaviconInto === 'function') {
-      renderSiteFaviconInto(icon, h.url, { favicon: h.favicon || null, fallbackHtml: globeSvg });
-    } else {
-      icon.innerHTML = globeSvg;
-    }
-    el.appendChild(icon);
+    el.appendChild(makeHistoryIconEl(h.url, h.favicon));
 
     const text = document.createElement('div');
     text.className = 'history-item-text';
@@ -103,6 +227,23 @@ function renderHistoryPanel() {
     time.className = 'history-item-time';
     time.innerText = formatTimeAgo(h.timestamp);
     el.appendChild(time);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'history-item-del';
+    delBtn.title = 'Supprimer de l’historique';
+    delBtn.setAttribute('aria-label', 'Supprimer de l’historique');
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      const idx = state.history.indexOf(h);
+      if (idx !== -1) {
+        state.history.splice(idx, 1);
+        if (typeof saveHistory === 'function') saveHistory();
+        renderHistoryPanel();
+      }
+    });
+    el.appendChild(delBtn);
 
     el.addEventListener('click', () => {
       const t = createNewTab(h.url, false, state.activeSpace, h.title);

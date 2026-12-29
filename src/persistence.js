@@ -63,6 +63,7 @@ async function loadUserData() {
       setCheck('setting-search-suggestions', state.settings.searchSuggestionsEnabled !== false);
       setCheck('setting-spellcheck', state.settings.spellCheckEnabled !== false);
       setVal('setting-spellcheck-langs', state.settings.spellCheckLanguages || 'fr,en-US');
+      setCheck('setting-https-only', state.settings.httpsOnlyEnabled === true);
       setCheck('setting-peek-enabled', state.settings.peekEnabled !== false);
       setCheck('setting-auto-pip', state.settings.autoPipEnabled !== false);
       setCheck('setting-tidy-downloads', state.settings.tidyDownloadsEnabled !== false);
