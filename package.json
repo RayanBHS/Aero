@@ -1,6 +1,6 @@
 {
   "name": "aero-browser",
-  "version": "2.7.1",
+  "version": "2.7.2",
   "description": "Navigateur Chromium ultra-rapide — Aero Browser",
   "author": "RayanBHS",
   "homepage": "https://github.com/RayanBHS/Aero",
@@ -108,7 +108,7 @@
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
-    "electron": "45.8.2",
+    "electron": "45.8.3",
     "electron-builder": "^26.18.0"
   },
   "dependencies": {
