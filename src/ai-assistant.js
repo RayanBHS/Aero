@@ -514,7 +514,8 @@ async function sendAiChatMessage({ prompt, mode = 'chat', selectionText = '', di
 
   const userLabel = displayPrompt || cleanPrompt;
   appendAiMessageBubble('user', userLabel, { mode, selection: selectionText });
-  aiAssistantState.history.push({ role: 'user', content: selectionText ? `${cleanPrompt}\n\n« ${selectionText.slice(0, 4000)} »` : cleanPrompt });
+  const userEntry = { role: 'user', content: selectionText ? `${cleanPrompt}\n\n« ${selectionText.slice(0, 4000)} »` : cleanPrompt };
+  aiAssistantState.history.push(userEntry);
   if (aiAssistantState.history.length > 20) aiAssistantState.history = aiAssistantState.history.slice(-20);
   syncAiAssistantUI();
 
@@ -557,9 +558,15 @@ async function sendAiChatMessage({ prompt, mode = 'chat', selectionText = '', di
       aiAssistantState.history.push({ role: 'assistant', content: res.answer });
       appendAiMessageBubble('assistant', res.answer, { mode });
     } else {
+      if (aiAssistantState.history[aiAssistantState.history.length - 1] === userEntry) {
+        aiAssistantState.history.pop();
+      }
       appendAiMessageBubble('assistant', res?.error || 'Impossible d’obtenir une réponse pour le moment.', { mode, isError: true });
     }
   } catch {
+    if (aiAssistantState.history[aiAssistantState.history.length - 1] === userEntry) {
+      aiAssistantState.history.pop();
+    }
     typing?.remove();
     appendAiMessageBubble('assistant', 'Erreur lors de la communication avec Aero IA.', { mode, isError: true });
   } finally {

@@ -32,6 +32,7 @@ if (hardwareAcceleration && process.platform !== 'win32') {
 app.commandLine.appendSwitch('enable-fast-unload');
 app.commandLine.appendSwitch('enable-quic');
 app.commandLine.appendSwitch('enable-parallel-downloading');
+app.commandLine.appendSwitch('enable-features', 'OverlayScrollbar,FluentOverlayScrollbar');
 if (typeof app.userAgentFallback === 'string' && app.userAgentFallback) {
   app.userAgentFallback = app.userAgentFallback
     .replace(/\s*Electron\/[^\s]+/gi, '')
@@ -150,23 +151,35 @@ async function applyGuestOverlayScrollbar(page) {
   } catch { return; }
   const rgb = currentSpaceRgb;
   const css = `
-    html, body {
-      scrollbar-width: thin !important;
-      scrollbar-color: rgba(${rgb}, 0.55) transparent !important;
-    }
+    ::-webkit-scrollbar,
     *::-webkit-scrollbar {
-      width: 5px !important; height: 5px !important; background: transparent !important;
-    }
-    *::-webkit-scrollbar-button {
-      display: none !important; width: 0 !important; height: 0 !important;
-    }
-    *::-webkit-scrollbar-track,
-    *::-webkit-scrollbar-corner {
+      width: 6px !important;
+      height: 6px !important;
       background: transparent !important;
     }
-    *::-webkit-scrollbar-thumb {
-      background: rgba(${rgb}, 0.52) !important; border-radius: 999px !important;
+    ::-webkit-scrollbar-button,
+    *::-webkit-scrollbar-button {
+      display: none !important;
+      width: 0 !important;
+      height: 0 !important;
     }
+    ::-webkit-scrollbar-track,
+    *::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-track-piece,
+    *::-webkit-scrollbar-track-piece,
+    ::-webkit-scrollbar-corner,
+    *::-webkit-scrollbar-corner {
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+    ::-webkit-scrollbar-thumb,
+    *::-webkit-scrollbar-thumb {
+      background: rgba(${rgb}, 0.52) !important;
+      border-radius: 999px !important;
+      border: none !important;
+    }
+    ::-webkit-scrollbar-thumb:hover,
     *::-webkit-scrollbar-thumb:hover {
       background: rgba(${rgb}, 0.92) !important;
     }
@@ -1509,18 +1522,12 @@ function createWindow() {
     },
     onGuestAttach: page => {
       const guestSes = page.session;
-      let sbTimer = null;
       page.on('dom-ready', () => {
         if (page.isDestroyed() || page._isAeroDevTools) return;
         try { if ((page.getURL() || '') === 'about:blank') return; } catch { return; }
-        if (sbTimer) clearTimeout(sbTimer);
-        sbTimer = setTimeout(() => {
-          sbTimer = null;
-          if (!page.isDestroyed()) applyGuestOverlayScrollbar(page);
-        }, 220);
+        applyGuestOverlayScrollbar(page);
       });
       page.once('destroyed', () => {
-        if (sbTimer) { clearTimeout(sbTimer); sbTimer = null; }
         cleanupEphemeralSessionIfUnused(guestSes, page);
       });
     }
@@ -1659,18 +1666,12 @@ function createSecondaryBrowserWindow(options = {}) {
     },
     onGuestAttach: page => {
       const guestSes = page.session;
-      let sbTimer = null;
       page.on('dom-ready', () => {
         if (page.isDestroyed() || page._isAeroDevTools) return;
         try { if ((page.getURL() || '') === 'about:blank') return; } catch { return; }
-        if (sbTimer) clearTimeout(sbTimer);
-        sbTimer = setTimeout(() => {
-          sbTimer = null;
-          if (!page.isDestroyed()) applyGuestOverlayScrollbar(page);
-        }, 220);
+        applyGuestOverlayScrollbar(page);
       });
       page.once('destroyed', () => {
-        if (sbTimer) { clearTimeout(sbTimer); sbTimer = null; }
         cleanupEphemeralSessionIfUnused(guestSes, page);
       });
     }

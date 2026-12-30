@@ -128,8 +128,13 @@ function resolveConfig(cfg = {}) {
   };
 }
 
-function buildRequest(resolved, { system, messages, maxTokens = 700, temperature = 0.3 }) {
-  const safeMaxTokens = Math.max(16, Math.min(4096, Number.isSafeInteger(maxTokens) ? maxTokens : 700));
+function stripThinkTags(str) {
+  if (typeof str !== 'string') return '';
+  return str.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
+
+function buildRequest(resolved, { system, messages, maxTokens = 1400, temperature = 0.3, reasoningEffort = null }) {
+  const safeMaxTokens = Math.max(16, Math.min(8192, Number.isSafeInteger(maxTokens) ? maxTokens : 1400));
   if (resolved.kind === 'anthropic') {
     const body = JSON.stringify({
       model: resolved.model,
@@ -145,12 +150,16 @@ function buildRequest(resolved, { system, messages, maxTokens = 700, temperature
     if (resolved.apiKey) headers['x-api-key'] = resolved.apiKey;
     return { headers, body };
   }
-  const body = JSON.stringify({
+  const payloadObj = {
     model: resolved.model,
     messages: [{ role: 'system', content: String(system || '') }, ...messages],
     max_tokens: safeMaxTokens,
     temperature
-  });
+  };
+  if (resolved.provider === 'openrouter') {
+    payloadObj.reasoning = { effort: reasoningEffort || 'low', exclude: true };
+  }
+  const body = JSON.stringify(payloadObj);
   const headers = {
     'Content-Type': 'application/json',
     'Content-Length': Buffer.byteLength(body)
@@ -167,25 +176,59 @@ function extractText(json, kind = 'openai') {
   if (!json || typeof json !== 'object') return '';
   if (kind === 'anthropic') {
     if (Array.isArray(json.content)) {
-      return json.content
+      const joined = json.content
         .filter(part => part && part.type === 'text' && typeof part.text === 'string')
         .map(part => part.text)
-        .join('\n')
-        .trim();
+        .join('\n');
+      return stripThinkTags(joined);
     }
     return '';
   }
   const choiceContent = json.choices?.[0]?.message?.content;
-  if (typeof choiceContent === 'string' && choiceContent.trim()) return choiceContent.trim();
+  if (typeof choiceContent === 'string') {
+    const cleaned = stripThinkTags(choiceContent);
+    if (cleaned) return cleaned;
+  }
   if (Array.isArray(choiceContent)) {
     const joined = choiceContent
-      .map(part => (typeof part === 'string' ? part : (typeof part?.text === 'string' ? part.text : '')))
-      .join('')
-      .trim();
-    if (joined) return joined;
+      .filter(part => !(part && typeof part === 'object' && (part.type === 'thinking' || part.type === 'reasoning')))
+      .map(part => (typeof part === 'string' ? part : (typeof part?.text === 'string' ? part.text : (typeof part?.content === 'string' ? part.content : ''))))
+      .join('');
+    const cleaned = stripThinkTags(joined);
+    if (cleaned) return cleaned;
   }
-  if (typeof json.message?.content === 'string' && json.message.content.trim()) return json.message.content.trim();
-  if (typeof json.response === 'string' && json.response.trim()) return json.response.trim();
+  if (typeof json.choices?.[0]?.text === 'string') {
+    const cleaned = stripThinkTags(json.choices[0].text);
+    if (cleaned) return cleaned;
+  }
+  if (typeof json.output_text === 'string') {
+    const cleaned = stripThinkTags(json.output_text);
+    if (cleaned) return cleaned;
+  }
+  if (Array.isArray(json.output)) {
+    const outParts = [];
+    for (const item of json.output) {
+      if (!item || typeof item !== 'object') continue;
+      if (typeof item.text === 'string') outParts.push(item.text);
+      else if (Array.isArray(item.content)) {
+        for (const c of item.content) {
+          if (c && (c.type === 'output_text' || c.type === 'text') && typeof c.text === 'string') {
+            outParts.push(c.text);
+          }
+        }
+      }
+    }
+    const cleaned = stripThinkTags(outParts.join('\n'));
+    if (cleaned) return cleaned;
+  }
+  if (typeof json.message?.content === 'string') {
+    const cleaned = stripThinkTags(json.message.content);
+    if (cleaned) return cleaned;
+  }
+  if (typeof json.response === 'string') {
+    const cleaned = stripThinkTags(json.response);
+    if (cleaned) return cleaned;
+  }
   return '';
 }
 
@@ -204,7 +247,7 @@ function formatHttpError(statusCode, raw = '') {
   return `Erreur API (${statusCode})${suffix}.`;
 }
 
-function chat(cfg, payload = {}, { transport = null } = {}) {
+function chat(cfg, payload = {}, { transport = null, _retried = false } = {}) {
   const resolved = resolveConfig(cfg);
   if (!resolved.configured) {
     return Promise.resolve({
@@ -220,7 +263,7 @@ function chat(cfg, payload = {}, { transport = null } = {}) {
   const system = SYSTEM_PROMPTS[mode];
   const maxTokens = Number.isSafeInteger(payload.maxTokens)
     ? payload.maxTokens
-    : (mode === 'preview' ? 140 : (mode === 'ask' ? 400 : 900));
+    : (mode === 'preview' ? 512 : (mode === 'ask' ? 1400 : 2400));
   const temperature = (mode === 'tidy-tabs' || mode === 'boost-css') ? 0.1 : 0.3;
 
   const contextStr = typeof payload.context === 'string' ? payload.context.slice(0, 24000).trim() : '';
@@ -234,7 +277,13 @@ function chat(cfg, payload = {}, { transport = null } = {}) {
     for (const m of payload.messages.slice(-16)) {
       if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string') continue;
       const content = m.content.trim().slice(0, 12000);
-      if (content) messages.push({ role: m.role, content });
+      if (!content) continue;
+      const prev = messages[messages.length - 1];
+      if (prev && prev.role === m.role) {
+        prev.content = `${prev.content}\n\n${content}`.slice(0, 16000);
+      } else {
+        messages.push({ role: m.role, content });
+      }
     }
   }
 
@@ -258,7 +307,7 @@ function chat(cfg, payload = {}, { transport = null } = {}) {
     try {
       const parsed = new URL(resolved.endpoint);
       const client = transport || (parsed.protocol === 'https:' ? https : http);
-      const req = client.request(parsed, { method: 'POST', headers, timeout: 30000 }, res => {
+      const req = client.request(parsed, { method: 'POST', headers, timeout: 45000 }, res => {
         let raw = '';
         if (typeof res.setEncoding === 'function') res.setEncoding('utf8');
         res.on('data', chunk => {
@@ -273,12 +322,42 @@ function chat(cfg, payload = {}, { transport = null } = {}) {
           }
           try {
             const json = JSON.parse(raw);
+            const bodyErr = json?.error || json?.choices?.[0]?.error;
+            if (bodyErr) {
+              const errCode = Number(bodyErr?.code) || status;
+              resolve({ ok: false, offline: true, error: formatHttpError(errCode, JSON.stringify({ error: bodyErr })) });
+              return;
+            }
             const answer = extractText(json, resolved.kind);
             if (answer) {
               resolve({ ok: true, answer, model: resolved.model, provider: resolved.provider, latencyMs });
-            } else {
-              resolve({ ok: false, offline: true, error: 'Réponse vide du fournisseur IA.' });
+              return;
             }
+            const finishReason = String(
+              json?.choices?.[0]?.finish_reason ||
+              json?.choices?.[0]?.native_finish_reason ||
+              json?.stop_reason ||
+              ''
+            ).toLowerCase();
+            if ((finishReason === 'length' || finishReason === 'max_tokens') && !_retried) {
+              const retryTokens = Math.min(8192, Math.max(4096, maxTokens * 2));
+              chat(cfg, { ...payload, maxTokens: retryTokens }, { transport, _retried: true }).then(resolve);
+              return;
+            }
+            const refusal = json?.choices?.[0]?.message?.refusal;
+            if (typeof refusal === 'string' && refusal.trim()) {
+              resolve({ ok: false, offline: true, error: refusal.trim().slice(0, 240) });
+              return;
+            }
+            if (finishReason === 'content_filter') {
+              resolve({ ok: false, offline: true, error: 'Réponse filtrée par le fournisseur IA.' });
+              return;
+            }
+            if (finishReason === 'length' || finishReason === 'max_tokens') {
+              resolve({ ok: false, offline: true, error: 'Limite de tokens atteinte pendant la réflexion du modèle. Réessayez ou choisissez un modèle plus rapide.' });
+              return;
+            }
+            resolve({ ok: false, offline: true, error: 'Réponse vide du fournisseur IA.' });
           } catch {
             resolve({ ok: false, offline: true, error: 'Réponse JSON invalide du fournisseur IA.' });
           }
@@ -302,7 +381,7 @@ function chat(cfg, payload = {}, { transport = null } = {}) {
 function testConnection(cfg, { transport = null } = {}) {
   return chat(
     cfg,
-    { prompt: 'Réponds uniquement OK.', context: '', mode: 'ask', maxTokens: 16 },
+    { prompt: 'Réponds uniquement OK.', context: '', mode: 'ask', maxTokens: 128 },
     { transport }
   );
 }

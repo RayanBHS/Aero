@@ -134,13 +134,22 @@ app.on('browser-window-created',(_,win) => {
       assert.equal(await page.executeJavaScript('typeof window.api'), 'undefined');
       assert.equal(await page.executeJavaScript('typeof require'), 'undefined');
       assert.equal(await page.executeJavaScript('!document.querySelector("[data-aero-scrollbar]")'), true);
-      let sbWidth = '';
+      let sbInfo = null;
       for (let i = 0; i < 15; i++) {
-        sbWidth = await page.executeJavaScript('getComputedStyle(document.documentElement).scrollbarWidth');
-        if (sbWidth === 'thin') break;
+        sbInfo = await page.executeJavaScript(`(() => {
+          const sb = getComputedStyle(document.documentElement, '::-webkit-scrollbar');
+          return {
+            width: sb.width,
+            bg: sb.backgroundColor,
+            scrollbarWidth: getComputedStyle(document.documentElement).scrollbarWidth
+          };
+        })()`);
+        if (sbInfo && sbInfo.width === '6px') break;
         await wait(80);
       }
-      assert.equal(sbWidth, 'thin');
+      assert.equal(sbInfo.width, '6px');
+      assert.equal(sbInfo.bg, 'rgba(0, 0, 0, 0)');
+      assert.equal(sbInfo.scrollbarWidth, 'auto');
       assert.equal(page.getLastWebPreferences().sandbox,true);
       assert.equal(page.getLastWebPreferences().contextIsolation,true);
       assert.equal(await run("window.api.invoke('reset-permissions')"),true);

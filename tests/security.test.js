@@ -2683,6 +2683,11 @@ test('performance cleanup regressions stay fixed', () => {
   const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
   assert.ok(!mainSrc.includes('OVERLAY_SCROLLBAR_SCRIPT'));
   assert.ok(!mainSrc.includes('__aeroUpdateScrollbarColor'));
+  assert.match(mainSrc, /enable-features',\s*'OverlayScrollbar,FluentOverlayScrollbar'/);
+  const sbFnMatch = mainSrc.match(/async function applyGuestOverlayScrollbar\(page\) \{[\s\S]*?\n\}/);
+  assert.ok(sbFnMatch);
+  assert.ok(!sbFnMatch[0].includes('scrollbar-width: thin'));
+  assert.ok(!sbFnMatch[0].includes('scrollbar-color:'));
 
   const tabsSrc = fs.readFileSync(path.join(rootDir, 'src', 'tabs.js'), 'utf8');
   assert.match(tabsSrc, /let splitColorWatchTimer = null;/);
@@ -3109,4 +3114,106 @@ test('Lot 7: DevTools observer borné, Split swap/closeTabsBatch/LRU, drag rect 
   const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
   assert.ok(pkg.description.includes('—'));
   assert.ok(!pkg.description.includes('â€'));
+});
+
+test('Aero IA: reasoning OpenRouter, erreurs HTTP 200, retry length, extractText & historique', async () => {
+  const aiService = require('../ai-service');
+  const orCfg = aiService.resolveConfig({ provider: 'openrouter', apiKey: 'sk-or-v1-test999' });
+  const reqObj = aiService.buildRequest(orCfg, { system: 'Sys', messages: [{ role: 'user', content: 'Salut' }], maxTokens: 6000 });
+  const reqBody = JSON.parse(reqObj.body);
+  assert.deepEqual(reqBody.reasoning, { effort: 'low', exclude: true });
+  assert.equal(reqBody.max_tokens, 6000);
+
+  // extractText strips <think>, skips thinking parts, supports output_text & choices[].text
+  assert.equal(aiService.extractText({ choices: [{ message: { content: '<think>secret</think>Bonjour !' } }] }), 'Bonjour !');
+  assert.equal(aiService.extractText({ choices: [{ message: { content: [{ type: 'thinking', text: 'plan' }, { type: 'text', text: 'Réponse' }] } }] }), 'Réponse');
+  assert.equal(aiService.extractText({ output_text: 'Via responses API' }), 'Via responses API');
+  assert.equal(aiService.extractText({ choices: [{ text: 'Via completions' }] }), 'Via completions');
+
+  // HTTP 200 embedded error (OpenRouter style) surfaces real message instead of "Réponse vide"
+  const err200Transport = {
+    request(_url, _opts, cb) {
+      const req = new EventEmitter();
+      req.write = () => {};
+      req.destroy = () => {};
+      req.end = () => {
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.setEncoding = () => {};
+        cb(res);
+        res.emit('data', JSON.stringify({ error: { code: 429, message: 'Provider rate-limited' } }));
+        res.emit('end');
+      };
+      return req;
+    }
+  };
+  const errRes = await aiService.chat(orCfg, { mode: 'chat', prompt: 'Test' }, { transport: err200Transport });
+  assert.equal(errRes.ok, false);
+  assert.match(errRes.error, /429/);
+  assert.match(errRes.error, /Provider rate-limited/);
+
+  // Auto-retry once on finish_reason === 'length' with empty content
+  let calls = 0;
+  const seenTokens = [];
+  let seenMessages = null;
+  const retryTransport = {
+    request(_url, _opts, cb) {
+      calls++;
+      let written = '';
+      const req = new EventEmitter();
+      req.write = c => { written += c; };
+      req.destroy = () => {};
+      req.end = () => {
+        const parsed = JSON.parse(written);
+        seenTokens.push(parsed.max_tokens);
+        if (calls === 1) seenMessages = parsed.messages;
+        const res = new EventEmitter();
+        res.statusCode = 200;
+        res.setEncoding = () => {};
+        cb(res);
+        const body = calls === 1
+          ? { choices: [{ message: { content: '' }, finish_reason: 'length' }] }
+          : { choices: [{ message: { content: 'Le panuozzo classique est excellent !' }, finish_reason: 'stop' }] };
+        res.emit('data', JSON.stringify(body));
+        res.emit('end');
+      };
+      return req;
+    }
+  };
+  const retryRes = await aiService.chat(
+    orCfg,
+    { mode: 'chat', messages: [{ role: 'user', content: 'A' }, { role: 'user', content: 'B' }] },
+    { transport: retryTransport }
+  );
+  assert.equal(retryRes.ok, true);
+  assert.equal(retryRes.answer, 'Le panuozzo classique est excellent !');
+  assert.equal(calls, 2);
+  assert.ok(seenTokens[1] > seenTokens[0]);
+  // Consecutive same-role user messages merged into a single turn
+  assert.equal(seenMessages.filter(m => m.role === 'user').length, 1);
+  assert.match(seenMessages[1].content, /A[\s\S]*B/);
+
+  // testConnection uses maxTokens >= 128
+  let testMaxTokens = 0;
+  await aiService.testConnection(orCfg, {
+    transport: {
+      request(_url, _opts, cb) {
+        let w = '';
+        const req = new EventEmitter();
+        req.write = c => { w += c; };
+        req.destroy = () => {};
+        req.end = () => {
+          testMaxTokens = JSON.parse(w).max_tokens;
+          const res = new EventEmitter();
+          res.statusCode = 200;
+          res.setEncoding = () => {};
+          cb(res);
+          res.emit('data', JSON.stringify({ choices: [{ message: { content: 'OK' } }] }));
+          res.emit('end');
+        };
+        return req;
+      }
+    }
+  });
+  assert.ok(testMaxTokens >= 128);
 });
