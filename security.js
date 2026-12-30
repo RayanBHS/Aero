@@ -1,3 +1,4 @@
+const net = require('node:net');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const shellURL = pathToFileURL(path.join(__dirname, 'index.html')).href;
@@ -541,4 +542,134 @@ function safeFilename(name) {
   return base;
 }
 
-module.exports = {webURL, fileURL, faviconURL, upgradeHttpToHttps, guard, trusted, clean, safeFilename, id, shellURL, allowedPartition};
+function mergeNotes(existing, incoming, baseVersions) {
+  const curList = Array.isArray(existing) ? existing : [];
+  const incList = Array.isArray(incoming) ? incoming : [];
+  if (!baseVersions || !(baseVersions instanceof Map)) {
+    return incList.slice(0, 10000);
+  }
+  const existingById = new Map(curList.map(n => [n.id, n]));
+  const merged = [];
+  const seen = new Set();
+
+  for (const inc of incList) {
+    if (!inc || !id(inc.id) || seen.has(inc.id)) continue;
+    const cur = existingById.get(inc.id);
+    const baseTs = baseVersions.get(inc.id);
+    const incTs = Number.isFinite(inc.updatedAt) ? inc.updatedAt : 0;
+    if (!cur) {
+      // If another window deleted this note while it remained unchanged here, keep the deletion.
+      if (baseTs !== undefined && incTs <= baseTs) continue;
+      seen.add(inc.id);
+      merged.push(inc);
+      continue;
+    }
+    const curTs = Number.isFinite(cur.updatedAt) ? cur.updatedAt : 0;
+    seen.add(inc.id);
+    if (curTs > incTs) {
+      merged.push(cur);
+    } else {
+      merged.push(inc);
+    }
+  }
+
+  for (const cur of curList) {
+    if (!cur || !id(cur.id) || seen.has(cur.id)) continue;
+    const baseTs = baseVersions.get(cur.id);
+    const curTs = Number.isFinite(cur.updatedAt) ? cur.updatedAt : 0;
+    // Preserve notes created by another window after sender's base, or edited more recently there.
+    if (baseTs === undefined || curTs > baseTs) {
+      seen.add(cur.id);
+      merged.push(cur);
+    }
+  }
+
+  return merged.slice(0, 10000);
+}
+
+function isBlockedPrivateIpOrHost(rawHost) {
+  const h = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0') return true;
+  if (h.startsWith('::ffff:')) {
+    return isBlockedPrivateIpOrHost(h.slice(7));
+  }
+  const ipVer = net.isIP(h);
+  if (ipVer === 4) {
+    const parts = h.split('.').map(Number);
+    if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (ipVer === 6) {
+    if (h === '::1' || h === '::') return true;
+    if (/^(?:fe80|fe[89ab]|fc|fd)/i.test(h)) return true;
+    return false;
+  }
+  return false;
+}
+
+async function readResponseBytesWithLimit(res, maxBytes) {
+  if (!res || !Number.isFinite(maxBytes) || maxBytes <= 0) return null;
+  const clRaw = res.headers?.get?.('content-length');
+  if (clRaw !== null && clRaw !== undefined && clRaw !== '') {
+    const cl = Number(clRaw);
+    if (Number.isFinite(cl) && cl > maxBytes) {
+      try { res.body?.cancel?.().catch?.(() => {}); } catch {}
+      return null;
+    }
+  }
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || !value.byteLength) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      }
+      return Buffer.concat(chunks, total);
+    } catch {
+      try { await reader.cancel().catch(() => {}); } catch {}
+      return null;
+    }
+  }
+  if (typeof res.arrayBuffer === 'function') {
+    try {
+      const ab = await res.arrayBuffer();
+      if (!ab || ab.byteLength > maxBytes) return null;
+      return Buffer.from(ab);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function sanitizeBoostCss(rawCss) {
+  if (typeof rawCss !== 'string' || !rawCss) return '';
+  let css = rawCss.replace(/^```(?:css)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  css = css.replace(/@import\b[^;]*(?:;|$)/gi, '');
+  css = css.replace(/expression\s*\([^)]*\)/gi, 'none');
+  css = css.replace(/-moz-binding\s*:[^;]*(?:;|$)/gi, '');
+  css = css.replace(/url\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (_m, _q, inner) => {
+    const val = String(inner || '').trim();
+    if (/^#[a-z0-9_-]+$/i.test(val)) return `url(${val})`;
+    if (/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(val)) return `url("${val}")`;
+    return 'none';
+  });
+  return css.trim();
+}
+
+module.exports = {webURL, fileURL, faviconURL, upgradeHttpToHttps, isBlockedPrivateIpOrHost, readResponseBytesWithLimit, sanitizeBoostCss, guard, trusted, clean, mergeNotes, safeFilename, id, shellURL, allowedPartition};

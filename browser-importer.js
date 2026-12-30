@@ -11,7 +11,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
+
+function execFileAsync(file, args, { input, timeout = 5000, maxBuffer = 4 * 1024 * 1024, windowsHide = true } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(file, args, { encoding: 'utf8', windowsHide, timeout, maxBuffer }, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(typeof stdout === 'string' ? stdout : String(stdout || ''));
+    });
+    if (input !== undefined && child && child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
+  });
+}
 
 const POWERSHELL_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const REG_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
@@ -824,7 +837,7 @@ function readChromiumHistorySqlite(historyPath, { security, limit = DEFAULT_HIST
   return Array.isArray(result) ? result : [];
 }
 
-function unwrapWindowsDpapiKey(dpapiBlob) {
+async function unwrapWindowsDpapiKeyAsync(dpapiBlob) {
   if (process.platform !== 'win32' || !dpapiBlob || !dpapiBlob.length) return null;
   try {
     const psScript = [
@@ -836,13 +849,11 @@ function unwrapWindowsDpapiKey(dpapiBlob) {
       '[Convert]::ToBase64String($plain)'
     ].join('\n');
     const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-    const stdout = execFileSync(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+    const stdout = (await execFileAsync(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       input: Buffer.from(dpapiBlob).toString('base64'),
-      encoding: 'utf8',
-      windowsHide: true,
       timeout: 5000,
       maxBuffer: 1024 * 1024
-    }).trim();
+    })).trim();
     if (!stdout) return null;
     const key = Buffer.from(stdout, 'base64');
     return key.length === 32 ? key : null;
@@ -884,21 +895,36 @@ function hasDpapiEncryptedKey(localStatePath) {
   }
 }
 
-function loadChromiumMasterKey(localStatePath, unwrapKeyFn) {
+function readDpapiEncryptedKeyBlob(localStatePath) {
   const ls = readJsonSafe(localStatePath);
   const encB64 = ls?.os_crypt?.encrypted_key;
   if (typeof encB64 !== 'string' || !encB64) return null;
-  let raw = null;
   try {
-    raw = Buffer.from(encB64, 'base64');
+    const raw = Buffer.from(encB64, 'base64');
+    if (!raw || raw.length <= 5 || raw.subarray(0, 5).toString('latin1') !== 'DPAPI') return null;
+    return raw.subarray(5);
   } catch {
     return null;
   }
-  if (!raw || raw.length <= 5 || raw.subarray(0, 5).toString('latin1') !== 'DPAPI') return null;
-  const unwrapper = typeof unwrapKeyFn === 'function' ? unwrapKeyFn : unwrapWindowsDpapiKey;
-  const key = unwrapper(raw.subarray(5));
+}
+
+function loadChromiumMasterKey(localStatePath, unwrapKeyFn) {
+  const blob = readDpapiEncryptedKeyBlob(localStatePath);
+  if (!blob || typeof unwrapKeyFn !== 'function') return null;
+  const key = unwrapKeyFn(blob);
   if (!key || key.length !== 32) return null;
   return Buffer.isBuffer(key) ? key : Buffer.from(key);
+}
+
+async function readChromiumPasswordsSqliteAsync(loginDataPaths, localStatePath, opts = {}) {
+  if (opts.countOnly || typeof opts.unwrapKeyFn === 'function') {
+    return readChromiumPasswordsSqlite(loginDataPaths, localStatePath, opts);
+  }
+  const blob = readDpapiEncryptedKeyBlob(localStatePath);
+  if (!blob) return { passwords: [], count: 0 };
+  const key = await unwrapWindowsDpapiKeyAsync(blob);
+  if (!key) return { passwords: [], count: 0 };
+  return readChromiumPasswordsSqlite(loginDataPaths, localStatePath, { ...opts, unwrapKeyFn: () => key });
 }
 
 function normalizeLoginUrlAndHost(rawUrl, security) {
@@ -1210,7 +1236,7 @@ function parseExePathFromCommand(rawCmd, env = process.env) {
   return candidate && /\.exe$/i.test(candidate) ? candidate : '';
 }
 
-function discoverWindowsRegistryBrowsers(env = process.env) {
+async function discoverWindowsRegistryBrowsers(env = process.env) {
   const roots = [
     { query: 'HKLM\\SOFTWARE\\Clients\\StartMenuInternet', full: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Clients\\StartMenuInternet' },
     { query: 'HKCU\\SOFTWARE\\Clients\\StartMenuInternet', full: 'HKEY_CURRENT_USER\\SOFTWARE\\Clients\\StartMenuInternet' },
@@ -1218,18 +1244,17 @@ function discoverWindowsRegistryBrowsers(env = process.env) {
   ];
   const entriesByKey = new Map();
 
-  for (const root of roots) {
-    let output = '';
-    try {
-      output = execFileSync(REG_EXE, ['query', root.query, '/s'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 4000,
-        maxBuffer: 4 * 1024 * 1024
-      });
-    } catch {
-      continue;
-    }
+  const outputs = await Promise.all(roots.map(root =>
+    execFileAsync(REG_EXE, ['query', root.query, '/s'], {
+      timeout: 4000,
+      maxBuffer: 4 * 1024 * 1024
+    }).catch(() => '')
+  ));
+
+  for (let ri = 0; ri < roots.length; ri++) {
+    const root = roots[ri];
+    const output = outputs[ri];
+    if (!output) continue;
 
     let currentKey = '';
     for (const rawLine of output.split(/\r?\n/)) {
@@ -1281,15 +1306,13 @@ function discoverWindowsRegistryBrowsers(env = process.env) {
   return out;
 }
 
-function findAppxPackageRoots(prefixes = []) {
+async function findAppxPackageRoots(prefixes = []) {
   const result = {};
   if (!prefixes.length) return result;
   const regRoot = 'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages';
   let output = '';
   try {
-    output = execFileSync(REG_EXE, ['query', regRoot, '/s', '/v', 'PackageRootFolder'], {
-      encoding: 'utf8',
-      windowsHide: true,
+    output = await execFileAsync(REG_EXE, ['query', regRoot, '/s', '/v', 'PackageRootFolder'], {
       timeout: 5000,
       maxBuffer: 8 * 1024 * 1024
     });
@@ -1453,7 +1476,7 @@ function classifyRegistryBrowser(regEntry, env = process.env) {
   };
 }
 
-function detectInstalledBrowsers({ env = process.env, platform = process.platform } = {}) {
+async function detectInstalledBrowsers({ env = process.env, platform = process.platform } = {}) {
   const sources = [];
   const seenKeys = new Set();
   const exeByBrowserId = new Map();
@@ -1464,8 +1487,10 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
   let appxRoots = {};
   let registryBrowsers = [];
   if (platform === 'win32') {
-    appxRoots = findAppxPackageRoots(['TheBrowserCompany.Arc_', 'TheBrowserCompany.Dia_']);
-    registryBrowsers = discoverWindowsRegistryBrowsers(env);
+    [appxRoots, registryBrowsers] = await Promise.all([
+      findAppxPackageRoots(['TheBrowserCompany.Arc_', 'TheBrowserCompany.Dia_']),
+      discoverWindowsRegistryBrowsers(env)
+    ]);
     for (const rb of registryBrowsers) {
       const cls = classifyRegistryBrowser(rb, env);
       if (!exeByBrowserId.has(cls.browserId)) exeByBrowserId.set(cls.browserId, rb.exePath);
@@ -1728,7 +1753,7 @@ function detectInstalledBrowsers({ env = process.env, platform = process.platfor
 // =============================================
 // 7. UNIFIED SOURCE & FILE LOADERS
 // =============================================
-function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, includeHistory = true, passwordMode = 'none', unwrapKeyFn } = {}) {
+async function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, includeHistory = true, passwordMode = 'none', unwrapKeyFn } = {}) {
   if (!source || !source._internalPaths) {
     const empty = emptyBundle();
     return { ...empty, stats: computeStats(empty), spaceList: [], diaEncryptedNotice: false };
@@ -1751,7 +1776,7 @@ function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, inclu
     }
     let passwordCount = 0;
     if ((passwordMode === 'count' || passwordMode === 'decrypt') && Array.isArray(p.loginDataPaths) && p.loginDataPaths.length && p.localStatePath) {
-      const pwdRes = readChromiumPasswordsSqlite(p.loginDataPaths, p.localStatePath, {
+      const pwdRes = await readChromiumPasswordsSqliteAsync(p.loginDataPaths, p.localStatePath, {
         security,
         countOnly: passwordMode === 'count',
         unwrapKeyFn
@@ -1782,7 +1807,7 @@ function loadSourceBundle(source, { security, rootFoldersAsSpaces = false, inclu
     }
     let passwordCount = 0;
     if ((passwordMode === 'count' || passwordMode === 'decrypt') && Array.isArray(p.loginDataPaths) && p.loginDataPaths.length && p.localStatePath) {
-      const pwdRes = readChromiumPasswordsSqlite(p.loginDataPaths, p.localStatePath, {
+      const pwdRes = await readChromiumPasswordsSqliteAsync(p.loginDataPaths, p.localStatePath, {
         security,
         countOnly: passwordMode === 'count',
         unwrapKeyFn
@@ -1856,7 +1881,7 @@ function parseImportedFile(filePath, { security, rootFoldersAsSpaces = false } =
   return null;
 }
 
-function extractWindowsExeIcons(exePaths = []) {
+async function extractWindowsExeIcons(exePaths = []) {
   const result = new Map();
   if (process.platform !== 'win32') return result;
   const unique = [...new Set(exePaths.filter(p => typeof p === 'string' && p && /\.exe$/i.test(p) && fs.existsSync(p)))];
@@ -1866,7 +1891,7 @@ function extractWindowsExeIcons(exePaths = []) {
   let tmpFile = '';
   try {
     tmpFile = path.join(os.tmpdir(), `aero-icons-${crypto.randomBytes(6).toString('hex')}.json`);
-    fs.writeFileSync(tmpFile, JSON.stringify(unique), 'utf8');
+    await fs.promises.writeFile(tmpFile, JSON.stringify(unique), 'utf8');
     const psScript = [
       'Add-Type -AssemblyName System.Drawing',
       "$code = 'using System; using System.Runtime.InteropServices; public static class AeroWinIco { [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern uint PrivateExtractIcons(string f, int i, int cx, int cy, IntPtr[] h, uint[] id, uint n, uint fl); [DllImport(\"user32.dll\")] public static extern bool DestroyIcon(IntPtr h); }'",
@@ -1891,12 +1916,10 @@ function extractWindowsExeIcons(exePaths = []) {
     ].join('\n');
 
     const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-    const stdout = execFileSync(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-      encoding: 'utf8',
-      windowsHide: true,
+    const stdout = (await execFileAsync(POWERSHELL_EXE, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       timeout: 6000,
       maxBuffer: 8 * 1024 * 1024
-    }).trim();
+    })).trim();
     if (stdout && stdout.startsWith('{')) {
       const parsed = JSON.parse(stdout);
       for (const [k, v] of Object.entries(parsed)) {
@@ -1908,7 +1931,7 @@ function extractWindowsExeIcons(exePaths = []) {
   } catch {
   } finally {
     if (tmpFile) {
-      try { fs.unlinkSync(tmpFile); } catch {}
+      await fs.promises.unlink(tmpFile).catch(() => {});
     }
   }
   return result;

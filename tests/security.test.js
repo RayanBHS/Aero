@@ -2916,3 +2916,197 @@ test('Lot 4 tests repair & dead code purge stay enforced', () => {
   const contentCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'content.css'), 'utf8');
   assert.ok(!contentCss.includes('.placeholder-logo'));
 });
+
+test('Lot 5: fusion 3 voies des Notes (mergeNotes) multi-fenêtre', () => {
+  const { mergeNotes } = require('../security');
+  const noteA = (content, updatedAt) => ({ id: 'nte_a', kind: 'note', title: 'A', content, items: [], pinned: false, folder: '', tags: [], createdAt: 1, updatedAt });
+  const noteB = (content, updatedAt) => ({ id: 'nte_b', kind: 'note', title: 'B', content, items: [], pinned: false, folder: '', tags: [], createdAt: 1, updatedAt });
+  const noteC = (content, updatedAt) => ({ id: 'nte_c', kind: 'note', title: 'C', content, items: [], pinned: false, folder: '', tags: [], createdAt: 1, updatedAt });
+
+  // 1. Null base -> overwrite cleanly
+  assert.deepEqual(mergeNotes([noteA('old', 10)], [noteB('new', 20)], null), [noteB('new', 20)]);
+
+  // 2. Concurrent edits to two different notes -> both preserved
+  const base1 = new Map([['nte_a', 10], ['nte_b', 10]]);
+  const server1 = [noteA('win1', 20), noteB('init', 10)];
+  const incoming1 = [noteA('init', 10), noteB('win2', 25)];
+  const res1 = mergeNotes(server1, incoming1, base1);
+  assert.equal(res1.find(n => n.id === 'nte_a').content, 'win1');
+  assert.equal(res1.find(n => n.id === 'nte_b').content, 'win2');
+
+  // 3. Concurrent creation in another window is preserved while sender edits existing note
+  const base2 = new Map([['nte_a', 10]]);
+  const server2 = [noteA('init', 10), noteC('created-in-win1', 30)];
+  const incoming2 = [noteA('edited-in-win2', 35)];
+  const res2 = mergeNotes(server2, incoming2, base2);
+  assert.equal(res2.length, 2);
+  assert.equal(res2.find(n => n.id === 'nte_a').content, 'edited-in-win2');
+  assert.equal(res2.find(n => n.id === 'nte_c').content, 'created-in-win1');
+
+  // 4. Intentional deletion of known unchanged note is honored
+  const base3 = new Map([['nte_a', 10], ['nte_b', 10]]);
+  const server3 = [noteA('init', 10), noteB('init', 10)];
+  const incoming3 = [noteA('init', 10)];
+  const res3 = mergeNotes(server3, incoming3, base3);
+  assert.equal(res3.length, 1);
+  assert.equal(res3[0].id, 'nte_a');
+
+  // 5. Deletion vs newer concurrent edit -> newer edit wins
+  const base4 = new Map([['nte_a', 10], ['nte_b', 10]]);
+  const server4 = [noteA('init', 10), noteB('edited-in-win1', 50)];
+  const incoming4 = [noteA('init', 10)];
+  const res4 = mergeNotes(server4, incoming4, base4);
+  assert.equal(res4.length, 2);
+  assert.equal(res4.find(n => n.id === 'nte_b').content, 'edited-in-win1');
+
+  // 6. Remote deletion while note unchanged in sender -> stays deleted
+  const base5 = new Map([['nte_a', 10], ['nte_b', 10]]);
+  const server5 = [noteA('init', 10)];
+  const incoming5 = [noteA('edited', 40), noteB('init', 10)];
+  const res5 = mergeNotes(server5, incoming5, base5);
+  assert.equal(res5.length, 1);
+  assert.equal(res5[0].id, 'nte_a');
+});
+
+test('Lot 6: streaming limit, SSRF favicon guard, isolation médias/favicons, Boosts CSS/JS & importer async', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+  const { readResponseBytesWithLimit, isBlockedPrivateIpOrHost, sanitizeBoostCss } = require('../security');
+  const attachPageEvents = require('../page-events');
+
+  // 1. Streaming reader: accepts under limit, cancels immediately on overflow, rejects Content-Length > limit
+  const makeStreamRes = (chunks, contentLength = null) => {
+    let idx = 0;
+    let cancelled = false;
+    return {
+      ok: true,
+      headers: { get: k => (k.toLowerCase() === 'content-length' && contentLength !== null ? String(contentLength) : null) },
+      body: {
+        getReader: () => ({
+          read: async () => (idx < chunks.length ? { done: false, value: chunks[idx++] } : { done: true, value: undefined }),
+          cancel: async () => { cancelled = true; }
+        })
+      },
+      wasCancelled: () => cancelled,
+      readsDone: () => idx
+    };
+  };
+
+  const okRes = makeStreamRes([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])]);
+  const okBuf = await readResponseBytesWithLimit(okRes, 10);
+  assert.deepEqual([...okBuf], [1, 2, 3, 4, 5]);
+  assert.equal(okRes.wasCancelled(), false);
+
+  const bigRes = makeStreamRes([new Uint8Array(6), new Uint8Array(6), new Uint8Array(6)]);
+  const bigBuf = await readResponseBytesWithLimit(bigRes, 10);
+  assert.equal(bigBuf, null);
+  assert.equal(bigRes.wasCancelled(), true);
+  assert.equal(bigRes.readsDone(), 2);
+
+  const clRes = makeStreamRes([new Uint8Array(2)], 999);
+  assert.equal(await readResponseBytesWithLimit(clRes, 10), null);
+  assert.equal(clRes.readsDone(), 0);
+
+  const fbBuf = await readResponseBytesWithLimit({ ok: true, arrayBuffer: async () => new Uint8Array([9, 8]).buffer }, 10);
+  assert.deepEqual([...fbBuf], [9, 8]);
+  assert.equal(await readResponseBytesWithLimit({ ok: true, arrayBuffer: async () => new Uint8Array(12).buffer }, 10), null);
+
+  // 2. SSRF guard on private/loopback/metadata hosts + favicon resolution
+  assert.equal(isBlockedPrivateIpOrHost('169.254.169.254'), true);
+  assert.equal(isBlockedPrivateIpOrHost('127.0.0.1'), true);
+  assert.equal(isBlockedPrivateIpOrHost('10.0.0.1'), true);
+  assert.equal(isBlockedPrivateIpOrHost('192.168.1.1'), true);
+  assert.equal(isBlockedPrivateIpOrHost('::1'), true);
+  assert.equal(isBlockedPrivateIpOrHost('example.org'), false);
+
+  const fetchedUrls = [];
+  const fakePng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const fakeSes = {
+    isPersistent: () => false,
+    fetch: async u => {
+      fetchedUrls.push(u);
+      return {
+        ok: true,
+        headers: { get: k => (k.toLowerCase() === 'content-type' ? 'image/png' : null) },
+        arrayBuffer: async () => fakePng.buffer.slice(fakePng.byteOffset, fakePng.byteOffset + fakePng.byteLength)
+      };
+    }
+  };
+  const blocked = await attachPageEvents.resolveFaviconForUrl(fakeSes, 'https://public-site.example/page', ['http://169.254.169.254/favicon.ico']);
+  assert.equal(fetchedUrls.includes('http://169.254.169.254/favicon.ico'), false);
+  assert.ok(blocked && blocked.startsWith('data:image/png;base64,'));
+
+  fetchedUrls.length = 0;
+  const localOk = await attachPageEvents.resolveFaviconForUrl(fakeSes, 'http://localhost:3000/app');
+  assert.equal(fetchedUrls[0], 'http://localhost:3000/favicon.ico');
+  assert.ok(localOk && localOk.startsWith('data:image/png;base64,'));
+
+  // 3. Boost CSS sanitizer strips @import, external url(), expression(), keeps benign CSS & safe data:image
+  const cleanedCss = sanitizeBoostCss(
+    '```css\n@import url("https://evil.tld/x.css");\nbody { color: #fff; background: url("https://evil.tld/leak?a=1"); }\n.ok { background: url(data:image/png;base64,AAAA); width: expression(alert(1)); }\n```'
+  );
+  assert.ok(!/@import/i.test(cleanedCss));
+  assert.ok(!/evil\.tld/i.test(cleanedCss));
+  assert.ok(!/expression\s*\(/i.test(cleanedCss));
+  assert.match(cleanedCss, /color:\s*#fff/);
+  assert.match(cleanedCss, /data:image\/png;base64,AAAA/);
+
+  // 4. Static checks: async importer, Boosts JS decoupling, isolated favicons, tightened img-src CSP
+  const importerSrc = fs.readFileSync(path.join(rootDir, 'browser-importer.js'), 'utf8');
+  assert.ok(!importerSrc.includes('execFileSync'));
+
+  const boostsSrc = fs.readFileSync(path.join(rootDir, 'src', 'boosts.js'), 'utf8');
+  assert.match(boostsSrc, /function persistCurrentBoostFromUI\(\{ applyJs = false \} = \{\}\)/);
+  assert.match(boostsSrc, /persistCurrentBoostFromUI\(\{ applyJs: true \}\)/);
+  assert.match(boostsSrc, /sanitizeGeneratedBoostCss\(res\.answer\)/);
+
+  const tabsSrc = fs.readFileSync(path.join(rootDir, 'src', 'tabs.js'), 'utf8');
+  assert.match(tabsSrc, /function isTabSessionIsolated\(tab\)/);
+  assert.match(tabsSrc, /if \(isTabSessionIsolated\(tab\) && !\/\^data:image\\\/\/i\.test\(favicon\)\) return;/);
+
+  const peekSrc = fs.readFileSync(path.join(rootDir, 'src', 'peek.js'), 'utf8');
+  assert.match(peekSrc, /if \(peekCurrentPartition && !\/\^data:image\\\/\/i\.test\(u\)\) return false;/);
+
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const pwaHtml = fs.readFileSync(path.join(rootDir, 'src', 'pwa.html'), 'utf8');
+  assert.doesNotMatch(indexHtml, /img-src[^;]*\bhttp:/);
+  assert.doesNotMatch(pwaHtml, /img-src[^;]*\bhttp:/);
+  assert.match(pwaHtml, /img-src[^;]*\bblob:/);
+});
+
+test('Lot 7: DevTools observer borné, Split swap/closeTabsBatch/LRU, drag rect cache & hygiène bundle', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const rootDir = path.join(__dirname, '..');
+
+  const mainSrc = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
+  assert.ok(!mainSrc.includes('observe(document.body, { childList: true, subtree: true })'));
+  assert.match(mainSrc, /globalThis\.__aeroDtMoStopTimer = setTimeout\(/);
+  assert.match(mainSrc, /globalThis\.__aeroDtMo\.observe\(document\.body, \{ childList: true \}\)/);
+
+  const tabsSrc = fs.readFileSync(path.join(rootDir, 'src', 'tabs.js'), 'utf8');
+  assert.match(tabsSrc, /function closeTabsBatch\(tabIds\)/);
+  assert.match(tabsSrc, /function setBoundedRendererMap\(map, key, value, max = 256\)/);
+  assert.match(tabsSrc, /if \(side === panel && !swappedPane && \(outgoingView \|\| wasHoldingNtp\)\)/);
+  assert.match(tabsSrc, /closeTabsBatch\(ids\)/);
+
+  const ctxSrc = fs.readFileSync(path.join(rootDir, 'src', 'context-menu.js'), 'utf8');
+  assert.match(ctxSrc, /closeTabsBatch\(toClose\)/);
+
+  const ddSrc = fs.readFileSync(path.join(rootDir, 'src', 'drag-drop.js'), 'utf8');
+  assert.match(ddSrc, /let rectCache = new WeakMap\(\)/);
+  assert.match(ddSrc, /let topRectCache = new WeakMap\(\)/);
+
+  const aeroCss = fs.readFileSync(path.join(rootDir, 'src', 'css', 'aerologie.css'), 'utf8');
+  const imgStageMatch = aeroCss.match(/\.aero-img-stage\s*\{[^}]*\}/);
+  assert.ok(imgStageMatch && !imgStageMatch[0].includes('will-change'));
+
+  const fontsDir = path.join(rootDir, 'src', 'fonts');
+  const fontFiles = fs.readdirSync(fontsDir);
+  assert.equal(fontFiles.some(f => f.startsWith('dmmono-')), false);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  assert.ok(pkg.description.includes('—'));
+  assert.ok(!pkg.description.includes('â€'));
+});

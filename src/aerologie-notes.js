@@ -2031,6 +2031,35 @@
       if (typeof activeStudioId !== 'undefined' && activeStudioId && state.notes.some(n => n.id === activeStudioId)) {
         ui.activeId = activeStudioId;
       }
+      const typingInEditor = document.activeElement === editor;
+      const typingInTitle = document.activeElement === titleInput;
+      if (typingInEditor || typingInTitle) {
+        const cur = getActiveItem();
+        if (cur) {
+          renderList();
+          if (typingInEditor && cur.kind === 'note' && cur.content !== editor.value) {
+            const s = editor.selectionStart;
+            const e = editor.selectionEnd;
+            const nextVal = cur.content || '';
+            editor.value = nextVal;
+            try {
+              editor.setSelectionRange(Math.min(s, nextVal.length), Math.min(e, nextVal.length));
+            } catch {}
+            schedulePreview();
+            updateStatsAndMeta(cur);
+          }
+          if (typingInTitle && (cur.title || '') !== titleInput.value) {
+            const s = titleInput.selectionStart;
+            const e = titleInput.selectionEnd;
+            const nextTitle = cur.title || '';
+            titleInput.value = nextTitle;
+            try {
+              titleInput.setSelectionRange(Math.min(s, nextTitle.length), Math.min(e, nextTitle.length));
+            } catch {}
+          }
+          return;
+        }
+      }
       renderAll();
     };
     if (typeof notesSurfaceRefreshers !== 'undefined') {

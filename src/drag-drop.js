@@ -87,6 +87,14 @@ function setupDragAndDrop() {
   let drag, marker, raf;
   const shiftedEls = new Set();
   const paddedLists = new Set();
+  const scrollArea = sidebar.querySelector('.tabs-scroll-area');
+  let rectCache = new WeakMap();
+  let rectCacheScrollTop = -1;
+
+  function invalidateRectCache() {
+    rectCache = new WeakMap();
+    rectCacheScrollTop = scrollArea ? scrollArea.scrollTop : -1;
+  }
 
   function clearMarker() {
     marker?.classList.remove('insert-before', 'insert-after', 'drop-target', 'drop-line-end');
@@ -108,6 +116,11 @@ function setupDragAndDrop() {
   }
 
   function naturalRect(el) {
+    if (scrollArea && scrollArea.scrollTop !== rectCacheScrollTop) {
+      invalidateRectCache();
+    }
+    const cached = rectCache.get(el);
+    if (cached) return cached;
     const r = el.getBoundingClientRect();
     const tx = getComputedStyle(el).transform;
     let ty = 0;
@@ -119,7 +132,9 @@ function setupDragAndDrop() {
       }
     }
     const top = r.top - ty;
-    return { top, bottom: r.bottom - ty, height: r.height, midY: top + r.height / 2 };
+    const res = { top, bottom: r.bottom - ty, height: r.height, midY: top + r.height / 2 };
+    rectCache.set(el, res);
+    return res;
   }
 
   function firstTabId(rowEl) {
@@ -157,16 +172,23 @@ function setupDragAndDrop() {
         shiftedEls.add(el);
       }
     }
+    let paddingChanged = false;
     for (const listEl of [...paddedLists]) {
       if (listEl !== nextPaddingList || !nextPaddingPx) {
         listEl.style.paddingBottom = '';
         paddedLists.delete(listEl);
+        paddingChanged = true;
       }
     }
     if (nextPaddingList && nextPaddingPx > 0) {
-      nextPaddingList.style.paddingBottom = `${Math.round(nextPaddingPx)}px`;
+      const nextPadStr = `${Math.round(nextPaddingPx)}px`;
+      if (nextPaddingList.style.paddingBottom !== nextPadStr) {
+        nextPaddingList.style.paddingBottom = nextPadStr;
+        paddingChanged = true;
+      }
       paddedLists.add(nextPaddingList);
     }
+    if (paddingChanged) invalidateRectCache();
   }
 
   function resetAllShiftsImmediate() {
@@ -496,6 +518,7 @@ function setupDragAndDrop() {
       }
     }
     drag = null;
+    invalidateRectCache();
     try {
       if (sidebar.hasPointerCapture(pointer)) sidebar.releasePointerCapture(pointer);
     } catch {}
@@ -542,6 +565,7 @@ function setupDragAndDrop() {
       document.body.append(drag.ghost);
       document.body.classList.add('moving-tab');
       drag.source.classList.add('dragging-tab');
+      invalidateRectCache();
       raf = requestAnimationFrame(scroll);
     }
     drag.x = e.clientX;
@@ -574,8 +598,20 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
   let drag = null;
   let raf = null;
   const shiftedTopEls = new Set();
+  let topRectCache = new WeakMap();
+  let topRectCacheScrollLeft = -1;
+
+  function invalidateTopRectCache() {
+    topRectCache = new WeakMap();
+    topRectCacheScrollLeft = strip ? strip.scrollLeft : -1;
+  }
 
   function naturalRectX(el) {
+    if (strip && strip.scrollLeft !== topRectCacheScrollLeft) {
+      invalidateTopRectCache();
+    }
+    const cached = topRectCache.get(el);
+    if (cached) return cached;
     const r = el.getBoundingClientRect();
     const tx = getComputedStyle(el).transform;
     let dx = 0;
@@ -587,7 +623,9 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
       }
     }
     const left = r.left - dx;
-    return { left, right: r.right - dx, width: r.width, midX: left + r.width / 2 };
+    const res = { left, right: r.right - dx, width: r.width, midX: left + r.width / 2 };
+    topRectCache.set(el, res);
+    return res;
   }
 
   function firstTopTabId(el) {
@@ -833,6 +871,7 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
       }
     }
     drag = null;
+    invalidateTopRectCache();
     try {
       if (strip.hasPointerCapture(pointer)) strip.releasePointerCapture(pointer);
     } catch {}
@@ -872,6 +911,7 @@ function setupTopTabsDragAndDrop(frame, showSplitDropPreview, clearMarker) {
       document.body.append(drag.ghost);
       document.body.classList.add('moving-tab');
       drag.source.classList.add('dragging-tab');
+      invalidateTopRectCache();
       raf = requestAnimationFrame(autoScrollTop);
     }
     drag.x = e.clientX;

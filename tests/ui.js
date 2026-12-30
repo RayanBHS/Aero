@@ -216,8 +216,8 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('import-detect-browsers', async () => {
     const imp = require('../browser-importer');
-    const list = imp.detectInstalledBrowsers();
-    const exeMap = imp.extractWindowsExeIcons(list.map(s => s._internalPaths?.exePath).filter(Boolean));
+    const list = await imp.detectInstalledBrowsers();
+    const exeMap = await imp.extractWindowsExeIcons(list.map(s => s._internalPaths?.exePath).filter(Boolean));
     const icons = list.map(src => {
       try {
         const ip = src._internalPaths || {};
@@ -3595,7 +3595,11 @@ app.whenReady().then(async () => {
 
   // Browser Data Importer (Settings > Importer) with Arc Spaces, Favorites, Folders & Subfolders
   await run("openSettingsModal('import');");
-  await wait(450);
+  for (let i = 0; i < 50; i++) {
+    const ready = await run("Boolean(document.querySelector('#import-sources-list .import-source-row strong')) && !document.getElementById('btn-import-run')?.disabled");
+    if (ready) break;
+    await wait(100);
+  }
   const importerReady = await run(`(() => ({
     rows: document.querySelectorAll('#import-sources-list .import-source-row').length,
     logos: document.querySelectorAll('#import-sources-list .import-source-logo').length,

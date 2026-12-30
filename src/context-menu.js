@@ -623,7 +623,8 @@ async function handleContextAction(action) {
       const tab = state.tabs.find(t => t.id === contextTabId);
       if (!tab) break;
       const toClose = state.tabs.filter(t => t.space === tab.space && t.id !== tab.id && !t.favorite && !t.pinned).map(t => t.id);
-      toClose.forEach(id => closeTab(id));
+      if (typeof closeTabsBatch === 'function') closeTabsBatch(toClose);
+      else toClose.forEach(id => closeTab(id));
       break;
     }
     case 'close-tab':
@@ -699,35 +700,7 @@ async function handleContextAction(action) {
         danger: true
       });
       if (!ok) return;
-      const deletedIdx = state.activeSpace;
-
-      const spaceTabs = state.tabs.filter(t => !t.favorite && t.space === deletedIdx);
-      spaceTabs.forEach(t => {
-        const wv = document.querySelector(`webview[data-id="${t.id}"]`);
-        if (wv) wv.remove();
-      });
-      state.tabs = state.tabs.filter(t => t.favorite || t.space !== deletedIdx);
-      state.folders = state.folders.filter(f => f.space !== deletedIdx);
-
-      state.tabs.forEach(t => {
-        if (t.space === deletedIdx) t.space = 0;
-        if (t.space > deletedIdx) t.space--;
-      });
-      state.folders.forEach(f => {
-        if (f.space > deletedIdx) f.space--;
-      });
-
-      SPACES.splice(deletedIdx, 1);
-      if (typeof reindexActiveTabBySpaceOnDelete === 'function') reindexActiveTabBySpaceOnDelete(deletedIdx);
-
-      const newSpace = deletedIdx > 0 ? deletedIdx - 1 : 0;
-      state.activeSpace = -1;
-
-      saveSpaces();
-      saveFolders();
-      saveTabs();
-      renderSpaceDots();
-      switchSpace(newSpace);
+      if (typeof deleteSpaceAtIndex === 'function') deleteSpaceAtIndex(state.activeSpace);
       break;
     }
   }
@@ -1034,14 +1007,26 @@ function applySpaceProfile(spaceIdx, profileId) {
   if (next.id) space.profile = next.id;
   else delete space.profile;
 
-  state.tabs.filter(t => !t.favorite && !t.private && t.space === spaceIdx).forEach(t => {
-    document.querySelector(`webview[data-id="${t.id}"]`)?.remove();
-  });
+  state.tabs
+    .filter(t => !t.favorite && !t.private && t.space === spaceIdx && !(typeof isAerologieUrl === 'function' && isAerologieUrl(t.url)))
+    .forEach(t => {
+      if (typeof teardownTabRuntime === 'function') teardownTabRuntime(t.id);
+      else document.querySelector(`webview[data-id="${t.id}"]`)?.remove();
+    });
   saveSpaces();
   if (spaceIdx === state.activeSpace) {
     updateGroupHeaderTitle();
-    const activeId = state.activeTabId[getFocusedPanel()];
-    if (activeId) selectTab(activeId, getFocusedPanel());
+    if (state.splitActive) {
+      const focused = getFocusedPanel();
+      const panes = activePanes();
+      for (const p of panes) {
+        if (p !== focused && state.activeTabId[p]) selectTab(state.activeTabId[p], p);
+      }
+      if (state.activeTabId[focused]) selectTab(state.activeTabId[focused], focused);
+    } else {
+      const activeId = state.activeTabId.left;
+      if (activeId) selectTab(activeId, 'left');
+    }
   }
   if (typeof renderSettingsSpacesList === 'function' && document.getElementById('settings-modal')?.classList.contains('show')) {
     renderSettingsSpacesList();

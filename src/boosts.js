@@ -58,7 +58,22 @@ function compileBoostCSS(b) {
   return rules.join('\n');
 }
 
-async function applyBoostToWebview(wv, url) {
+function sanitizeGeneratedBoostCss(rawCss) {
+  if (typeof rawCss !== 'string' || !rawCss) return '';
+  let css = rawCss.replace(/^```(?:css)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  css = css.replace(/@import\b[^;]*(?:;|$)/gi, '');
+  css = css.replace(/expression\s*\([^)]*\)/gi, 'none');
+  css = css.replace(/-moz-binding\s*:[^;]*(?:;|$)/gi, '');
+  css = css.replace(/url\(\s*(['"]?)([\s\S]*?)\1\s*\)/gi, (_m, _q, inner) => {
+    const val = String(inner || '').trim();
+    if (/^#[a-z0-9_-]+$/i.test(val)) return `url(${val})`;
+    if (/^data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(val)) return `url("${val}")`;
+    return 'none';
+  });
+  return css.trim();
+}
+
+async function applyBoostToWebview(wv, url, { applyJs = true } = {}) {
   if (!wv) return;
   const host = getBoostHost(url);
   const boost = findBoost(host);
@@ -75,7 +90,7 @@ async function applyBoostToWebview(wv, url) {
     if (css) {
       wv._boostCssKey = await wv.insertCSS(css);
     }
-    if (boost?.js?.trim()) {
+    if (applyJs && boost?.js?.trim()) {
       window.api.invoke('apply-boost-js', { id: wv.getWebContentsId(), code: boost.js }).catch(() => {});
     }
   } catch {}
@@ -87,11 +102,11 @@ async function applyBoostToWebview(wv, url) {
   }
 }
 
-function refreshBoostForHost(host) {
+function refreshBoostForHost(host, { applyJs = false } = {}) {
   document.querySelectorAll('webview').forEach(wv => {
     const t = state.tabs.find(item => item.id === wv.dataset.id);
     if (t && getBoostHost(t.url) === host) {
-      applyBoostToWebview(wv, t.url);
+      applyBoostToWebview(wv, t.url, { applyJs });
     }
   });
 }
@@ -260,7 +275,7 @@ function closeBoostPanel() {
   document.getElementById('boost-panel')?.classList.remove('show');
 }
 
-function persistCurrentBoostFromUI() {
+function persistCurrentBoostFromUI({ applyJs = false } = {}) {
   if (!activeBoostHost) return;
   const b = ensureBoost(activeBoostHost);
   b.invert = document.getElementById('boost-invert-toggle').checked;
@@ -274,7 +289,7 @@ function persistCurrentBoostFromUI() {
     state.boosts = state.boosts.filter(item => item.host !== activeBoostHost);
   }
   saveBoosts();
-  refreshBoostForHost(activeBoostHost);
+  refreshBoostForHost(activeBoostHost, { applyJs });
 }
 
 function setupBoostPanel() {
@@ -409,7 +424,7 @@ function setupBoostPanel() {
     );
   });
   document.getElementById('boost-apply-js-btn')?.addEventListener('click', () => {
-    persistCurrentBoostFromUI();
+    persistCurrentBoostFromUI({ applyJs: true });
     showToast('Boost appliqué sur ' + activeBoostHost);
   });
 
@@ -434,7 +449,11 @@ function setupBoostPanel() {
         pageTitle: activeBoostHost
       });
       if (res?.answer) {
-        const css = res.answer.replace(/^```(?:css)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        const css = sanitizeGeneratedBoostCss(res.answer);
+        if (!css) {
+          showToast('Le CSS généré ne contient aucune règle sûre.');
+          return;
+        }
         const cssInp = document.getElementById('boost-css-input');
         if (cssInp) {
           cssInp.value = cssInp.value.trim() ? `${cssInp.value.trim()}\n\n${css}` : css;

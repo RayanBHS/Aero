@@ -45,6 +45,7 @@ let littleArcWindow = null;
 let updateCheckInterval = null;
 let onMainWindowRendererReady = null;
 let pipWindow = null;
+let pipOwnerWindow = null;
 let activePipGuestId = null;
 let pipLastBounds = null;
 let pipDestroyingGuest = null;
@@ -72,7 +73,6 @@ const ipcMain = security.guard(nativeIPC, () => mainWindow?.webContents, sender 
 const guests = new Set();
 const configuredHostSessions = new WeakSet();
 const configuredSessions = new WeakSet();
-const sessionRevokers = [];
 const activity = require('./tab-activity');
 const browserImporter = require('./browser-importer');
 const extensionInstaller = require('./extension-installer');
@@ -563,8 +563,57 @@ ipcMain.on('permission-response', (_event, { reqId, decision }) => {
   pending.resolve(decision);
 });
 
-function askInAppPermission(site, label, permission) {
-  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve('deny');
+function resolveSenderWindow(event) {
+  const sender = event?.sender;
+  if (sender && !sender.isDestroyed?.()) {
+    try {
+      const win = BrowserWindow.fromWebContents(sender);
+      if (win && !win.isDestroyed()) return win;
+    } catch {}
+  }
+  return (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null;
+}
+
+function resolveGuestOwnerWindow(guestWc) {
+  if (guestWc && !guestWc.isDestroyed?.()) {
+    try {
+      const emb = embeddedAerologieGuests.get(guestWc);
+      if (emb?.win && !emb.win.isDestroyed()) return emb.win;
+    } catch {}
+    try {
+      const host = guestWc.hostWebContents;
+      if (host && !host.isDestroyed?.()) {
+        const win = BrowserWindow.fromWebContents(host);
+        if (win && !win.isDestroyed()) return win;
+      }
+    } catch {}
+    try {
+      const win = BrowserWindow.fromWebContents(guestWc);
+      if (win && !win.isDestroyed()) return win;
+    } catch {}
+  }
+  return (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null;
+}
+
+function cleanupEphemeralSessionIfUnused(ses, closingPage) {
+  if (!ses || ses === session.defaultSession) return;
+  try {
+    if (typeof ses.isPersistent === 'function' && ses.isPersistent()) return;
+  } catch { return; }
+  for (const g of guests) {
+    if (g !== closingPage && !g.isDestroyed()) {
+      try { if (g.session === ses) return; } catch {}
+    }
+  }
+  trackedGuestSessions.delete(ses);
+  sessionPermissionControllers.delete(ses);
+  try { ses.clearStorageData?.().catch?.(() => {}); } catch {}
+  try { ses.clearCache?.().catch?.(() => {}); } catch {}
+}
+
+function askInAppPermission(site, label, permission, page = null) {
+  const ownerWin = resolveGuestOwnerWindow(page);
+  if (!ownerWin) return Promise.resolve('deny');
   let host = site;
   try { host = new URL(site).hostname.replace(/^www\./i, ''); } catch {}
   const reqId = 'perm_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -575,7 +624,7 @@ function askInAppPermission(site, label, permission) {
     }, 60000);
     pendingPermissionRequests.set(reqId, { resolve, timer });
     try {
-      mainWindow.webContents.send('permission-request', { reqId, origin: site, host, permission, label });
+      ownerWin.webContents.send('permission-request', { reqId, origin: site, host, permission, label });
     } catch {
       clearTimeout(timer);
       pendingPermissionRequests.delete(reqId);
@@ -586,7 +635,7 @@ function askInAppPermission(site, label, permission) {
 
 function clearPermissions() {
   permissionStore.clear();
-  for (const fn of sessionRevokers) fn();
+  for (const ctrl of sessionPermissionControllers.values()) ctrl();
   for (const page of guests) if (!page.isDestroyed()) page.reload();
 }
 ipcMain.handle('reset-permissions', () => { clearPermissions(); return true; });
@@ -1046,7 +1095,8 @@ function attachDownloadTrackerToSession(ses) {
     const mime = String(item.getMimeType() || '').trim();
     const isPdf = /^application\/(?:x-)?pdf\b/i.test(mime) || /\.pdf$/i.test(filename);
 
-    if (isPdf && mainWindow && !mainWindow.isDestroyed()) {
+    const ownerWin = isPdf ? resolveGuestOwnerWindow(webContents) : null;
+    if (isPdf && ownerWin) {
       const promptId = 'pdfdl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
       const pdfName = /\.pdf$/i.test(filename) ? filename : `${filename}.pdf`;
       const tempPath = path.join(os.tmpdir(), `aero-pdf-pending-${promptId}.pdf`);
@@ -1060,6 +1110,7 @@ function attachDownloadTrackerToSession(ses) {
         promptId,
         item,
         webContents,
+        ownerWin,
         tempPath,
         filename: pdfName,
         url: item.getURL(),
@@ -1088,7 +1139,7 @@ function attachDownloadTrackerToSession(ses) {
         }
       });
 
-      mainWindow.webContents.send('pdf-download-prompt', {
+      ownerWin.webContents.send('pdf-download-prompt', {
         promptId,
         filename: pdfName,
         host,
@@ -1159,7 +1210,9 @@ function getHeaderValue(headers, targetLower) {
 
 function hasPdfMagicBytes(buf) {
   if (!buf || buf.byteLength < 5) return false;
-  const view = new Uint8Array(buf, 0, Math.min(buf.byteLength, 1024));
+  const view = Buffer.isBuffer(buf)
+    ? buf.subarray(0, Math.min(buf.byteLength, 1024))
+    : new Uint8Array(buf, 0, Math.min(buf.byteLength, 1024));
   for (let i = 0; i <= view.length - 5; i++) {
     if (view[i] === 0x25 && view[i + 1] === 0x50 && view[i + 2] === 0x44 && view[i + 3] === 0x46 && view[i + 4] === 0x2d) {
       return true;
@@ -1203,15 +1256,16 @@ function attachPdfInterceptorToSession(ses) {
                 fetcher(details.url, { method: 'GET', credentials: 'include' })
                   .then(async res => {
                     if (!res.ok) return;
-                    const ab = await res.arrayBuffer();
-                    if (ab.byteLength <= 4 || ab.byteLength > PDF_MAX_BYTES) return;
-                    if (!hasPdfMagicBytes(ab)) return;
-                    if (mainWindow && !mainWindow.isDestroyed()) {
-                      mainWindow.webContents.send('open-pdf-data', {
+                    const buf = await security.readResponseBytesWithLimit(res, PDF_MAX_BYTES);
+                    if (!buf || buf.byteLength <= 4) return;
+                    if (!hasPdfMagicBytes(buf)) return;
+                    const ownerWin = resolveGuestOwnerWindow(guest);
+                    if (ownerWin) {
+                      ownerWin.webContents.send('open-pdf-data', {
                         guestId: details.webContentsId,
                         url: details.url,
                         name: filename,
-                        bytes: new Uint8Array(ab)
+                        bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
                       });
                     }
                   })
@@ -1287,7 +1341,6 @@ function configureGuestSession(ses) {
   configuredSessions.add(ses);
   const revoke = require('./permissions')(ses, page => guests.has(page), askInAppPermission, permissionStore);
   sessionPermissionControllers.set(ses, revoke);
-  sessionRevokers.push(revoke);
   syncSpellCheckerToSession(ses);
   trackedGuestSessions.add(ses);
   syncAdBlockerForSession(ses);
@@ -1455,6 +1508,7 @@ function createWindow() {
       page.once('destroyed', () => embeddedAerologieGuests.delete(page));
     },
     onGuestAttach: page => {
+      const guestSes = page.session;
       let sbTimer = null;
       page.on('dom-ready', () => {
         if (page.isDestroyed() || page._isAeroDevTools) return;
@@ -1467,6 +1521,7 @@ function createWindow() {
       });
       page.once('destroyed', () => {
         if (sbTimer) { clearTimeout(sbTimer); sbTimer = null; }
+        cleanupEphemeralSessionIfUnused(guestSes, page);
       });
     }
   });
@@ -1603,6 +1658,7 @@ function createSecondaryBrowserWindow(options = {}) {
       page.once('destroyed', () => embeddedAerologieGuests.delete(page));
     },
     onGuestAttach: page => {
+      const guestSes = page.session;
       let sbTimer = null;
       page.on('dom-ready', () => {
         if (page.isDestroyed() || page._isAeroDevTools) return;
@@ -1615,6 +1671,7 @@ function createSecondaryBrowserWindow(options = {}) {
       });
       page.once('destroyed', () => {
         if (sbTimer) { clearTimeout(sbTimer); sbTimer = null; }
+        cleanupEphemeralSessionIfUnused(guestSes, page);
       });
     }
   });
@@ -1644,6 +1701,19 @@ function createSecondaryBrowserWindow(options = {}) {
   win.on('closed', () => {
     browserWindows.delete(win);
     secondaryWindowContents.delete(host);
+    if (devtoolsOwnerWindow === win) destroyDevToolsView();
+    if (pipOwnerWindow === win) closePipWindow({ notifyRenderer: false, clearGuestCss: false });
+    for (const [promptId, entry] of pendingPdfDownloads) {
+      if (entry.ownerWin === win) {
+        entry.decided = true;
+        if (entry.expireTimer) clearTimeout(entry.expireTimer);
+        pendingPdfDownloads.delete(promptId);
+        if (!entry.doneState) {
+          try { entry.item.cancel(); } catch {}
+        }
+        try { if (fs.existsSync(entry.tempPath)) fs.unlinkSync(entry.tempPath); } catch {}
+      }
+    }
   });
   return win;
 }
@@ -1704,7 +1774,10 @@ function createLittleArcWindow(targetUrl = 'https://www.google.com') {
   configureGuestSession(ses);
   const laWc = littleArcWindow.webContents;
   guests.add(laWc);
-  laWc.once('destroyed', () => guests.delete(laWc));
+  laWc.once('destroyed', () => {
+    guests.delete(laWc);
+    cleanupEphemeralSessionIfUnused(ses, laWc);
+  });
   laWc.on('will-navigate', (ev, navUrl) => {
     if (!security.webURL(navUrl)) ev.preventDefault();
   });
@@ -2002,8 +2075,10 @@ ipcMain.handle('clear-browsing-data', async (_event, opts) => {
 ipcMain.handle('get-initial-stats', () => ({ blockedCount, blocklistSize: blockPatterns.size }));
 
 function sendDownloadUpdate(dlState) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('download-update', dlState);
+  for (const w of browserWindows) {
+    if (w && !w.isDestroyed()) {
+      try { w.webContents.send('download-update', dlState); } catch {}
+    }
   }
 }
 function saveDownloadsToDisk() { saveSnapshot(downloadsPath, downloads); }
@@ -2045,12 +2120,14 @@ ipcMain.handle('get-download-dir', () => ({
   isCustom: Boolean(customDownloadDir && path.win32.isAbsolute(customDownloadDir))
 }));
 
-ipcMain.handle('pick-download-dir', async () => {
-  const res = await dialog.showOpenDialog(mainWindow, {
+ipcMain.handle('pick-download-dir', async event => {
+  const opts = {
     title: 'Choisir le dossier de téléchargement',
     defaultPath: getDownloadDir(),
     properties: ['openDirectory', 'createDirectory']
-  });
+  };
+  const win = resolveSenderWindow(event);
+  const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
   if (res.canceled || !res.filePaths?.[0]) return { canceled: true };
   return { canceled: false, path: res.filePaths[0] };
 });
@@ -2079,7 +2156,7 @@ ipcMain.handle('clear-downloads', () => {
   return { ok: true, list: downloads };
 });
 
-ipcMain.on('pdf-download-decision', (_event, data) => {
+ipcMain.on('pdf-download-decision', (event, data) => {
   const { promptId, action } = data;
   const entry = pendingPdfDownloads.get(promptId);
   if (!entry || entry.decided) return;
@@ -2107,8 +2184,9 @@ ipcMain.on('pdf-download-decision', (_event, data) => {
         if (st === 'completed' && fs.existsSync(tempPath)) {
           const buf = await fs.promises.readFile(tempPath);
           if (buf.byteLength > 4 && buf.byteLength <= PDF_MAX_BYTES && hasPdfMagicBytes(buf)) {
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send('open-pdf-data', {
+            const ownerWin = (entry.ownerWin && !entry.ownerWin.isDestroyed()) ? entry.ownerWin : resolveSenderWindow(event);
+            if (ownerWin) {
+              ownerWin.webContents.send('open-pdf-data', {
                 guestId: webContents && !webContents.isDestroyed() ? webContents.id : 0,
                 url,
                 name: filename,
@@ -2302,32 +2380,72 @@ ipcMain.handle('load-boosts', async () => {
   return [];
 });
 
+const senderNoteBases = new WeakMap();
+
+function recordSenderNoteBase(wc, list) {
+  if (!wc || wc.isDestroyed?.() || !Array.isArray(list)) return;
+  const map = new Map();
+  for (const n of list) {
+    if (n && typeof n.id === 'string') {
+      map.set(n.id, Number.isFinite(n.updatedAt) ? n.updatedAt : 0);
+    }
+  }
+  senderNoteBases.set(wc, map);
+}
+
 function broadcastNotesToPwaViews(payload, excludeSender = null) {
   const notesWin = pwaWindows.get('notes');
   if (notesWin && !notesWin.isDestroyed() && notesWin.webContents !== excludeSender) {
+    recordSenderNoteBase(notesWin.webContents, payload);
     try { notesWin.webContents.send('pwa-notes-synced', payload); } catch {}
   }
   for (const [wc, rec] of embeddedAerologieGuests.entries()) {
     if (!wc || wc.isDestroyed() || wc === excludeSender || rec.appId !== 'notes') continue;
+    recordSenderNoteBase(wc, payload);
     try { wc.send('pwa-notes-synced', payload); } catch {}
   }
 }
 
-ipcMain.on('save-notes', (_event, data) => {
-  jsonDataCache.notes = data;
-  saveSnapshot(notesPath, data);
-  broadcastNotesToPwaViews(data);
+function commitAndBroadcastNotes(senderWc, rawData) {
+  const incoming = security.clean('notes', rawData);
+  if (!incoming) return;
+  if (!Array.isArray(jsonDataCache.notes)) jsonDataCache.notes = [];
+  const merged = security.mergeNotes(jsonDataCache.notes, incoming, senderNoteBases.get(senderWc));
+  jsonDataCache.notes = merged;
+  saveSnapshot(notesPath, merged);
+  recordSenderNoteBase(senderWc, merged);
+
+  for (const w of browserWindows) {
+    if (!w || w.isDestroyed() || w.webContents === senderWc) continue;
+    recordSenderNoteBase(w.webContents, merged);
+    try { w.webContents.send('notes-synced', merged); } catch {}
+  }
+  broadcastNotesToPwaViews(merged, senderWc);
+
+  if (senderWc && !senderWc.isDestroyed?.() && JSON.stringify(merged) !== JSON.stringify(incoming)) {
+    const isPwaSender = embeddedAerologieGuests.has(senderWc) || pwaWindows.get('notes')?.webContents === senderWc;
+    try { senderWc.send(isPwaSender ? 'pwa-notes-synced' : 'notes-synced', merged); } catch {}
+  }
+}
+
+ipcMain.on('save-notes', (event, data) => {
+  commitAndBroadcastNotes(event.sender, data);
 });
-ipcMain.handle('load-notes', async () => {
-  if (jsonDataCache.notes !== undefined) return jsonDataCache.notes;
+ipcMain.handle('load-notes', async event => {
+  if (jsonDataCache.notes !== undefined) {
+    recordSenderNoteBase(event.sender, jsonDataCache.notes);
+    return jsonDataCache.notes;
+  }
   try {
     if (fs.existsSync(notesPath)) {
       const data = await fs.promises.readFile(notesPath, 'utf8');
-      const cleaned = security.clean('notes', JSON.parse(data), true);
+      const cleaned = security.clean('notes', JSON.parse(data), true) || [];
       jsonDataCache.notes = cleaned;
+      recordSenderNoteBase(event.sender, cleaned);
       return cleaned;
     }
     jsonDataCache.notes = [];
+    recordSenderNoteBase(event.sender, []);
   } catch (err) { console.error('Failed to load notes:', err); }
   return [];
 });
@@ -2761,10 +2879,11 @@ function findGuest(id) {
   return null;
 }
 
-ipcMain.handle('capture-rect', async (_event, rect) => {
-  if (!mainWindow || mainWindow.isDestroyed()) return null;
+ipcMain.handle('capture-rect', async (event, rect) => {
+  const win = resolveSenderWindow(event);
+  if (!win) return null;
   try {
-    const image = await mainWindow.webContents.capturePage({
+    const image = await win.webContents.capturePage({
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       width: Math.round(rect.width),
@@ -2975,18 +3094,25 @@ function closePipWindow({ notifyRenderer = false, clearGuestCss = false } = {}) 
   if (clearGuestCss && prevGuestId) {
     exitGuestPipCss(prevGuestId).catch(() => {});
   }
-  if (notifyRenderer && mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('pip-event', { type: 'closed', guestId: prevGuestId });
+  const prevOwner = pipOwnerWindow;
+  pipOwnerWindow = null;
+  if (notifyRenderer) {
+    const targetWin = (prevOwner && !prevOwner.isDestroyed()) ? prevOwner : mainWindow;
+    if (targetWin && !targetWin.isDestroyed()) {
+      targetWin.webContents.send('pip-event', { type: 'closed', guestId: prevGuestId });
+    }
   }
 }
 
-async function openOrUpdatePipWindow(guestId, aspect, meta = {}) {
+async function openOrUpdatePipWindow(guestId, aspect, meta = {}, ownerWin = null) {
   const safeAspect = Math.max(0.45, Math.min(2.6, Number(aspect) || (16 / 9)));
   const w = Math.max(260, Math.min(720, Math.round(pipLastBounds?.width || 400)));
   const h = Math.max(140, Math.round(w / safeAspect));
+  const resolvedOwner = (ownerWin && !ownerWin.isDestroyed()) ? ownerWin : ((mainWindow && !mainWindow.isDestroyed()) ? mainWindow : null);
+  pipOwnerWindow = resolvedOwner;
 
-  const refBounds = (mainWindow && !mainWindow.isDestroyed())
-    ? mainWindow.getBounds()
+  const refBounds = resolvedOwner
+    ? resolvedOwner.getBounds()
     : screen.getPrimaryDisplay().workArea;
   const display = screen.getDisplayMatching(refBounds) || screen.getPrimaryDisplay();
   const area = display.workArea;
@@ -3085,8 +3211,10 @@ async function openOrUpdatePipWindow(guestId, aspect, meta = {}) {
         detachPipGuestListener();
         activePipGuestId = null;
         exitGuestPipCss(prev).catch(() => {});
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('pip-event', { type: 'closed', guestId: prev });
+        const targetWin = (pipOwnerWindow && !pipOwnerWindow.isDestroyed()) ? pipOwnerWindow : mainWindow;
+        pipOwnerWindow = null;
+        if (targetWin && !targetWin.isDestroyed()) {
+          targetWin.webContents.send('pip-event', { type: 'closed', guestId: prev });
         }
       }
     });
@@ -3109,7 +3237,8 @@ async function openOrUpdatePipWindow(guestId, aspect, meta = {}) {
   }
 }
 
-ipcMain.handle('toggle-pip', async (_event, { id, enable, title, playing, muted }) => {
+ipcMain.handle('toggle-pip', async (event, { id, enable, title, playing, muted }) => {
+  const ownerWin = resolveSenderWindow(event);
   const page = findGuest(id);
   if (!page) {
     if (!enable && activePipGuestId === id) closePipWindow({ notifyRenderer: false, clearGuestCss: false });
@@ -3123,9 +3252,9 @@ ipcMain.handle('toggle-pip', async (_event, { id, enable, title, playing, muted 
     }
     const mainRes = await page.executeJavaScriptInIsolatedWorld(1002, [{ code: PIP_ENTER_CODE }], true).catch(() => false);
     if (mainRes && mainRes.ok) {
-      await openOrUpdatePipWindow(id, mainRes.aspect, { title, playing, muted });
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('pip-event', { type: 'aspect', aspect: mainRes.aspect });
+      await openOrUpdatePipWindow(id, mainRes.aspect, { title, playing, muted }, ownerWin);
+      if (ownerWin && !ownerWin.isDestroyed()) {
+        ownerWin.webContents.send('pip-event', { type: 'aspect', aspect: mainRes.aspect });
       }
       return true;
     }
@@ -3179,9 +3308,9 @@ ipcMain.handle('toggle-pip', async (_event, { id, enable, title, playing, muted 
         })()`;
         const hostOk = await page.executeJavaScriptInIsolatedWorld(1002, [{ code: isolateIframeCode }], true).catch(() => false);
         if (hostOk) {
-          await openOrUpdatePipWindow(id, subRes.aspect, { title, playing, muted });
-          if (mainWindow && !mainWindow.isDestroyed()) {
-            mainWindow.webContents.send('pip-event', { type: 'aspect', aspect: subRes.aspect });
+          await openOrUpdatePipWindow(id, subRes.aspect, { title, playing, muted }, ownerWin);
+          if (ownerWin && !ownerWin.isDestroyed()) {
+            ownerWin.webContents.send('pip-event', { type: 'aspect', aspect: subRes.aspect });
           }
           return true;
         }
@@ -3210,17 +3339,19 @@ nativeIPC.on('pip-action', (event, action) => {
   }
   if (action === 'return') {
     const gid = activePipGuestId;
+    const targetWin = (pipOwnerWindow && !pipOwnerWindow.isDestroyed()) ? pipOwnerWindow : mainWindow;
     closePipWindow({ notifyRenderer: false, clearGuestCss: true });
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      mainWindow.webContents.send('pip-event', { type: 'return', guestId: gid });
+    if (targetWin && !targetWin.isDestroyed()) {
+      if (targetWin.isMinimized()) targetWin.restore();
+      targetWin.show();
+      targetWin.focus();
+      targetWin.webContents.send('pip-event', { type: 'return', guestId: gid });
     }
     return;
   }
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('pip-event', { type: action });
+  const targetWin = (pipOwnerWindow && !pipOwnerWindow.isDestroyed()) ? pipOwnerWindow : mainWindow;
+  if (targetWin && !targetWin.isDestroyed()) {
+    targetWin.webContents.send('pip-event', { type: action });
   }
 });
 
@@ -3301,6 +3432,16 @@ ipcMain.handle('get-media-state', async (_event, id) => {
   try {
     const res = await page.executeJavaScriptInIsolatedWorld(1002, [{ code }]);
     if (!res || typeof res !== 'object') return null;
+    let artwork = security.faviconURL(res.artwork) ? res.artwork : '';
+    if (artwork && /^https?:\/\//i.test(artwork)) {
+      let resolvedArt = null;
+      try {
+        if (typeof attachPageEvents.fetchImageInSession === 'function') {
+          resolvedArt = await attachPageEvents.fetchImageInSession(page.session, artwork, page.getURL());
+        }
+      } catch {}
+      artwork = (resolvedArt && /^data:image\//i.test(resolvedArt)) ? resolvedArt : '';
+    }
     return {
       hasMedia: Boolean(res.hasMedia),
       hasVideo: Boolean(res.hasVideo),
@@ -3311,7 +3452,7 @@ ipcMain.handle('get-media-state', async (_event, id) => {
       duration: Number.isFinite(res.duration) ? res.duration : 0,
       title: typeof res.title === 'string' ? res.title.slice(0, 240) : '',
       artist: typeof res.artist === 'string' ? res.artist.slice(0, 120) : '',
-      artwork: security.faviconURL(res.artwork) ? res.artwork : '',
+      artwork,
       isPip: Boolean(res.isPip)
     };
   } catch {
@@ -3489,31 +3630,7 @@ ipcMain.handle('start-zap', async (_event, id) => {
 });
 
 // 5-Second Preview lightweight HTML metadata extractor (with SSRF guard)
-function isBlockedPrivateIpOrHost(rawHost) {
-  const h = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0') return true;
-  if (h.startsWith('::ffff:')) {
-    return isBlockedPrivateIpOrHost(h.slice(7));
-  }
-  const ipVer = net.isIP(h);
-  if (ipVer === 4) {
-    const parts = h.split('.').map(Number);
-    if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-    const [a, b] = parts;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (ipVer === 6) {
-    if (h === '::1' || h === '::') return true;
-    if (/^(?:fe80|fe[89ab]|fc|fd)/i.test(h)) return true;
-    return false;
-  }
-  return false;
-}
+const isBlockedPrivateIpOrHost = security.isBlockedPrivateIpOrHost;
 
 async function isPublicPreviewTarget(urlStr) {
   let parsed;
@@ -3746,6 +3863,8 @@ function readExtensionIconDataUrl(extPath) {
 
 ipcMain.handle('resolve-site-favicon', async (_event, targetUrl) => {
   try {
+    if (!security.webURL(targetUrl)) return null;
+    if (security.isBlockedPrivateIpOrHost(new URL(targetUrl).hostname)) return null;
     if (typeof attachPageEvents.resolveFaviconForUrl !== 'function') return null;
     return await attachPageEvents.resolveFaviconForUrl(session.defaultSession, targetUrl);
   } catch {
@@ -3825,9 +3944,10 @@ ipcMain.handle('list-extensions', () => {
   }
 });
 
-ipcMain.handle('load-extension', async () => {
-  if (!mainWindow) return null;
-  const res = await dialog.showOpenDialog(mainWindow, {
+ipcMain.handle('load-extension', async event => {
+  const win = resolveSenderWindow(event);
+  if (!win) return null;
+  const res = await dialog.showOpenDialog(win, {
     title: 'Sélectionner un dossier d’extension Chrome (contenant manifest.json)',
     properties: ['openDirectory']
   });
@@ -4728,6 +4848,7 @@ ipcMain.handle('install-update', async () => {
 // EMBEDDED DEVTOOLS (F12 — Native WebContentsView + Simple Aero Theme)
 // =============================================
 let devtoolsView = null;
+let devtoolsOwnerWindow = null;
 let devtoolsTargetPage = null;
 
 function findGuestById(id) {
@@ -4742,10 +4863,12 @@ function destroyDevToolsView() {
     try { devtoolsTargetPage.closeDevTools(); } catch {}
   }
   devtoolsTargetPage = null;
+  const ownerWin = (devtoolsOwnerWindow && !devtoolsOwnerWindow.isDestroyed()) ? devtoolsOwnerWindow : mainWindow;
+  devtoolsOwnerWindow = null;
   if (devtoolsView) {
     try {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.contentView.removeChildView(devtoolsView);
+      if (ownerWin && !ownerWin.isDestroyed()) {
+        ownerWin.contentView.removeChildView(devtoolsView);
       }
     } catch {}
     try {
@@ -5101,12 +5224,27 @@ function applyDevToolsAppearance(dtWc, dark) {
         if (ok && tries > 4) clearInterval(timer);
         if (++tries > 25) clearInterval(timer);
       }, 120);
-      if (!globalThis.__aeroDtMo && document.body) {
+      if (globalThis.__aeroDtMoTimer) { clearTimeout(globalThis.__aeroDtMoTimer); globalThis.__aeroDtMoTimer = null; }
+      if (globalThis.__aeroDtMoStopTimer) { clearTimeout(globalThis.__aeroDtMoStopTimer); globalThis.__aeroDtMoStopTimer = null; }
+      if (globalThis.__aeroDtMo) { globalThis.__aeroDtMo.disconnect(); globalThis.__aeroDtMo = null; }
+      let moStyled = false;
+      if (document.body) {
         globalThis.__aeroDtMo = new MutationObserver(() => {
-          hideInfobars();
-          injectFloatingStyle();
+          if (globalThis.__aeroDtMoTimer) return;
+          globalThis.__aeroDtMoTimer = setTimeout(() => {
+            globalThis.__aeroDtMoTimer = null;
+            hideInfobars();
+            if (injectFloatingStyle()) moStyled = true;
+          }, 220);
         });
-        globalThis.__aeroDtMo.observe(document.body, { childList: true, subtree: true });
+        globalThis.__aeroDtMo.observe(document.body, { childList: true });
+        globalThis.__aeroDtMoStopTimer = setTimeout(() => {
+          if (globalThis.__aeroDtMoTimer) { clearTimeout(globalThis.__aeroDtMoTimer); globalThis.__aeroDtMoTimer = null; }
+          if (moStyled) hideInfobars();
+          else injectFloatingStyle();
+          if (globalThis.__aeroDtMo) { globalThis.__aeroDtMo.disconnect(); globalThis.__aeroDtMo = null; }
+          globalThis.__aeroDtMoStopTimer = null;
+        }, 6000);
       }
     } catch {}
   })()`).catch(() => {});
@@ -5132,9 +5270,10 @@ function applyDevToolsBounds(bounds, visible = true) {
   });
 }
 
-ipcMain.handle('attach-devtools', async (_event, data) => {
+ipcMain.handle('attach-devtools', async (event, data) => {
   const pageWc = findGuestById(data.pageId);
-  if (!pageWc || !mainWindow || mainWindow.isDestroyed()) return { ok: false };
+  const ownerWin = resolveSenderWindow(event);
+  if (!pageWc || !ownerWin) return { ok: false };
   destroyDevToolsView();
   try {
     devtoolsView = new WebContentsView({
@@ -5147,18 +5286,19 @@ ipcMain.handle('attach-devtools', async (_event, data) => {
     const dtWc = devtoolsView.webContents;
     dtWc._isAeroDevTools = true;
     dtWc._aeroDark = data.dark;
+    devtoolsOwnerWindow = ownerWin;
 
-    mainWindow.contentView.addChildView(devtoolsView);
+    ownerWin.contentView.addChildView(devtoolsView);
     applyDevToolsBounds(data.bounds, true);
 
-    dtWc.on('before-input-event', (event, input) => {
+    dtWc.on('before-input-event', (ev, input) => {
       if (input.type !== 'keyDown') return;
       const isF12 = input.key === 'F12' && !input.control && !input.alt && !input.meta;
       const isCSI = input.control && input.shift && !input.alt && !input.meta && input.key.toLowerCase() === 'i';
-      if ((isF12 || isCSI) && mainWindow && !mainWindow.isDestroyed()) {
-        event.preventDefault();
+      if ((isF12 || isCSI) && ownerWin && !ownerWin.isDestroyed()) {
+        ev.preventDefault();
         if (!input.isAutoRepeat) {
-          mainWindow.webContents.send('page-shortcut', { key: 'devtools', id: -1 });
+          ownerWin.webContents.send('page-shortcut', { key: 'devtools', id: -1 });
         }
       }
     });
@@ -5263,16 +5403,18 @@ ipcMain.handle('page-context-command', (_event, data) => {
   }
 });
 
-ipcMain.handle('open-local-file-dialog', async () => {
+ipcMain.handle('open-local-file-dialog', async event => {
   try {
-    const res = await dialog.showOpenDialog(mainWindow, {
+    const opts = {
       title: 'Ouvrir un fichier local',
       properties: ['openFile', 'multiSelections'],
       filters: [
         { name: 'Fichiers web et documents', extensions: ['html', 'htm', 'xhtml', 'svg', 'pdf', 'txt', 'md', 'json', 'xml', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'mp4', 'webm', 'mp3', 'wav', 'ogg'] },
         { name: 'Tous les fichiers', extensions: ['*'] }
       ]
-    });
+    };
+    const win = resolveSenderWindow(event);
+    const res = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     if (res.canceled || !Array.isArray(res.filePaths) || !res.filePaths.length) return [];
     return res.filePaths
       .map(p => ({ url: pathToFileURL(p).href, title: path.basename(p), path: p }))
@@ -5543,15 +5685,20 @@ nativeIPC.on('pwa-window-action', (event, action) => {
 nativeIPC.handle('pwa-load-notes', async event => {
   const ctx = resolvePwaSender(event);
   if (!ctx || ctx.appId !== 'notes') return [];
-  if (jsonDataCache.notes !== undefined) return jsonDataCache.notes || [];
+  if (jsonDataCache.notes !== undefined) {
+    recordSenderNoteBase(event.sender, jsonDataCache.notes || []);
+    return jsonDataCache.notes || [];
+  }
   try {
     if (fs.existsSync(notesPath)) {
       const data = await fs.promises.readFile(notesPath, 'utf8');
       const cleaned = security.clean('notes', JSON.parse(data), true) || [];
       jsonDataCache.notes = cleaned;
+      recordSenderNoteBase(event.sender, cleaned);
       return cleaned;
     }
     jsonDataCache.notes = [];
+    recordSenderNoteBase(event.sender, []);
   } catch (err) {
     console.error('Failed to load notes for PWA:', err);
   }
@@ -5561,14 +5708,7 @@ nativeIPC.handle('pwa-load-notes', async event => {
 nativeIPC.on('pwa-save-notes', (event, data) => {
   const ctx = resolvePwaSender(event);
   if (!ctx || ctx.appId !== 'notes') return;
-  const cleaned = security.clean('notes', data);
-  if (!cleaned) return;
-  jsonDataCache.notes = cleaned;
-  saveSnapshot(notesPath, cleaned);
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    try { mainWindow.webContents.send('notes-synced', cleaned); } catch {}
-  }
-  broadcastNotesToPwaViews(cleaned, event.sender);
+  commitAndBroadcastNotes(event.sender, data);
 });
 
 // =============================================
@@ -5801,17 +5941,17 @@ async function printPdfDocument(payload) {
   }
 }
 
-ipcMain.handle('pdf-open-dialog', () => openPdfDialogForWindow(mainWindow));
+ipcMain.handle('pdf-open-dialog', event => openPdfDialogForWindow(resolveSenderWindow(event)));
 ipcMain.handle('pdf-read-file', (_event, data) => readLocalPdfFile(data.filePath));
-ipcMain.handle('pdf-get-printers', () => getPrintersForWindow(mainWindow));
+ipcMain.handle('pdf-get-printers', event => getPrintersForWindow(resolveSenderWindow(event)));
 ipcMain.handle('pdf-print-file', (_event, data) => printPdfDocument(data));
-ipcMain.handle('pdf-save-file', (_event, data) => savePdfFileForWindow(mainWindow, data));
+ipcMain.handle('pdf-save-file', (event, data) => savePdfFileForWindow(resolveSenderWindow(event), data));
 ipcMain.handle('pdf-download-file', async (_event, data) => {
   try { return await savePdfBytesToDownloads(data); }
   catch (err) { return { ok: false, error: err?.message || 'write-failed' }; }
 });
-ipcMain.handle('pdf-pick-merge-files', () => pickMergePdfsForWindow(mainWindow));
-ipcMain.handle('pdf-pick-image-file', () => pickImageForPdfWindow(mainWindow));
+ipcMain.handle('pdf-pick-merge-files', event => pickMergePdfsForWindow(resolveSenderWindow(event)));
+ipcMain.handle('pdf-pick-image-file', event => pickImageForPdfWindow(resolveSenderWindow(event)));
 
 // =============================================
 // BROWSER DATA IMPORTER (Arc, Dia, Chrome, Edge, Brave, Firefox, Zen, HTML, CSV)
@@ -5858,7 +5998,7 @@ async function resolveBrowserIconsBatch(sources = []) {
   }
 
   if (pendingExe.length) {
-    const extracted = browserImporter.extractWindowsExeIcons(pendingExe.map(p => p.exePath));
+    const extracted = await browserImporter.extractWindowsExeIcons(pendingExe.map(p => p.exePath));
     for (const item of pendingExe) {
       let dataUrl = extracted.get(item.exePath.toLowerCase()) || '';
       if (!dataUrl && fs.existsSync(item.exePath)) {
@@ -5901,7 +6041,7 @@ function buildImportPreviewResponse(extra, bundle) {
 ipcMain.handle('import-detect-browsers', async () => {
   detectedImportSources.clear();
   try {
-    const list = browserImporter.detectInstalledBrowsers();
+    const list = await browserImporter.detectInstalledBrowsers();
     for (const src of list) detectedImportSources.set(src.id, src);
     const icons = await resolveBrowserIconsBatch(list);
     return {
@@ -5913,11 +6053,11 @@ ipcMain.handle('import-detect-browsers', async () => {
   }
 });
 
-ipcMain.handle('import-preview-source', (_event, data) => {
+ipcMain.handle('import-preview-source', async (_event, data) => {
   const src = detectedImportSources.get(data.sourceId);
   if (!src) return { ok: false, error: 'unknown-source' };
   try {
-    const bundle = browserImporter.loadSourceBundle(src, {
+    const bundle = await browserImporter.loadSourceBundle(src, {
       security,
       rootFoldersAsSpaces: Boolean(data.rootFoldersAsSpaces),
       includeHistory: true,
@@ -5937,7 +6077,7 @@ ipcMain.handle('import-preview-source', (_event, data) => {
   }
 });
 
-ipcMain.handle('import-pick-file', async (_event, data) => {
+ipcMain.handle('import-pick-file', async (event, data) => {
   try {
     const opts = {
       title: 'Importer un fichier de navigateur',
@@ -5947,8 +6087,9 @@ ipcMain.handle('import-pick-file', async (_event, data) => {
         { name: 'Favoris Chromium (sans extension)', extensions: ['*'] }
       ]
     };
-    const res = (mainWindow && !mainWindow.isDestroyed())
-      ? await dialog.showOpenDialog(mainWindow, opts)
+    const win = resolveSenderWindow(event);
+    const res = win
+      ? await dialog.showOpenDialog(win, opts)
       : await dialog.showOpenDialog(opts);
     if (res.canceled || !res.filePaths || !res.filePaths.length) return { ok: false, canceled: true };
     const filePath = res.filePaths[0];
@@ -5982,7 +6123,7 @@ ipcMain.handle('import-execute', async (_event, data) => {
   if (data.sourceId) {
     const src = detectedImportSources.get(data.sourceId);
     if (!src) return { ok: false, error: 'unknown-source' };
-    bundle = browserImporter.loadSourceBundle(src, {
+    bundle = await browserImporter.loadSourceBundle(src, {
       security,
       rootFoldersAsSpaces: Boolean(opts.rootFoldersAsSpaces),
       includeHistory: opts.history !== false,
@@ -6391,7 +6532,7 @@ function readImageFromClipboard() {
   }
 }
 
-ipcMain.handle('image-save-file', (_event, data) => saveImageFileForWindow(mainWindow, data));
+ipcMain.handle('image-save-file', (event, data) => saveImageFileForWindow(resolveSenderWindow(event), data));
 ipcMain.handle('image-copy-clipboard', (_event, data) => copyImageBytesToClipboard(data));
 ipcMain.handle('image-read-file', (_event, data) => readLocalImageFile(data?.filePath));
 ipcMain.handle('image-read-clipboard', () => readImageFromClipboard());

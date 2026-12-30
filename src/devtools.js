@@ -60,6 +60,14 @@ const DEVTOOLS_BLOCKING_SELECTORS = [
   '#emoji-picker-modal.show',
   '#tab-switcher-overlay.show',
   '#mode-picker-overlay.show',
+  '#qr-modal.show',
+  '#clear-data-modal.show',
+  '#aero-confirm-modal.show',
+  '#reader-mode-overlay:not(.hidden)',
+  '#aero-drop-overlay:not(.hidden)',
+  '#password-prompt:not(.hidden)',
+  '#permission-prompt:not(.hidden)',
+  '#pdf-download-prompt:not(.hidden)',
   '.popover-panel.show',
   '#boost-panel.show',
   '#context-menu.show',
@@ -76,6 +84,14 @@ const DEVTOOLS_OBSERVED_SELECTORS = [
   '#emoji-picker-modal',
   '#tab-switcher-overlay',
   '#mode-picker-overlay',
+  '#qr-modal',
+  '#clear-data-modal',
+  '#aero-confirm-modal',
+  '#reader-mode-overlay',
+  '#aero-drop-overlay',
+  '#password-prompt',
+  '#permission-prompt',
+  '#pdf-download-prompt',
   '#boost-panel',
   '#context-menu',
   '#page-context-menu',
@@ -111,7 +127,21 @@ function isOverlayBlockingDevTools() {
     const els = document.querySelectorAll(sel);
     for (const el of els) {
       if (!el || el.classList.contains('hidden')) continue;
-      if (['#settings-modal.show', '#command-bar-overlay.show', '#peek-overlay.show', '#studio-overlay.show', '#rename-modal.show', '#emoji-picker-modal.show', '#tab-switcher-overlay.show', '#mode-picker-overlay.show'].includes(sel)) {
+      if ([
+        '#settings-modal.show',
+        '#command-bar-overlay.show',
+        '#peek-overlay.show',
+        '#studio-overlay.show',
+        '#rename-modal.show',
+        '#emoji-picker-modal.show',
+        '#tab-switcher-overlay.show',
+        '#mode-picker-overlay.show',
+        '#qr-modal.show',
+        '#clear-data-modal.show',
+        '#aero-confirm-modal.show',
+        '#reader-mode-overlay:not(.hidden)',
+        '#aero-drop-overlay:not(.hidden)'
+      ].includes(sel)) {
         return true;
       }
       const r = el.getBoundingClientRect();

@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const {webURL, fileURL, faviconURL, allowedPartition} = require('./security');
+const {webURL, fileURL, faviconURL, allowedPartition, isBlockedPrivateIpOrHost, readResponseBytesWithLimit} = require('./security');
 const PWA_HTML_URL = pathToFileURL(path.join(__dirname, 'src', 'pwa.html')).href;
 const PWA_PRELOAD_PATH = path.join(__dirname, 'src', 'pwa-preload.js');
 const BUILTIN_AERO_APPS = new Set(['calculatrice', 'notes', 'pdf', 'chrono', 'images', 'meteo']);
@@ -451,6 +451,18 @@ async function fetchFaviconCandidate(ses, candidate, refererUrl, page = null) {
     return await fetchFaviconFromGuestPage(page, candidate);
   }
   if (!webURL(candidate)) return null;
+  try {
+    const candUrl = new URL(candidate);
+    if (isBlockedPrivateIpOrHost(candUrl.hostname)) {
+      let sameOriginLocal = false;
+      if (refererUrl && webURL(refererUrl)) {
+        try { sameOriginLocal = new URL(refererUrl).origin === candUrl.origin; } catch {}
+      }
+      if (!sameOriginLocal) return null;
+    }
+  } catch {
+    return null;
+  }
   const canCache = isPersistentFaviconSession(ses);
   const cacheKey = canCache ? `${getFaviconPartitionKey(ses)}|${candidate}` : '';
   const now = Date.now();
@@ -491,9 +503,8 @@ async function fetchFaviconCandidate(ses, candidate, refererUrl, page = null) {
         if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
         return null;
       }
-      const arrBuf = await res.arrayBuffer();
-      const buf = Buffer.from(arrBuf);
-      if (!buf.length || buf.length > 524288) {
+      const buf = await readResponseBytesWithLimit(res, 524288);
+      if (!buf || !buf.length || buf.length > 524288) {
         if (canCache) setBoundedMap(faviconFailCache, cacheKey, Date.now(), FAVICON_FAIL_MAX);
         return null;
       }
@@ -1995,7 +2006,13 @@ module.exports = function attachPageEvents(host, guests = new Set(), hooks = {})
     attachBrowserShortcutForwarding(page, host);
   });
 };
+async function fetchImageInSession(ses, imageUrl, refererUrl = '') {
+  if (!ses || !webURL(imageUrl)) return null;
+  return await fetchFaviconCandidate(ses, imageUrl, refererUrl, null);
+}
+
 module.exports.resolveFaviconForUrl = resolveFaviconForUrl;
+module.exports.fetchImageInSession = fetchImageInSession;
 module.exports.setCustomShortcuts = setCustomShortcuts;
 module.exports.parseTrustedEmbeddedAerologieUrl = parseTrustedEmbeddedAerologieUrl;
 module.exports.PWA_PRELOAD_PATH = PWA_PRELOAD_PATH;

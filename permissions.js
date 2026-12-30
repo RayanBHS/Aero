@@ -65,7 +65,7 @@ module.exports = function installPermissions(session, isGuest, ask, store = null
     let allowed = false;
     try {
       const site = origin(details.requestingUrl);
-      const result = await ask(site, labels[permission], permission);
+      const result = await ask(site, labels[permission], permission, page);
       if (current === generation && keyFor(page, permission, details.requestingUrl, details) === key) {
         if (result === 'always') {
           allowed = true;

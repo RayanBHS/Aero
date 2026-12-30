@@ -457,6 +457,12 @@ function setupWebviewListeners(wv, tab) {
       }
       const safeFavs = e.favicons.filter(isSafeFaviconUrl);
       if (!safeFavs.length) return;
+      if (isTabSessionIsolated(tab)) {
+        const inlineOnly = safeFavs.filter(u => /^data:image\//i.test(u));
+        if (!inlineOnly.length) return;
+        safeFavs.length = 0;
+        safeFavs.push(...inlineOnly);
+      }
       safeFavs.sort((a, b) => scoreFaviconURL(b) - scoreFaviconURL(a));
       const favicon = safeFavs[0];
       let curOrigin = '';
@@ -885,10 +891,12 @@ function selectTab(tabId, panel = null, opts = {}) {
     outgoingTab.lastAccessed = Math.max(outgoingTab.lastAccessed || 0, switchNow);
   }
 
+  let swappedPane = null;
   if (state.splitActive) {
     const existingSide = activePanes().find(p => p !== panel && state.activeTabId[p] === tabId);
     if (existingSide) {
       state.activeTabId[existingSide] = state.activeTabId[panel];
+      swappedPane = existingSide;
     } else {
       detachTabFromSplitGroups(tabId, state.activeSplitGroupId);
     }
@@ -940,7 +948,11 @@ function selectTab(tabId, panel = null, opts = {}) {
   else renderTabs();
 
   const panes = activePanes();
-  const outgoingView = (outgoingId && outgoingId !== tabId)
+  if (swappedPane) {
+    cancelPaneTransition(panel, { immediate: true });
+    cancelPaneTransition(swappedPane, { immediate: true });
+  }
+  const outgoingView = (!swappedPane && outgoingId && outgoingId !== tabId)
     ? document.querySelector(`webview[data-id="${outgoingId}"]`)
     : null;
   const wasHoldingNtp = !document.getElementById('aero-ntp')?.classList.contains('hidden');
@@ -979,7 +991,7 @@ function selectTab(tabId, panel = null, opts = {}) {
     view.classList.remove('offscreen-tab', 'is-transition-hold');
     view.inert = false;
     parent.querySelector('.panel-placeholder')?.classList.add('hidden');
-    if (side === panel && (outgoingView || wasHoldingNtp)) {
+    if (side === panel && !swappedPane && (outgoingView || wasHoldingNtp)) {
       beginPaneTransition(side, outgoingView, view, current, {
         holdNtp: wasHoldingNtp && !isNewTabUrl(current.url)
       });
@@ -1001,6 +1013,112 @@ function selectTab(tabId, panel = null, opts = {}) {
   if (typeof syncTranslateBarForActiveTab === 'function') syncTranslateBarForActiveTab();
 }
 
+function teardownTabRuntime(tabId) {
+  if (!tabId) return;
+  state.audibleTabs.delete(tabId);
+  state.mutedTabs.delete(tabId);
+  if (typeof destroyAerologieSurface === 'function') destroyAerologieSurface(tabId);
+  if (typeof cleanupMediaForTab === 'function') cleanupMediaForTab(tabId);
+  if (typeof clearTabTranslationState === 'function') clearTabTranslationState(tabId);
+  if (typeof tabHoverState !== 'undefined' && tabHoverState.tabId === tabId) hideTabHoverCard(true);
+  for (const [trSide, tr] of paneTransitions.entries()) {
+    if (tr.targetTabId === tabId || tr.outgoingView?.dataset?.id === tabId) {
+      cancelPaneTransition(trSide, { immediate: true });
+    }
+  }
+  if (typeof peekSourceTabId !== 'undefined' && peekSourceTabId === tabId) {
+    if (typeof closePeek === 'function') closePeek();
+  }
+  if (typeof devtoolsState !== 'undefined' && devtoolsState.open && devtoolsState.tabId === tabId && typeof closeDevToolsDrawer === 'function') {
+    closeDevToolsDrawer();
+  }
+  const wv = webviewByTabId.get(tabId) || document.querySelector(`webview[data-id="${tabId}"]`);
+  if (wv) {
+    if (typeof cleanupPasswordDraftForTab === 'function') cleanupPasswordDraftForTab(tabId, wv);
+    unregisterWebviewIndex(tabId, wv);
+    wv.remove();
+  }
+}
+
+function deleteSpaceAtIndex(deletedIdx) {
+  if (SPACES.length <= 1 || !Number.isInteger(deletedIdx) || deletedIdx < 0 || deletedIdx >= SPACES.length) {
+    return false;
+  }
+  const spaceTabs = state.tabs.filter(t => !t.favorite && t.space === deletedIdx);
+  const deletedIds = new Set(spaceTabs.map(t => t.id));
+  for (const t of spaceTabs) {
+    teardownTabRuntime(t.id);
+  }
+
+  const hitsActiveSplit = state.splitActive && (
+    state.activeSpace === deletedIdx ||
+    activePanes().some(p => deletedIds.has(state.activeTabId[p]))
+  );
+  if (hitsActiveSplit) {
+    state.splitActive = false;
+    state.activeSplitGroupId = null;
+    for (const p of PANES) {
+      if (deletedIds.has(state.activeTabId[p]) || p !== 'left') {
+        state.activeTabId[p] = null;
+      }
+    }
+    if (typeof syncSplitLayoutDOM === 'function') syncSplitLayoutDOM();
+  } else {
+    for (const p of PANES) {
+      if (deletedIds.has(state.activeTabId[p])) state.activeTabId[p] = null;
+    }
+  }
+
+  state.tabs = state.tabs.filter(t => t.favorite || t.space !== deletedIdx);
+  state.folders = state.folders.filter(f => f.space !== deletedIdx);
+
+  if (Array.isArray(state.splitGroups)) {
+    const nextGroups = [];
+    for (const g of state.splitGroups) {
+      if (!g || g.space === deletedIdx || !Array.isArray(g.tabIds)) continue;
+      const filteredIds = g.tabIds.filter(tid => !deletedIds.has(tid));
+      if (filteredIds.length < 2) continue;
+      g.tabIds = filteredIds;
+      if (g.anchorTabId && deletedIds.has(g.anchorTabId)) g.anchorTabId = filteredIds[0];
+      if (g.space > deletedIdx) g.space--;
+      nextGroups.push(g);
+    }
+    state.splitGroups = nextGroups;
+    if (state.activeSplitGroupId && !state.splitGroups.some(g => g.id === state.activeSplitGroupId)) {
+      state.activeSplitGroupId = null;
+    }
+  }
+
+  state.tabs.forEach(t => {
+    if (t.space === deletedIdx) t.space = 0;
+    else if (t.space > deletedIdx) t.space--;
+  });
+  state.folders.forEach(f => {
+    if (f.space > deletedIdx) f.space--;
+  });
+
+  SPACES.splice(deletedIdx, 1);
+  if (typeof reindexActiveTabBySpaceOnDelete === 'function') reindexActiveTabBySpaceOnDelete(deletedIdx);
+  if (state.activeTabBySpace) {
+    for (const k of Object.keys(state.activeTabBySpace)) {
+      if (deletedIds.has(state.activeTabBySpace[k])) delete state.activeTabBySpace[k];
+    }
+  }
+
+  let nextSpace;
+  if (state.activeSpace === deletedIdx) nextSpace = deletedIdx > 0 ? deletedIdx - 1 : 0;
+  else if (state.activeSpace > deletedIdx) nextSpace = state.activeSpace - 1;
+  else nextSpace = Math.min(state.activeSpace, SPACES.length - 1);
+
+  state.activeSpace = -1;
+  saveSpaces();
+  saveFolders();
+  saveTabs();
+  renderSpaceDots();
+  switchSpace(nextSpace);
+  return true;
+}
+
 function closeTab(tabId) {
   const idx = state.tabs.findIndex(t => t.id === tabId);
   if (idx === -1) return;
@@ -1017,27 +1135,13 @@ function closeTab(tabId) {
     });
     if (state.closedTabs.length > 25) state.closedTabs.shift();
   }
-  state.audibleTabs.delete(tabId);
-  state.mutedTabs.delete(tabId);
-  if (typeof destroyAerologieSurface === 'function') destroyAerologieSurface(tabId);
-  if (typeof cleanupMediaForTab === 'function') cleanupMediaForTab(tabId);
-  if (typeof clearTabTranslationState === 'function') clearTabTranslationState(tabId);
-  if (typeof tabHoverState !== 'undefined' && tabHoverState.tabId === tabId) hideTabHoverCard(true);
-  for (const [trSide, tr] of paneTransitions.entries()) {
-    if (tr.targetTabId === tabId || tr.outgoingView?.dataset?.id === tabId) {
-      cancelPaneTransition(trSide, { immediate: true });
-    }
-  }
-
-  if (typeof peekSourceTabId !== 'undefined' && peekSourceTabId === tabId) {
-    if (typeof closePeek === 'function') closePeek();
-  }
   const openSide = state.splitActive ? activePanes().find(p => state.activeTabId[p] === tabId) : null;
   if (openSide) {
     closePanel(openSide);
   } else {
     detachTabFromSplitGroups(tabId);
   }
+  teardownTabRuntime(tabId);
   const removeIdx = state.tabs.findIndex(t => t.id === tabId);
   if (removeIdx !== -1) state.tabs.splice(removeIdx, 1);
   if (state.activeTabBySpace) {
@@ -1046,12 +1150,6 @@ function closeTab(tabId) {
     }
   }
   document.querySelector('#sidebar [data-id="' + tabId + '"]')?.remove();
-  const wv = webviewByTabId.get(tabId) || document.querySelector(`webview[data-id="${tabId}"]`);
-  if (wv) {
-    if (typeof cleanupPasswordDraftForTab === 'function') cleanupPasswordDraftForTab(tabId, wv);
-    unregisterWebviewIndex(tabId, wv);
-    wv.remove();
-  }
   renderTabs();
 
   if (state.activeTabId.left === tabId) {
@@ -1077,6 +1175,116 @@ function closeTab(tabId) {
     }
   }
   if (typeof onDevToolsTargetTabClosed === 'function') onDevToolsTargetTabClosed(tabId);
+  if (typeof updateSidebarAudioPlayer === 'function') updateSidebarAudioPlayer();
+  saveTabs();
+}
+
+function closeTabsBatch(tabIds) {
+  const raw = Array.isArray(tabIds) ? tabIds : [];
+  const validSet = new Set(state.tabs.map(t => t.id));
+  const uniqueIds = [...new Set(raw.filter(id => validSet.has(id)))];
+  if (uniqueIds.length === 0) return;
+  if (uniqueIds.length === 1) {
+    closeTab(uniqueIds[0]);
+    return;
+  }
+  const idSet = new Set(uniqueIds);
+
+  for (const tid of uniqueIds) {
+    const closed = state.tabs.find(t => t.id === tid);
+    if (closed && !closed.private && closed.url && closed.url !== 'about:blank') {
+      state.closedTabs.push({
+        url: closed.url,
+        title: closed.title,
+        pinned: closed.pinned,
+        favorite: closed.favorite,
+        pinnedUrl: closed.pinnedUrl,
+        folderId: closed.folderId,
+        space: closed.space
+      });
+      if (state.closedTabs.length > 25) state.closedTabs.shift();
+    }
+  }
+
+  if (Array.isArray(state.splitGroups)) {
+    const nextGroups = [];
+    for (const g of state.splitGroups) {
+      if (!g || !Array.isArray(g.tabIds)) continue;
+      const filtered = g.tabIds.filter(tid => !idSet.has(tid));
+      if (filtered.length < 2) continue;
+      g.tabIds = filtered;
+      if (g.anchorTabId && idSet.has(g.anchorTabId)) g.anchorTabId = filtered[0];
+      nextGroups.push(g);
+    }
+    state.splitGroups = nextGroups;
+    if (state.activeSplitGroupId && !state.splitGroups.some(g => g.id === state.activeSplitGroupId)) {
+      state.activeSplitGroupId = null;
+    }
+  }
+
+  const prevLeftClosed = idSet.has(state.activeTabId.left);
+  if (state.splitActive) {
+    const panes = activePanes();
+    const survivors = panes.map(p => state.activeTabId[p]).filter(id => id && !idSet.has(id));
+    if (survivors.length < 2) {
+      state.splitActive = false;
+      state.activeSplitGroupId = null;
+      state.paneCount = 2;
+      state.splitLayout = 'cols-2';
+      state.activeTabId.left = survivors[0] || null;
+      for (const side of ['right', 'pane3', 'pane4']) {
+        state.activeTabId[side] = null;
+        clearViewport(side);
+      }
+      if (typeof syncSplitLayoutDOM === 'function') syncSplitLayoutDOM();
+    } else if (panes.some(p => idSet.has(state.activeTabId[p]))) {
+      if (typeof applySplitState === 'function') applySplitState(survivors);
+    }
+  } else {
+    for (const side of ['right', 'pane3', 'pane4']) {
+      if (state.activeTabId[side] && idSet.has(state.activeTabId[side])) {
+        state.activeTabId[side] = null;
+        clearViewport(side);
+      }
+    }
+  }
+
+  for (const tid of uniqueIds) {
+    teardownTabRuntime(tid);
+    document.querySelector('#sidebar [data-id="' + tid + '"]')?.remove();
+    if (typeof onDevToolsTargetTabClosed === 'function') onDevToolsTargetTabClosed(tid);
+  }
+
+  state.tabs = state.tabs.filter(t => !idSet.has(t.id));
+  if (state.activeTabBySpace) {
+    for (const k of Object.keys(state.activeTabBySpace)) {
+      if (idSet.has(state.activeTabBySpace[k])) delete state.activeTabBySpace[k];
+    }
+  }
+
+  renderTabs();
+
+  if (prevLeftClosed || !state.activeTabId.left) {
+    if (state.activeTabId.left && !idSet.has(state.activeTabId.left)) {
+      selectTab(state.activeTabId.left);
+    } else {
+      state.activeTabId.left = null;
+      const liveIds = new Set([...document.querySelectorAll('webview:not(.aerologie-webview)')].map(w => w.dataset.id));
+      const spaceTabs = state.tabs.filter(t => t.space === state.activeSpace);
+      const newestSpaceTs = spaceTabs.reduce((max, t) => Math.max(max, t.lastAccessed || 0), 0);
+      const recentFavs = state.tabs.filter(t => t.favorite && t.space !== state.activeSpace && (t.lastAccessed || 0) > newestSpaceTs);
+      const rem = [...spaceTabs, ...recentFavs].sort((a, b) => {
+        const diff = (b.lastAccessed || 0) - (a.lastAccessed || 0);
+        if (diff !== 0) return diff;
+        const aLive = liveIds.has(a.id) ? 1 : 0;
+        const bLive = liveIds.has(b.id) ? 1 : 0;
+        return bLive - aLive;
+      });
+      if (rem.length) selectTab(rem[0].id);
+      else { clearViewport('left'); updateNavState(); }
+    }
+  }
+
   if (typeof updateSidebarAudioPlayer === 'function') updateSidebarAudioPlayer();
   saveTabs();
 }
@@ -1450,7 +1658,7 @@ function createTopSplitTabItem(entries, isGroupActive, groupId) {
   close.addEventListener('click', e => {
     e.stopPropagation();
     const ids = entries.map(item => item.tab.id);
-    for (const id of ids) closeTab(id);
+    closeTabsBatch(ids);
   });
   el.appendChild(close);
   return el;
@@ -1773,7 +1981,7 @@ function createSplitTabListItem(entries, isGroupActive = true, groupId = null) {
   close.addEventListener('click', e => {
     e.stopPropagation();
     const ids = normalized.map(item => item.tab.id);
-    for (const id of ids) closeTab(id);
+    closeTabsBatch(ids);
   });
   el.appendChild(close);
 
@@ -1884,7 +2092,7 @@ function getActiveWebview(panel = 'left') {
 
 function isSafeFaviconUrl(url) {
   if (typeof url !== 'string' || !url) return false;
-  if (/^https?:\/\//i.test(url)) return true;
+  if (/^https:\/\//i.test(url)) return true;
   return url.length <= 98304 && /^data:image\/(?:png|jpeg|jpg|gif|webp|x-icon|vnd\.microsoft\.icon|svg\+xml)(?:;[a-z0-9=._+-]+)*(?:;base64,[a-z0-9+/=\s]+|,[^\x00-\x1f]+)$/i.test(url);
 }
 
@@ -1902,6 +2110,16 @@ const resolvedOriginFavicons = new Map();
 const pendingOriginFaviconRequests = new Map();
 const backfilledOrigins = new Map();
 const backfilledExactUrls = new Map();
+
+function setBoundedRendererMap(map, key, value, max = 256) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 function getUrlOriginKey(rawUrl) {
   if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) return '';
@@ -1930,8 +2148,8 @@ function backfillHistoryFavicon(origin, exactUrl, favicon) {
       changed = true;
     }
   }
-  if (origin) backfilledOrigins.set(origin, favicon);
-  if (exactUrl) backfilledExactUrls.set(exactUrl, favicon);
+  if (origin) setBoundedRendererMap(backfilledOrigins, origin, favicon, 256);
+  if (exactUrl) setBoundedRendererMap(backfilledExactUrls, exactUrl, favicon, 512);
   return changed;
 }
 
@@ -1944,7 +2162,7 @@ function getCachedFaviconForUrl(url, explicitFavicon = null) {
   if (Array.isArray(state.tabs)) {
     const matchTab = state.tabs.find(t => !t.private && isSafeFaviconUrl(t.favicon) && getUrlOriginKey(t.url) === origin);
     if (matchTab) {
-      resolvedOriginFavicons.set(origin, matchTab.favicon);
+      setBoundedRendererMap(resolvedOriginFavicons, origin, matchTab.favicon, 256);
       return matchTab.favicon;
     }
   }
@@ -1953,7 +2171,7 @@ function getCachedFaviconForUrl(url, explicitFavicon = null) {
     for (let i = 0; i < limit; i++) {
       const h = state.history[i];
       if (h && isSafeFaviconUrl(h.favicon) && getUrlOriginKey(h.url) === origin) {
-        resolvedOriginFavicons.set(origin, h.favicon);
+        setBoundedRendererMap(resolvedOriginFavicons, origin, h.favicon, 256);
         return h.favicon;
       }
     }
@@ -1973,7 +2191,7 @@ function resolveFaviconForUrlAsync(url) {
   const req = Promise.resolve(window.api.invoke('resolve-site-favicon', url))
     .then(dataUrl => {
       if (dataUrl && isSafeFaviconUrl(dataUrl)) {
-        resolvedOriginFavicons.set(origin, dataUrl);
+        setBoundedRendererMap(resolvedOriginFavicons, origin, dataUrl, 256);
         backfillHistoryFavicon(origin, url, dataUrl);
         return dataUrl;
       }
@@ -2019,14 +2237,24 @@ function renderSiteFaviconInto(container, url, { favicon = null, fallbackHtml = 
   }
 }
 
+function isTabSessionIsolated(tab) {
+  if (!tab) return false;
+  if (tab.private) return true;
+  const sp = (typeof SPACES !== 'undefined' && Array.isArray(SPACES) && Number.isInteger(tab.space))
+    ? SPACES[tab.space]
+    : null;
+  return Boolean(sp && sp.profile);
+}
+
 function applyTabFavicon(tab, favicon, { resolved = false } = {}) {
   if (!tab || !isSafeFaviconUrl(favicon)) return;
+  if (isTabSessionIsolated(tab) && !/^data:image\//i.test(favicon)) return;
   const origin = getUrlOriginKey(tab.url);
   if (resolved && origin) {
     tab._faviconResolvedOrigin = origin;
   }
-  if (!tab.private && origin) {
-    resolvedOriginFavicons.set(origin, favicon);
+  if (!isTabSessionIsolated(tab) && origin) {
+    setBoundedRendererMap(resolvedOriginFavicons, origin, favicon, 256);
     backfillHistoryFavicon(origin, tab.url, favicon);
   }
   if (tab.favicon === favicon) return;
@@ -2059,7 +2287,7 @@ function pumpFallbackFaviconQueue() {
     window.api.invoke('resolve-site-favicon', reqUrl)
       .then(dataUrl => {
         const valid = Boolean(dataUrl && isSafeFaviconUrl(dataUrl));
-        fallbackFaviconByOrigin.set(origin, valid ? dataUrl : '__fail__');
+        setBoundedRendererMap(fallbackFaviconByOrigin, origin, valid ? dataUrl : '__fail__', 256);
         const waiters = fallbackFaviconWaiters.get(origin) || [];
         fallbackFaviconWaiters.delete(origin);
         if (valid) {
@@ -2071,7 +2299,7 @@ function pumpFallbackFaviconQueue() {
         }
       })
       .catch(() => {
-        fallbackFaviconByOrigin.set(origin, '__fail__');
+        setBoundedRendererMap(fallbackFaviconByOrigin, origin, '__fail__', 256);
         fallbackFaviconWaiters.delete(origin);
       })
       .finally(() => {
@@ -2082,7 +2310,7 @@ function pumpFallbackFaviconQueue() {
 }
 
 function requestFallbackFaviconForTab(tab, { force = false } = {}) {
-  if (!tab || tab.private || !tab.url || !/^https?:\/\//i.test(tab.url)) return;
+  if (!tab || isTabSessionIsolated(tab) || !tab.url || !/^https?:\/\//i.test(tab.url)) return;
   if (!window.api || typeof window.api.invoke !== 'function') return;
   let host = '';
   let origin = '';

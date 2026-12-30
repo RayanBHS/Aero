@@ -6090,7 +6090,6 @@ html.theme-light .aero-img-dropzone.is-compact .aero-img-dropzone-title { color:
   position: absolute;
   top: 0;
   left: 0;
-  will-change: transform;
 }
 .aero-img-frame {
   position: relative;

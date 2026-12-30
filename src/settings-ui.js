@@ -380,28 +380,9 @@ function renderSettingsSpacesList() {
           danger: true
         });
         if (!ok) return;
-        state.tabs.filter(t => !t.favorite && t.space === idx).forEach(t => {
-          document.querySelector(`webview[data-id="${t.id}"]`)?.remove();
-        });
-        state.tabs = state.tabs.filter(t => t.favorite || t.space !== idx);
-        state.folders = state.folders.filter(f => f.space !== idx);
-        state.tabs.forEach(t => {
-          if (t.space === idx) t.space = 0;
-          else if (t.space > idx) t.space--;
-        });
-        state.folders.forEach(f => {
-          if (f.space > idx) f.space--;
-        });
-        SPACES.splice(idx, 1);
-        if (typeof reindexActiveTabBySpaceOnDelete === 'function') reindexActiveTabBySpaceOnDelete(idx);
-        const nextActive = Math.min(state.activeSpace, SPACES.length - 1);
-        state.activeSpace = -1;
-        saveSpaces();
-        saveFolders();
-        saveTabs();
-        renderSpaceDots();
-        switchSpace(nextActive);
-        renderSettingsSpacesList();
+        if (typeof deleteSpaceAtIndex === 'function' && deleteSpaceAtIndex(idx)) {
+          renderSettingsSpacesList();
+        }
       });
       row.appendChild(delBtn);
     }

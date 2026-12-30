@@ -178,7 +178,12 @@ function openPeek(rawUrl, opts = null) {
   });
   wv.addEventListener('page-favicon-updated', e => {
     if (e.favicons && e.favicons.length) {
-      const nextFav = e.favicons.find(u => typeof isSafeFaviconUrl === 'function' ? isSafeFaviconUrl(u) : /^https?:\/\//i.test(u)) || null;
+      const nextFav = e.favicons.find(u => {
+        const ok = typeof isSafeFaviconUrl === 'function' ? isSafeFaviconUrl(u) : /^https:\/\//i.test(u);
+        if (!ok) return false;
+        if (peekCurrentPartition && !/^data:image\//i.test(u)) return false;
+        return true;
+      }) || null;
       if (nextFav && (!peekFaviconUrl || !peekFaviconUrl.startsWith('data:image/') || nextFav.startsWith('data:image/'))) {
         if (nextFav !== peekFaviconUrl) {
           peekFaviconUrl = nextFav;
